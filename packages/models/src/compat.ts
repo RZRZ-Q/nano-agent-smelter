@@ -201,7 +201,11 @@ export function createCompatModel(config: CompatModelOptions, wire: {
       try {
         signal.throwIfAborted();
         issued = true;
-        response = await (config.fetch ?? globalThis.fetch)(url.href, { method: "POST", headers, body, signal, redirect: "error" });
+        const pendingResponse = Promise.resolve((config.fetch ?? globalThis.fetch)(url.href, { method: "POST", headers, body, signal, redirect: "error" }));
+        void pendingResponse.then(late => {
+          if (signal.aborted && late.body && !late.bodyUsed) void cancelStream(late.body);
+        }, () => {});
+        response = await awaitAbortable(pendingResponse, signal);
         if (!response.ok) throw new Error(`${wire.adapter} 请求失败（HTTP ${response.status}）`);
         const stream = response.body;
         if (!stream) throw new Error(`${wire.adapter} 响应缺少 SSE 流`);

@@ -1,0 +1,19 @@
+{
+  "name": "@smelter/inspect",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "smelter-inspect": "dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist/", "src/"],
+  "dependencies": {
+    "@smelter/core": "*",
+    "@smelter/models": "*"
+  }
+}

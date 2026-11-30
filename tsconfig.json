@@ -12,7 +12,9 @@
     { "path": "packs/judge-router" },
     { "path": "packs/ecosystem" },
     { "path": "packs/personal" },
+    { "path": "packs/evolution" },
     { "path": "apps/cli" },
-    { "path": "apps/gateway" }
+    { "path": "apps/gateway" },
+    { "path": "apps/inspect" }
   ]
 }
