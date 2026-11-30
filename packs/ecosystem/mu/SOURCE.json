@@ -1,0 +1,122 @@
+{
+  "upstream": "https://github.com/qybaihe/mu",
+  "commit": "47c51b0c68f622e9953b7f501d165fe474eec588",
+  "sourceRoot": "packages/kyrn-judge/src",
+  "scope": "M15 browser runtime closure including type-only imports; no full mu extension",
+  "files": {
+    "browser/agent.ts": {
+      "upstreamSha256": "71a53bcbaf65ab592d3091d5c98f2a60d0876c91291ec5ade1d9a540308765f1",
+      "vendoredSha256": "71a53bcbaf65ab592d3091d5c98f2a60d0876c91291ec5ade1d9a540308765f1"
+    },
+    "browser/bounds.ts": {
+      "upstreamSha256": "cfeab3dbf33450a7e247bae18bd9b53ef53403dd7b7abfbadd66dc3ac9d76a4d",
+      "vendoredSha256": "cfeab3dbf33450a7e247bae18bd9b53ef53403dd7b7abfbadd66dc3ac9d76a4d"
+    },
+    "browser/cdp.ts": {
+      "upstreamSha256": "8b2a64b6815af5e2447f8ef8c8929670d4630f90025a8ecdd9ac51d34685971b",
+      "vendoredSha256": "8b2a64b6815af5e2447f8ef8c8929670d4630f90025a8ecdd9ac51d34685971b"
+    },
+    "browser/chrome.ts": {
+      "upstreamSha256": "7173ec6f103abdf691461608d2475560ec64e3b4e0113b249fa92134fc32ebb8",
+      "vendoredSha256": "7173ec6f103abdf691461608d2475560ec64e3b4e0113b249fa92134fc32ebb8"
+    },
+    "browser/session.ts": {
+      "upstreamSha256": "aa2a04d66b63a4af451d462eace8dc819494f7516f9ac2342164acb456e3498a",
+      "vendoredSha256": "70a6543bfa92a4947289a5ed378e678fbc0e3824a7103f7af5a11d5b2ebfa52c"
+    },
+    "browser/snapshot.ts": {
+      "upstreamSha256": "2666e749c48044408473d6dd791819ad6e3af68ec1135aecfbbf3f311b9de5aa",
+      "vendoredSha256": "2666e749c48044408473d6dd791819ad6e3af68ec1135aecfbbf3f311b9de5aa"
+    },
+    "decision.ts": {
+      "upstreamSha256": "86a908d558bbea00feafd1eb34d397242db349db8dd5039ba324849047ddc112",
+      "vendoredSha256": "86a908d558bbea00feafd1eb34d397242db349db8dd5039ba324849047ddc112"
+    },
+    "decisions/browser-step.ts": {
+      "upstreamSha256": "fc87136a6133c40bda3a20acf5aab91044f4b0d61c7f68f7c8f84724b0105d64",
+      "vendoredSha256": "fc87136a6133c40bda3a20acf5aab91044f4b0d61c7f68f7c8f84724b0105d64"
+    },
+    "errors.ts": {
+      "upstreamSha256": "53b5a51d61df42d260589c0fa74560e2cee42e14e723cf94223cee6ed8538682",
+      "vendoredSha256": "53b5a51d61df42d260589c0fa74560e2cee42e14e723cf94223cee6ed8538682"
+    },
+    "extension/judge-fetch.ts": {
+      "upstreamSha256": "de72601a023933613e7c09070a09d9371523e46201c4cba433a36d03e50fd49d",
+      "vendoredSha256": "de72601a023933613e7c09070a09d9371523e46201c4cba433a36d03e50fd49d"
+    },
+    "judge.ts": {
+      "upstreamSha256": "d9ae9a844607aca8b61c83cd3d6fdad423a672e8fc7239b0e7e94872a52983d0",
+      "vendoredSha256": "d9ae9a844607aca8b61c83cd3d6fdad423a672e8fc7239b0e7e94872a52983d0"
+    },
+    "language.ts": {
+      "upstreamSha256": "a4087005c8f1f4676ccec186c361f2abcec633d57b89eea4bef396c6a6ce062a",
+      "vendoredSha256": "a4087005c8f1f4676ccec186c361f2abcec633d57b89eea4bef396c6a6ce062a"
+    },
+    "ledger.ts": {
+      "upstreamSha256": "98dc95f40ffd2bcdb3f045c28bb5733ad59fff4b380b7209ec8e875e2aedca48",
+      "vendoredSha256": "98dc95f40ffd2bcdb3f045c28bb5733ad59fff4b380b7209ec8e875e2aedca48"
+    },
+    "naming.ts": {
+      "upstreamSha256": "138fc8f92de11e654834837fcbee9083ff63e6498efb573d95c827b8c830c64e",
+      "vendoredSha256": "138fc8f92de11e654834837fcbee9083ff63e6498efb573d95c827b8c830c64e"
+    },
+    "platform.ts": {
+      "upstreamSha256": "2693e05e1e662d7ce54bb5213869c36ee8b353a013b9aace922d724afb8184a6",
+      "vendoredSha256": "2693e05e1e662d7ce54bb5213869c36ee8b353a013b9aace922d724afb8184a6"
+    },
+    "policy.ts": {
+      "upstreamSha256": "4bdff25110b99dd279d17b37a54d5994dcb9213881b9a3d0c69a26404d7cd754",
+      "vendoredSha256": "4bdff25110b99dd279d17b37a54d5994dcb9213881b9a3d0c69a26404d7cd754"
+    },
+    "providers/gateway.ts": {
+      "upstreamSha256": "80f8a25ff7020c9ec869b7cabb920f2799612afad84fa7b9e06527dc489134ab",
+      "vendoredSha256": "80f8a25ff7020c9ec869b7cabb920f2799612afad84fa7b9e06527dc489134ab"
+    },
+    "providers/http.ts": {
+      "upstreamSha256": "18b7c1dcbd3bc1d51163d5d1fb1cae3ef15f5b91e6b3531c24bad6404856cbe9",
+      "vendoredSha256": "18b7c1dcbd3bc1d51163d5d1fb1cae3ef15f5b91e6b3531c24bad6404856cbe9"
+    },
+    "providers/llm.ts": {
+      "upstreamSha256": "301725caa8e9fb09a85d720c0fd6c9c16ac47733d03e62dc844ffedbd1ba590f",
+      "vendoredSha256": "301725caa8e9fb09a85d720c0fd6c9c16ac47733d03e62dc844ffedbd1ba590f"
+    },
+    "providers/typesafe.ts": {
+      "upstreamSha256": "0738cbdedabc7a6f59e00a7174b7d7bb9a0e42ab29978a7a70fec819ac086df8",
+      "vendoredSha256": "0738cbdedabc7a6f59e00a7174b7d7bb9a0e42ab29978a7a70fec819ac086df8"
+    },
+    "redact.ts": {
+      "upstreamSha256": "dc384a23eca4767b96711602cfad2bf8aeac280e0dde3b16992339de622c217c",
+      "vendoredSha256": "dc384a23eca4767b96711602cfad2bf8aeac280e0dde3b16992339de622c217c"
+    },
+    "types.ts": {
+      "upstreamSha256": "c92c2e991593e1deab4b60283bea211fc02655d4b6c0861a083cfe4bea498c19",
+      "vendoredSha256": "c92c2e991593e1deab4b60283bea211fc02655d4b6c0861a083cfe4bea498c19"
+    },
+    "web/ssrf.ts": {
+      "upstreamSha256": "5e133a1622f0406b390a86ee75b50fb67501f18157e21284fe394239058e84d2",
+      "vendoredSha256": "5e133a1622f0406b390a86ee75b50fb67501f18157e21284fe394239058e84d2"
+    }
+  },
+  "patches": [
+    {
+      "path": "navigation-wait.patch",
+      "sha256": "fc06afcacbf8d03bbe320af9b8b5f6e3352874f4d325e24e1ce8eb234e031d19",
+      "modifiedFile": "browser/session.ts",
+      "validatedIn": "M15 freeze.json browser/session.ts"
+    }
+  ],
+  "writer": {
+    "source": "extension/features/browser.ts",
+    "lines": "17-20",
+    "sourceSha256": "59d3b3ac2b2574cf391c0a36ce361d4117985987a37f2ac8eb4923e2be445c9b",
+    "textSha256": "7e9fbf6583b572e17aa2cdbea9ec81f84e72202acaf6819c0e339a493f8c57de"
+  },
+  "license": {
+    "path": "LICENSE",
+    "sha256": "0457f5bcec3b3b211605dfb5d1a49042fd638f3686a410fe099c24a25af13c48"
+  },
+  "localSources": [
+    "index.ts",
+    "writer.ts"
+  ]
+}

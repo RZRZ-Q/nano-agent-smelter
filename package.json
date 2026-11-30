@@ -14,7 +14,8 @@
     "node": ">=22.19.0"
   },
   "scripts": {
-    "build": "tsc -b",
+    "build:mu": "node packs/ecosystem/build-mu.mjs",
+    "build": "npm run build:mu && tsc -b",
     "clean": "tsc -b --clean",
     "check:boundaries": "node scripts/check-boundaries.mjs",
     "test:core": "npm run build && node --test packages/*/test/*.test.mjs apps/cli/test/*.test.mjs",

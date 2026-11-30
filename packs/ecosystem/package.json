@@ -1,0 +1,18 @@
+{
+  "name": "@smelter/pack-ecosystem",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist/", "src/", "mu/", "lib/mu/", "THIRD_PARTY_NOTICES.md"],
+  "dependencies": {
+    "@smelter/core": "*",
+    "@smelter/kernel": "*",
+    "@smelter/models": "*",
+    "undici": "8.10.2"
+  }
+}

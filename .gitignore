@@ -1,5 +1,6 @@
 node_modules/
 dist/
+packs/ecosystem/lib/
 *.tsbuildinfo
 tmp/
 .env

@@ -7,6 +7,10 @@
     { "path": "packages/resources" },
     { "path": "packages/tools" },
     { "path": "packages/test-kit" },
+    { "path": "packs/super-agent" },
+    { "path": "packs/sandbox-security" },
+    { "path": "packs/judge-router" },
+    { "path": "packs/ecosystem" },
     { "path": "apps/cli" }
   ]
 }

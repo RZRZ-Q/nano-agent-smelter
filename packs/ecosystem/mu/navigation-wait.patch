@@ -1,0 +1,25 @@
+--- a/packages/kyrn-judge/src/browser/session.ts
++++ b/packages/kyrn-judge/src/browser/session.ts
+@@ -152,7 +152,8 @@
+ 				true,
+ 			).catch(() => undefined);
+ 		}
+-		for (let attempt = 0; attempt < 10; attempt++) {
++		const deadline = Date.now() + 15_000;
++		for (;;) {
+ 			try {
+ 				const info = (await this.evaluate(SNAPSHOT_SCRIPT)) as Omit<PageState, "fingerprint"> | null;
+ 				if (info === null || info === undefined) throw new StalePage("The document is navigating");
+@@ -160,11 +161,10 @@
+ 				const fingerprint = createHash("sha256").update(JSON.stringify(content)).digest("hex");
+ 				return { ...info, fingerprint };
+ 			} catch (error) {
+-				if (!(error instanceof StalePage) || attempt === 9) throw error;
++				if (!(error instanceof StalePage) || Date.now() >= deadline) throw error;
+ 				await sleep(40);
+ 			}
+ 		}
+-		throw new StalePage("The page did not settle");
+ 	}
+ 
+ 	/** Does the page still mean what it meant when `page` was observed? Clicks compare only the target and its surroundings. */
