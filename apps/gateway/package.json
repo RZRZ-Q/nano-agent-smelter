@@ -1,0 +1,24 @@
+{
+  "name": "@smelter/gateway",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "smelter-gateway": "dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist/", "src/"],
+  "dependencies": {
+    "@smelter/cli": "*",
+    "@smelter/core": "*",
+    "@smelter/kernel": "*",
+    "@smelter/models": "*",
+    "@smelter/pack-personal": "*",
+    "@smelter/resources": "*",
+    "@smelter/tools": "*"
+  }
+}

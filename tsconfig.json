@@ -11,6 +11,8 @@
     { "path": "packs/sandbox-security" },
     { "path": "packs/judge-router" },
     { "path": "packs/ecosystem" },
-    { "path": "apps/cli" }
+    { "path": "packs/personal" },
+    { "path": "apps/cli" },
+    { "path": "apps/gateway" }
   ]
 }

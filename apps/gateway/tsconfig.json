@@ -1,0 +1,17 @@
+{
+  "extends": "../../tsconfig.base.json",
+  "compilerOptions": {
+    "rootDir": "src",
+    "outDir": "dist"
+  },
+  "include": ["src/**/*.ts"],
+  "references": [
+    { "path": "../../packages/kernel" },
+    { "path": "../../packages/core" },
+    { "path": "../../packages/models" },
+    { "path": "../../packages/resources" },
+    { "path": "../../packages/tools" },
+    { "path": "../../packs/personal" },
+    { "path": "../../apps/cli" }
+  ]
+}
