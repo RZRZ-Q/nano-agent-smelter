@@ -1,0 +1,23 @@
+{
+  "name": "@smelter/cli",
+  "version": "0.1.0",
+  "type": "module",
+  "bin": {
+    "smelter": "dist/main.js"
+  },
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist/", "src/"],
+  "dependencies": {
+    "@earendil-works/pi-tui": "1.0.2",
+    "@smelter/core": "*",
+    "@smelter/kernel": "*",
+    "@smelter/models": "*",
+    "@smelter/resources": "*",
+    "@smelter/tools": "*"
+  }
+}

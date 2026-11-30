@@ -1,0 +1,13 @@
+node_modules/
+dist/
+*.tsbuildinfo
+tmp/
+.env
+.env.*
+!.env.example
+.DS_Store
+**/.DS_Store
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.log

@@ -1,0 +1,17 @@
+{
+  "name": "@smelter/models",
+  "version": "0.1.0",
+  "type": "module",
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "files": ["dist/", "src/"],
+  "dependencies": {
+    "@earendil-works/pi-ai": "1.0.2",
+    "@smelter/core": "*",
+    "@smelter/kernel": "*"
+  }
+}

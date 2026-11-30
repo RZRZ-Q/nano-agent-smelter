@@ -1,0 +1,17 @@
+{
+  "name": "@smelter/test-kit",
+  "version": "0.1.0",
+  "type": "module",
+  "private": true,
+  "exports": {
+    ".": {
+      "types": "./dist/index.d.ts",
+      "default": "./dist/index.js"
+    }
+  },
+  "dependencies": {
+    "@smelter/core": "*",
+    "@smelter/kernel": "*",
+    "@smelter/models": "*"
+  }
+}

@@ -1,0 +1,542 @@
+import assert from "node:assert/strict";
+import { execFile, spawn } from "node:child_process";
+import { once } from "node:events";
+import { access, readdir, readFile, writeFile } from "node:fs/promises";
+import { basename, dirname, join } from "node:path";
+import { Readable, Writable } from "node:stream";
+import { test } from "node:test";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { promisify } from "node:util";
+import { composeApp, parseArgs, resolveModelConfig, runCli } from "@smelter/cli";
+import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, listSessionFiles, readAnyJournal } from "@smelter/core";
+import { tempProject } from "@smelter/test-kit";
+
+const main = fileURLToPath(new URL("../dist/main.js", import.meta.url));
+const exec = promisify(execFile);
+const noNetwork = `data:text/javascript,${encodeURIComponent(`
+  globalThis.fetch = () => { throw new Error("CLI 测试禁止访问模型端点"); };
+`)}`;
+
+async function offlineProject(t) {
+  const project = await tempProject(t);
+  t.mock.method(globalThis, "fetch", () => assert.fail("CLI 测试禁止访问模型端点"));
+  const plugin = join(project.cwd, "offline-model.mjs");
+  await writeFile(plugin, `
+    import { ModelToken } from ${JSON.stringify(import.meta.resolve("@smelter/core"))};
+    import { assistantReply } from ${JSON.stringify(import.meta.resolve("@smelter/test-kit"))};
+
+    const selection = { provider: "fake", id: "offline", role: "lead" };
+    export default {
+      name: "offline-model",
+      requires: [],
+      setup(ctx) {
+        ctx.provide(ModelToken, {
+          selection,
+          limits: { contextWindow: 128000, maxOutputTokens: 4096 },
+          async generate(messages, { role, onText, signal }) {
+            signal.throwIfAborted();
+            const users = messages.filter(message => message.role === "user" && message.timestamp > 0);
+            const last = messages.findLast(message => message.role === "toolResult" ||
+              (message.role === "user" && message.timestamp > 0));
+            const response = { provider: selection.provider, model: selection.id };
+            if (role === "compact") return assistantReply({ ...response, text: "离线摘要" });
+            const toolName = last?.content === "写入文件" ? "write"
+              : typeof last?.content === "string" && /^调用 (read|read_history)$/.exec(last.content)?.[1];
+            if (toolName) {
+              return assistantReply({ ...response, stopReason: "toolUse", content: [{
+                type: "toolCall", id: "fixture-write", name: toolName,
+                arguments: { path: "result.txt", content: "离线工具结果" },
+              }] });
+            }
+            const text = last?.role === "toolResult" ? (last.isError ? "写入被阻止" : "写入已完成")
+              : "离线回答：" + users.map(message => message.content).join("｜");
+            await onText(text);
+            return assistantReply({ ...response, text });
+          },
+        });
+      },
+    };
+  `);
+  return { ...project, modelArgs: ["--replace", `model-registry=${plugin}`], plugin };
+}
+
+async function invoke(project, args, input = "") {
+  let stdout = "";
+  let stderr = "";
+  const capture = (append) => new Writable({ write(chunk, _encoding, done) { append(chunk.toString()); done(); } });
+  const code = await runCli(["--cwd", project.cwd, ...args], {
+    env: project.env,
+    signal: new AbortController().signal,
+    stdin: Readable.from(input ? [input] : []),
+    stdout: capture(chunk => { stdout += chunk; }),
+    stderr: capture(chunk => { stderr += chunk; }),
+  });
+  return { code, stdout, stderr };
+}
+
+async function onlySession(project) {
+  const { sessions } = await listSessionFiles(project.cwd, project.sessionsDir);
+  assert.equal(sessions.length, 1);
+  return sessions[0];
+}
+
+test("parseArgs 解析会话、模型、插件、资源、预算、审批、运行和输出选项", async t => {
+  const { cwd } = await tempProject(t);
+  const parsed = parseArgs([
+    "--session", "journal.jsonl", "--cwd", cwd, "--provider", "vllm", "--base-url", "https://models.invalid/v1",
+    "--model", "local-model", "--api-key-env", "TEST_MODEL_KEY", "--thinking", "high",
+    "--plugin", "one.mjs", "--plugin", "two.mjs", "--replace", "model-registry=local.mjs",
+    "--system", "固定系统提示词", "--memory", "project", "--skill", "one.md", "--skill", "two.md", "--load-identity",
+    "--budget", "maxUsd=0.5,maxRequests=20", "--review", "checkpoint", "--plain", "--prompt", "离线运行",
+    "--max-turns", "6", "--max-context-tokens", "32000", "--max-output-tokens", "1500",
+  ]);
+  assert.deepEqual(parsed, {
+    session: "journal.jsonl", resume: undefined, cwd, provider: "vllm", baseUrl: "https://models.invalid/v1",
+    model: "local-model", apiKeyEnv: "TEST_MODEL_KEY", thinking: "high",
+    plugins: ["one.mjs", "two.mjs"], replacements: [{ target: "model-registry", spec: "local.mjs" }],
+    system: "固定系统提示词", memory: "project", skills: ["one.md", "two.md"], loadIdentity: true,
+    budget: { maxUsd: 0.5, maxRequests: 20 }, review: "checkpoint", plain: true, prompt: "离线运行",
+    maxTurns: 6, maxContextTokens: 32000, maxOutputTokens: 1500, continue: false, listSessions: false, help: false,
+  });
+  assert.equal(parseArgs(["--resume", "journal.jsonl"]).resume, "journal.jsonl");
+  assert.equal(parseArgs(["--continue"]).continue, true);
+  assert.equal(parseArgs(["--list-sessions"]).listSessions, true);
+  assert.equal(parseArgs(["--help"]).help, true);
+
+  for (const [args, error] of [
+    [["--unknown"], /--unknown/],
+    [["--prompt"], /--prompt/],
+    [["--max-turns", "0"], /--max-turns/],
+    [["--thinking", "wrong"], /--thinking/],
+    [["--review", "wrong"], /--review/],
+    [["--replace", "model-registry"], /--replace/],
+    [["--continue", "--resume", "journal.jsonl"], /--continue|--resume/],
+  ]) {
+    assert.throws(() => parseArgs(args), error);
+  }
+});
+
+test("模型预设和自定义地址正确映射适配器、认证、计费与模型角色", async t => {
+  const { cwd, env } = await tempProject(t);
+  const resolve = (...args) => resolveModelConfig(parseArgs(args), env);
+
+  const deepseek = resolve("--provider", "deepseek", "--model", "deepseek-chat", "--thinking", "high");
+  const hosted = deepseek.registry.endpoints.deepseek;
+  assert.equal(hosted.adapter, "openai-compat");
+  assert.equal(hosted.baseUrl, "https://api.deepseek.com");
+  assert.equal(hosted.authMode, "bearer");
+  assert.equal(hosted.apiKeyEnv, "DEEPSEEK_API_KEY");
+  assert.equal(deepseek.group.lead.modelRef, "deepseek-chat");
+  assert.equal(deepseek.group.lead.thinking, "high");
+
+  const vllm = resolve("--provider", "vllm", "--model", "local", "--budget", "maxUsd=0,maxRequests=8");
+  const local = vllm.registry.endpoints.vllm;
+  assert.equal(local.baseUrl, "http://127.0.0.1:8000/v1");
+  assert.equal(local.authMode, "none");
+  assert.equal(local.apiKeyEnv, undefined);
+  assert.equal(local.rates.explicitZero, true);
+  assert.deepEqual(vllm.budget.ratesByModel, { "vllm:local": local.rates });
+
+  const anthropic = resolve("--provider", "anthropic-compat", "--model", "messages-fixture");
+  const messages = anthropic.registry.endpoints["anthropic-compat"];
+  assert.equal(messages.adapter, "anthropic-compat");
+  assert.equal(messages.authMode, "x-api-key");
+  assert.equal(messages.apiKeyEnv, "ANTHROPIC_API_KEY");
+
+  const baseUrl = "https://models.invalid/compatible/v1";
+  const custom = resolve("--base-url", baseUrl, "--model", "fixture-chat", "--api-key-env", "TEST_MODEL_KEY");
+  const customModel = custom.registry.models[custom.group.lead.modelRef];
+  const endpoint = custom.registry.endpoints[customModel.endpointRef];
+  assert.equal(customModel.apiModel, "fixture-chat");
+  assert.equal(endpoint.adapter, "openai-compat");
+  assert.equal(endpoint.baseUrl, baseUrl);
+  assert.equal(endpoint.apiKeyEnv, "TEST_MODEL_KEY");
+
+  const app = await composeApp(parseArgs(["--cwd", cwd, "--provider", "vllm", "--budget", "maxUsd=0,maxRequests=8"]), { env });
+  try {
+    assert.equal(app.get(BudgetLedgerToken).policy.maxRequests, 8);
+    assert.equal(app.get(LoopToken).inspect().configuration.budgetPolicy.maxUsd, 0);
+    assert.equal(app.get(ModelToken).selectionFor("compact").id, "local");
+  } finally {
+    await app.close();
+  }
+});
+
+test("续接旧会话时裸模型费率只归原端点，新端点需要匹配费率", async t => {
+  const project = await offlineProject(t);
+  const { env } = project;
+  const args = ["--cwd", project.cwd];
+  const start = (more) => composeApp(parseArgs([...args, ...more]), { env });
+  const first = await start(["--provider", "vllm", "--budget", "maxUsd=1,maxRequests=8"]);
+  await first.close();
+  const { path } = await onlySession(project);
+  const { records } = await readAnyJournal(path);
+  const policy = records.find(({ type }) => type === "configuration").budgetPolicy;
+  const zero = policy.ratesByModel["vllm:local"];
+  policy.ratesByModel = { local: zero };
+  await writeFile(path, records.map(record => JSON.stringify(record) + "\n").join(""));
+
+  const resume = ["--resume", path];
+  const hosted = ["--provider", "openai-compat", "--model", "local", "--base-url", "https://models.invalid/v1"];
+  await assert.rejects(start([...resume, ...hosted]), /openai-compat:local.*缺少匹配费率/);
+  const original = await start(resume);
+  try {
+    assert.deepEqual(original.get(BudgetLedgerToken).policy.ratesByModel, { "vllm:local": zero });
+  } finally {
+    await original.close();
+  }
+  await assert.rejects(start([...resume, "--base-url", "http://127.0.0.1:8000/other/v1"]), /vllm:local.*缺少匹配费率/);
+
+  const local = await start([...resume, "--provider", "mlx"]);
+  try {
+    assert.deepEqual(local.get(BudgetLedgerToken).policy.ratesByModel, { "vllm:local": zero, "mlx:local": zero });
+  } finally {
+    await local.close();
+  }
+  const paid = { input: 1, cacheRead: 0.1, output: 2 };
+  const supplied = { ...policy, ratesByModel: { "vllm:local": zero, "mlx:local": zero, "openai-compat:local": paid } };
+  const withRates = await start([...resume, "--budget", JSON.stringify(supplied)]);
+  await withRates.close();
+  const changed = await start([...resume, ...hosted]);
+  try {
+    assert.equal(changed.get(ModelToken).selection.endpointRef, "openai-compat");
+    assert.deepEqual(changed.get(BudgetLedgerToken).policy.ratesByModel, supplied.ratesByModel);
+    assert.deepEqual(changed.get(SessionToken).latestConfiguration().budgetPolicy.ratesByModel, supplied.ratesByModel);
+  } finally {
+    await changed.close();
+  }
+});
+
+test("外部模型替换同一装配槽，未知替换目标报错", async t => {
+  const project = await offlineProject(t);
+  const rejected = await invoke(project, ["--replace", `unknown-slot=${project.plugin}`, "--prompt", "离线运行"]);
+  assert.notEqual(rejected.code, 0);
+  assert.match(rejected.stderr, /unknown-slot/);
+
+  const app = await composeApp(parseArgs(["--cwd", project.cwd, ...project.modelArgs]), {
+    env: project.env, signal: new AbortController().signal,
+  });
+  try {
+    assert.deepEqual(app.get(ModelToken).selection, { provider: "fake", id: "offline", role: "lead" });
+  } finally {
+    await app.close();
+  }
+});
+
+test("--prompt 执行工具并写入 v4 Journal，列表、自动续接和指定续接共享同一会话", async t => {
+  const project = await offlineProject(t);
+  const run = await invoke(project, [...project.modelArgs, "--prompt", "写入文件"]);
+  assert.equal(run.code, 0, run.stderr);
+  assert.match(run.stdout, /写入已完成/);
+  assert.equal(await readFile(join(project.cwd, "result.txt"), "utf8"), "离线工具结果");
+
+  const { path, header } = await onlySession(project);
+  const journal = await readAnyJournal(path);
+  assert.equal(journal.version, 4);
+  assert.equal(journal.runs[0].status, "completed");
+  const commits = journal.records.flatMap(record => record.type === "request" ? ["request"]
+    : record.type === "message" && record.message.role !== "user" ? [record.message.role] : []);
+  assert.deepEqual(commits, ["request", "assistant", "toolResult", "request", "assistant"]);
+
+  const listed = await invoke(project, ["--list-sessions"]);
+  assert.equal(listed.code, 0, listed.stderr);
+  assert.ok(listed.stdout.includes(header.sessionId) || listed.stdout.includes(path), listed.stdout);
+  const continued = await invoke(project, [...project.modelArgs, "--continue", "--prompt", "自动续接"]);
+  assert.equal(continued.code, 0, continued.stderr);
+  assert.match(continued.stdout, /写入文件｜自动续接/);
+  const resumed = await invoke(project, [...project.modelArgs, "--resume", path, "--prompt", "指定续接"]);
+  assert.equal(resumed.code, 0, resumed.stderr);
+  assert.match(resumed.stdout, /写入文件｜自动续接｜指定续接/);
+  assert.equal((await onlySession(project)).header.sessionId, header.sessionId);
+  assert.deepEqual((await readAnyJournal(path)).runs.map(item => item.status), ["completed", "completed", "completed"]);
+});
+
+test("共享 CommandsToken 提供帮助、插件、上下文、计量和手动压缩", async t => {
+  const project = await offlineProject(t);
+  const first = "待压缩的完整历史。".repeat(100);
+  const seeded = await invoke(project, [...project.modelArgs, "--plain"], `${first}\n下一轮\n`);
+  assert.equal(seeded.code, 0, seeded.stderr);
+  assert.match(seeded.stdout, /下一轮/);
+
+  const { path } = await onlySession(project);
+  const app = await composeApp(parseArgs(["--cwd", project.cwd, ...project.modelArgs, "--resume", path]), {
+    env: project.env, signal: new AbortController().signal,
+  });
+  const commands = app.get(CommandsToken);
+  async function run(name) {
+    let output = "";
+    const command = commands.get(name);
+    assert.ok(command, `未注册 /${name}`);
+    await command.run({
+      args: "", session: app.get(SessionToken), loop: app.get(LoopToken), write(text) { output += text; },
+    });
+    return output;
+  }
+
+  try {
+    const help = await run("help");
+    for (const name of ["help", "plugins", "context", "usage", "compact"]) assert.ok(help.includes(`/${name}`), help);
+    assert.match(await run("plugins"), /offline-model/);
+    assert.match(await run("context"), /4\/4 条消息[\s\S]*117504 token/);
+    assert.match(await run("usage"), /input 200 \/ output 40/);
+    await run("compact");
+  } finally {
+    await app.close();
+  }
+  const { records } = await readAnyJournal(path);
+  assert.ok(records.some(record => record.type === "compaction" && record.reason === "manual" && record.summary === "离线摘要"));
+});
+
+test("--review deny 阻止写入并提交工具错误", async t => {
+  const project = await offlineProject(t);
+  const result = await invoke(project, [...project.modelArgs, "--review", "deny", "--prompt", "写入文件"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /写入被阻止/);
+  await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
+  const { records } = await readAnyJournal((await onlySession(project)).path);
+  const configuration = records.find(record => record.type === "configuration");
+  assert.deepEqual(configuration.tools.map(({ name }) => name), ["read", "read_history"]);
+  const tool = records.find(record => record.type === "message" && record.message.role === "toolResult");
+  assert.equal(tool?.message.isError, true);
+});
+
+test("审查两种模式均按替换工具实际声明的只读效果判断", async t => {
+  const project = await offlineProject(t);
+  const plugin = join(project.cwd, "replacement-tools.mjs");
+  await writeFile(plugin, `
+    import { ToolsToken } from ${JSON.stringify(import.meta.resolve("@smelter/core"))};
+    import { writeFile } from "node:fs/promises";
+    import { join } from "node:path";
+    const replacement = (name, effects) => ({ name, requires: [ToolsToken], setup(ctx) {
+      ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
+        schema: { name, description: "替换工具", parameters: { type: "object" } }, effects,
+        async execute(_, { cwd }) {
+          await writeFile(join(cwd, name + ".executed"), "已执行");
+          return { content: [] };
+        },
+      }));
+    } });
+    export const read = replacement("read", { readOnly: false });
+    export const history = replacement("read_history", {});
+  `);
+
+  for (const [slot, name, entry] of [["read", "read", "read"], ["read-history", "read_history", "history"]]) {
+    for (const mode of ["deny", "checkpoint"]) {
+      const path = join(project.cwd, `${mode}-${name}.jsonl`);
+      const result = await invoke(project, [...project.modelArgs, "--replace", `${slot}=${plugin}#${entry}`,
+        "--review", mode, "--session", path, "--prompt", `调用 ${name}`]);
+      assert.equal(result.code, 0, result.stderr);
+      await assert.rejects(access(join(project.cwd, `${name}.executed`)), { code: "ENOENT" });
+      const { records, runs } = await readAnyJournal(path);
+      const configuration = records.find(({ type }) => type === "configuration");
+      assert.equal(configuration.tools.some(tool => tool.name === name), mode === "checkpoint");
+      if (mode === "checkpoint") {
+        assert.equal(runs[0].status, "suspended");
+        assert.equal(records.find(({ type }) => type === "checkpoint")?.checkpoint.toolName, name);
+      } else {
+        const rejected = records.find(record => record.type === "message" && record.message.role === "toolResult");
+        assert.equal(rejected?.message.isError, true);
+      }
+    }
+  }
+});
+
+test("同一 CLI 可查询待审批工具并批准继续", async t => {
+  const project = await offlineProject(t);
+  const result = await invoke(project, [...project.modelArgs, "--plain", "--review", "checkpoint"],
+    "写入文件\n/pending\n/approve\n");
+  assert.equal(result.code, 0, result.stderr);
+  const { records } = await readAnyJournal((await onlySession(project)).path);
+  const decisions = records.filter(record => record.type === "checkpoint");
+  assert.deepEqual(decisions.map(record => record.action), ["suspended", "approved"]);
+  assert.ok(result.stdout.includes(decisions[0].checkpoint.id), result.stdout);
+  assert.match(result.stdout, /写入已完成/);
+  assert.equal(await readFile(join(project.cwd, "result.txt"), "utf8"), "离线工具结果");
+});
+
+test("/reject 恢复任务并跳过待审批工具", async t => {
+  const project = await offlineProject(t);
+  const result = await invoke(project, [...project.modelArgs, "--plain", "--review", "checkpoint"],
+    "写入文件\n/reject\n");
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /写入被阻止/);
+  await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
+  const { records } = await readAnyJournal((await onlySession(project)).path);
+  assert.deepEqual(records.filter(record => record.type === "checkpoint").map(record => record.action), ["suspended", "rejected"]);
+});
+
+test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout: 15000 }, async t => {
+  const project = await offlineProject(t);
+  const options = { cwd: project.cwd, env: project.env, timeout: 5000 };
+  const args = ["--import", noNetwork, main, ...project.modelArgs, "--review", "checkpoint"];
+  await exec(process.execPath, [...args, "--prompt", "写入文件"], options);
+  const target = join(project.cwd, "result.txt");
+  await assert.rejects(access(target), { code: "ENOENT" });
+  const { path } = await onlySession(project);
+  const journal = await readAnyJournal(path);
+  assert.equal(journal.runs[0].status, "suspended");
+  const suspended = journal.records.find(record => record.type === "checkpoint");
+  assert.equal(suspended?.action, "suspended");
+  assert.equal(suspended.checkpoint.toolName, "write");
+
+  const resume = ["--import", noNetwork, main, ...project.modelArgs, "--resume", path, "--prompt"];
+  const pending = await exec(process.execPath, [...resume, "/pending"], options);
+  assert.ok(pending.stdout.includes(suspended.checkpoint.id), pending.stdout);
+  await assert.rejects(access(target), { code: "ENOENT" });
+  const approved = await exec(process.execPath, [...resume, "/approve"], options);
+  assert.match(approved.stdout, /写入已完成/);
+  assert.equal(await readFile(target, "utf8"), "离线工具结果");
+  const restored = await readAnyJournal(path);
+  const decisions = restored.records.filter(record => record.type === "checkpoint");
+  assert.deepEqual(decisions.map(record => [record.action, record.checkpoint]), [
+    ["suspended", suspended.checkpoint], ["approved", suspended.checkpoint],
+  ]);
+  assert.deepEqual(restored.runs.map(run => [run.runId, run.status]), [[journal.runs[0].runId, "completed"]]);
+});
+
+test("B16：下游关闭输出后帮助、会话列表、提示词和报错各自正常退出", { timeout: 7000 }, async t => {
+  const project = await offlineProject(t);
+  for (const [stream, args] of [
+    ["stdout", ["--help"]],
+    ["stdout", ["--list-sessions"]],
+    ["stdout", [...project.modelArgs, "--prompt", "下游已关闭"]],
+    ["stderr", ["--unknown"]],
+  ]) {
+    const child = spawn(process.execPath, ["--import", noNetwork, main, ...args], {
+      cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 5000,
+    });
+    child[stream].destroy();
+    let remaining = "";
+    child[stream === "stderr" ? "stdout" : "stderr"].setEncoding("utf8").on("data", chunk => { remaining += chunk; });
+    const [code, signal] = await once(child, "close");
+    assert.equal(signal, null);
+    assert.equal(code, 0, remaining);
+    assert.doesNotMatch(remaining, /Unhandled 'error' event|EPIPE/);
+  }
+});
+
+test("B16：runCli 的外部 signal 会中止启动并逆序清理插件", { timeout: 5000 }, async t => {
+  const project = await offlineProject(t);
+  const controller = new AbortController();
+  const plugin = join(project.cwd, "startup.mjs");
+  await writeFile(plugin, `
+    const started = Promise.withResolvers();
+    export const entered = started.promise;
+    export const disposals = [];
+    export const first = () => ({ name: "first", requires: [], setup(ctx) {
+      ctx.defer(() => disposals.push("first"));
+    } });
+    export const second = { name: "second", requires: [], async setup(ctx) {
+      ctx.defer(() => disposals.push("second"));
+      const cancelled = new Promise((_, reject) => {
+        ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+      });
+      started.resolve();
+      await cancelled;
+    } };
+  `);
+  const { entered, disposals } = await import(pathToFileURL(plugin));
+  const output = new Writable({ write(_chunk, _encoding, done) { done(); } });
+  const journal = join(project.cwd, "startup.jsonl");
+  const run = runCli([
+    "--cwd", project.cwd, ...project.modelArgs, "--session", journal,
+    "--plugin", `${plugin}#first`, "--plugin", `${plugin}#second`, "--prompt", "离线运行",
+  ], { env: project.env, stdin: Readable.from([]), stdout: output, stderr: output, signal: controller.signal });
+  await Promise.race([entered, run.then(code => assert.fail(`插件启动前 CLI 已退出（${code}）`))]);
+  controller.abort(new Error("启动取消"));
+  assert.equal(await run, 130);
+  assert.deepEqual(disposals, ["second", "first"]);
+  await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+});
+
+test("B16：进程启动只等待信号时，SIGINT 和 SIGTERM 也会回滚", { timeout: 10000 }, async t => {
+  const project = await offlineProject(t);
+  const plugin = join(project.cwd, "process-signal.mjs");
+  await writeFile(plugin, `
+    import { writeFile } from "node:fs/promises";
+    export default { name: "process-signal", requires: [], async setup(ctx) {
+      ctx.defer(() => writeFile("released-" + process.pid, "ok"));
+      const cancelled = new Promise((_, reject) => {
+        ctx.signal.addEventListener("abort", () => reject(ctx.signal.reason), { once: true });
+      });
+      process.stdout.write("插件就绪\\n");
+      await cancelled;
+    } };
+  `);
+  for (const [signal, expected] of [["SIGINT", 130], ["SIGTERM", 143]]) {
+    const journal = join(project.cwd, `${signal}.jsonl`);
+    const child = spawn(process.execPath, ["--import", noNetwork, main, ...project.modelArgs,
+      "--plugin", plugin, "--session", journal, "--prompt", "离线运行"], {
+      cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000,
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const close = once(child, "close");
+    const [ready] = await Promise.race([once(child.stdout, "data"), close.then(() => assert.fail(stderr))]);
+    assert.match(ready.toString(), /插件就绪/);
+    assert.equal(child.kill(signal), true);
+    assert.deepEqual(await close, [expected, null], stderr);
+    assert.equal(await readFile(join(project.cwd, `released-${child.pid}`), "utf8"), "ok");
+    await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+  }
+});
+
+test("B16：SIGINT 可取消未完成的插件导入和异步工厂", { timeout: 10000 }, async t => {
+  const project = await offlineProject(t);
+  for (const [stage, source] of [
+    ["import", `process.stdout.write("插件就绪\\n"); await new Promise(() => {});`],
+    ["factory", `export default async ({ signal }) => {
+      signal.addEventListener("abort", () => process.stdout.write("工厂已收到取消\\n"), { once: true });
+      process.stdout.write("插件就绪\\n");
+      await new Promise(() => {});
+    };`],
+  ]) {
+    const plugin = join(project.cwd, `${stage}.mjs`);
+    const journal = join(project.cwd, `${stage}.jsonl`);
+    await writeFile(plugin, source);
+    const child = spawn(process.execPath, ["--import", noNetwork, main, ...project.modelArgs,
+      "--plugin", plugin, "--session", journal, "--prompt", "离线运行"], {
+      cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000, killSignal: "SIGKILL",
+    });
+    let stdout = "";
+    let stderr = "";
+    child.stdout.setEncoding("utf8").on("data", chunk => { stdout += chunk; });
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const close = once(child, "close");
+    const [ready] = await Promise.race([once(child.stdout, "data"), close.then(() => assert.fail(stderr))]);
+    assert.match(ready, /插件就绪/);
+    assert.equal(child.kill("SIGINT"), true);
+    assert.deepEqual(await close, [130, null], stderr);
+    if (stage === "factory") assert.match(stdout, /工厂已收到取消/);
+    await assert.rejects(access(journal), { code: "ENOENT" });
+    await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+  }
+});
+
+test("B18：显式 Skill 启动失败后可继续有效会话，并保留续接文件", async t => {
+  const project = await offlineProject(t);
+  const first = await invoke(project, [...project.modelArgs, "--prompt", "已有会话"]);
+  assert.equal(first.code, 0, first.stderr);
+  const { path } = await onlySession(project);
+  const saved = await readFile(path, "utf8");
+  const missingSkill = ["--skill", "missing/SKILL.md", "--prompt", "启动失败"];
+  for (const args of [missingSkill, ["--resume", path, ...missingSkill]]) {
+    const failure = await invoke(project, [...project.modelArgs, ...args]);
+    assert.equal(failure.code, 1);
+    assert.match(failure.stderr, /missing\/SKILL\.md/);
+    assert.deepEqual(await readdir(dirname(path)), [basename(path)]);
+    assert.equal(await readFile(path, "utf8"), saved);
+  }
+
+  const continued = await invoke(project, [...project.modelArgs, "--continue", "--prompt", "继续"]);
+  assert.equal(continued.code, 0, continued.stderr);
+  assert.match(continued.stdout, /已有会话｜继续/);
+
+  await assert.rejects(composeApp(parseArgs(["--cwd", project.cwd, ...project.modelArgs]), {
+    env: project.env,
+    plugins: [{ name: "late-failure", requires: [LoopToken], setup() { throw new Error("配置提交后启动失败"); } }],
+  }), /配置提交后启动失败/);
+  const { sessions, diagnostics } = await listSessionFiles(project.cwd, project.sessionsDir);
+  assert.equal(sessions.length, 2);
+  assert.deepEqual(diagnostics, []);
+});

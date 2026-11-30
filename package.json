@@ -1,0 +1,30 @@
+{
+  "name": "nano-agent-smelter",
+  "version": "0.1.0",
+  "description": "Minimal plugin-equal Agent Harness smelter uniting Pi, DSH, Super Agent, Personal Agent, Jev/Laya, CaMeL, bounded evolution, MCP, and sandbox runtimes.",
+  "license": "MIT",
+  "type": "module",
+  "private": true,
+  "workspaces": [
+    "packages/*",
+    "packs/*",
+    "apps/*"
+  ],
+  "engines": {
+    "node": ">=22.19.0"
+  },
+  "scripts": {
+    "build": "tsc -b",
+    "clean": "tsc -b --clean",
+    "check:boundaries": "node scripts/check-boundaries.mjs",
+    "test:core": "npm run build && node --test packages/*/test/*.test.mjs apps/cli/test/*.test.mjs",
+    "test:packs": "npm run build && node --test packs/*/test/*.test.mjs",
+    "test:apps": "npm run build && node --test apps/*/test/*.test.mjs",
+    "test:python": "python3 -m unittest discover -s bridges/python/tests -p 'test_*.py'",
+    "test": "npm run check:boundaries && npm run build && node --test packages/*/test/*.test.mjs packs/*/test/*.test.mjs apps/*/test/*.test.mjs"
+  },
+  "devDependencies": {
+    "@types/node": "22.19.0",
+    "typescript": "5.9.3"
+  }
+}

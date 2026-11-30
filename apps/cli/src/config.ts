@@ -1,0 +1,322 @@
+import { addAbortListener } from "node:events";
+import { extname, resolve } from "node:path";
+import { pathToFileURL } from "node:url";
+import { parseArgs as parseNodeArgs } from "node:util";
+import type { BudgetPolicy, ThinkingLevel } from "@smelter/core";
+import type { Plugin } from "@smelter/kernel";
+import { OPENAI_COMPAT_PRESETS, parseBudgetPolicy, type ModelEndpoint, type ModelGroup, type ModelRegistry } from "@smelter/models";
+
+const presets = {
+  ...OPENAI_COMPAT_PRESETS,
+  "openai-compat": { adapter: "openai-compat", baseUrl: "https://api.openai.com/v1", authMode: "bearer", apiKeyEnv: "OPENAI_API_KEY" },
+  "anthropic-compat": { adapter: "anthropic-compat", baseUrl: "https://api.anthropic.com", authMode: "x-api-key", apiKeyEnv: "ANTHROPIC_API_KEY" },
+} as const satisfies Record<string, ModelEndpoint>;
+
+export type CliProvider = keyof typeof presets;
+const providers = Object.keys(presets) as CliProvider[];
+const thinkingLevels = { off: "off", minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" } as const;
+const thinkingOptions = Object.keys(thinkingLevels) as (keyof typeof thinkingLevels)[];
+type BudgetLimits = Pick<BudgetPolicy, "maxUsd" | "maxRequests">;
+
+export function isProvider(value: string): value is CliProvider {
+  return Object.hasOwn(presets, value);
+}
+
+export interface CliConfig {
+  session?: string;
+  resume?: string;
+  continue: boolean;
+  listSessions: boolean;
+  cwd?: string;
+  provider?: CliProvider;
+  baseUrl?: string;
+  model?: string;
+  apiKeyEnv?: string;
+  thinking?: ThinkingLevel;
+  plugins: string[];
+  replacements: { target: string; spec: string }[];
+  system?: string;
+  memory?: "off" | "read" | "project";
+  skills: string[];
+  loadIdentity: boolean;
+  budget?: BudgetPolicy | BudgetLimits;
+  review?: "deny" | "checkpoint";
+  plain: boolean;
+  prompt?: string;
+  maxTurns?: number;
+  maxContextTokens?: number;
+  maxOutputTokens?: number;
+  help: boolean;
+}
+
+const options = {
+  session: { type: "string" },
+  resume: { type: "string" },
+  continue: { type: "boolean" },
+  "list-sessions": { type: "boolean" },
+  cwd: { type: "string" },
+  provider: { type: "string" },
+  "base-url": { type: "string" },
+  model: { type: "string" },
+  "api-key-env": { type: "string" },
+  thinking: { type: "string" },
+  plugin: { type: "string", multiple: true },
+  replace: { type: "string", multiple: true },
+  system: { type: "string" },
+  memory: { type: "string" },
+  skill: { type: "string", multiple: true },
+  "load-identity": { type: "boolean" },
+  budget: { type: "string" },
+  review: { type: "string" },
+  plain: { type: "boolean" },
+  prompt: { type: "string" },
+  "max-turns": { type: "string" },
+  "max-context-tokens": { type: "string" },
+  "max-output-tokens": { type: "string" },
+  help: { type: "boolean" },
+} as const;
+
+function readChoice<T extends string>(value: string, choices: readonly T[], option: string): T {
+  const choice = choices.find((item) => item === value);
+  if (choice === undefined) throw new Error(`${option} 必须是 ${choices.join("、")} 之一`);
+  return choice;
+}
+
+function readPositiveInt(value: string | undefined, option: string): number | undefined {
+  if (value === undefined) return;
+  const number = Number(value);
+  if (!/^\d+$/.test(value) || !Number.isSafeInteger(number) || number < 1) {
+    throw new Error(`${option} 必须是正整数`);
+  }
+  return number;
+}
+
+function readBudgetLimits(value: Record<string, unknown>): BudgetLimits {
+  const { maxUsd, maxRequests } = value;
+  if (typeof maxUsd !== "number" || !Number.isFinite(maxUsd) || maxUsd < 0
+    || typeof maxRequests !== "number" || !Number.isSafeInteger(maxRequests) || maxRequests < 1) {
+    throw new Error("--budget 需要非负的 maxUsd 和正整数 maxRequests");
+  }
+  return { maxUsd, maxRequests };
+}
+
+function readBudget(value: string | undefined): CliConfig["budget"] {
+  if (value === undefined) return;
+  if (value.trimStart().startsWith("{")) {
+    let json: Record<string, unknown>;
+    try {
+      json = JSON.parse(value) as Record<string, unknown>;
+    } catch {
+      throw new Error("--budget 的 JSON 无效");
+    }
+    return Object.keys(json).every((key) => key === "maxUsd" || key === "maxRequests")
+      ? readBudgetLimits(json)
+      : parseBudgetPolicy(json);
+  }
+
+  const limits: Record<string, number> = {};
+  for (const part of value.split(",")) {
+    const match = /^(maxUsd|maxRequests)\s*=\s*(\d+(?:\.\d+)?|\.\d+)$/.exec(part.trim());
+    if (!match || Object.hasOwn(limits, match[1])) {
+      throw new Error("--budget 使用 maxUsd=0.5,maxRequests=20 或 JSON 对象");
+    }
+    limits[match[1]] = Number(match[2]);
+  }
+  return readBudgetLimits(limits);
+}
+
+export function parseArgs(argv: readonly string[]): CliConfig {
+  const args = argv.map((arg, index) => {
+    const next = argv[index + 1];
+    return arg === "--review" && (next === undefined || next.startsWith("-")) ? "--review=deny" : arg;
+  });
+  let values;
+  try {
+    ({ values } = parseNodeArgs({ args, options, strict: true, allowPositionals: false }));
+  } catch (cause) {
+    const message = (cause as Error).message;
+    const option = message.match(/--[\w-]+/)?.[0];
+    switch ((cause as NodeJS.ErrnoException).code) {
+      case "ERR_PARSE_ARGS_UNKNOWN_OPTION": throw new Error(`未知选项 ${option ?? "（请查看 --help）"}`);
+      case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE": throw new Error(`${option ?? "选项"} 的参数值无效或缺失`);
+      case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL": throw new Error("请使用 --prompt 传入提示词，或用 --help 查看选项");
+      default: throw cause;
+    }
+  }
+
+  if ([values.session !== undefined, values.resume !== undefined, values.continue, values["list-sessions"]].filter(Boolean).length > 1) {
+    throw new Error("--session、--resume、--continue、--list-sessions 只能使用一个");
+  }
+  for (const option of ["session", "resume", "cwd", "base-url", "model", "api-key-env"] as const) {
+    if (values[option] !== undefined && !values[option].trim()) throw new Error(`--${option} 需要非空参数值`);
+  }
+
+  return {
+    session: values.session,
+    resume: values.resume,
+    continue: values.continue ?? false,
+    listSessions: values["list-sessions"] ?? false,
+    cwd: values.cwd,
+    provider: values.provider === undefined ? undefined : readChoice(values.provider, providers, "--provider"),
+    baseUrl: values["base-url"],
+    model: values.model,
+    apiKeyEnv: values["api-key-env"],
+    thinking: values.thinking === undefined ? undefined : thinkingLevels[readChoice(values.thinking, thinkingOptions, "--thinking")],
+    plugins: values.plugin ?? [],
+    replacements: (values.replace ?? []).map((value) => {
+      const boundary = value.indexOf("=");
+      const target = value.slice(0, boundary);
+      const spec = value.slice(boundary + 1);
+      if (boundary < 1 || !target.trim() || !spec.trim()) throw new Error("--replace 使用 目标=插件路径");
+      return { target, spec };
+    }),
+    system: values.system,
+    memory: values.memory === undefined ? undefined : readChoice(values.memory, ["off", "read", "project"] as const, "--memory"),
+    skills: values.skill ?? [],
+    loadIdentity: values["load-identity"] ?? false,
+    budget: readBudget(values.budget),
+    review: values.review === undefined ? undefined : readChoice(values.review, ["deny", "checkpoint"] as const, "--review"),
+    plain: values.plain ?? false,
+    prompt: values.prompt,
+    maxTurns: readPositiveInt(values["max-turns"], "--max-turns"),
+    maxContextTokens: readPositiveInt(values["max-context-tokens"], "--max-context-tokens"),
+    maxOutputTokens: readPositiveInt(values["max-output-tokens"], "--max-output-tokens"),
+    help: values.help ?? false,
+  };
+}
+
+export function resolveModelConfig(config: CliConfig, env: NodeJS.ProcessEnv = process.env): {
+  registry: ModelRegistry;
+  group: ModelGroup;
+  budget?: BudgetPolicy;
+} {
+  const provider = config.provider ?? readChoice(env.SMELTER_PROVIDER ?? "openai-compat", providers, "SMELTER_PROVIDER");
+  const preset: ModelEndpoint = presets[provider];
+  const baseUrl = config.baseUrl ?? env.SMELTER_BASE_URL ?? preset.baseUrl;
+  const base = URL.parse(baseUrl);
+  if (!base || !["http:", "https:"].includes(base.protocol) || base.username || base.password) {
+    throw new Error("模型端点必须使用不含凭据的 HTTP(S) 地址");
+  }
+  const presetBase = new URL(preset.baseUrl);
+  const rates = base.href.replace(/\/$/, "") === presetBase.href.replace(/\/$/, "") ? preset.rates : undefined;
+  const model = config.model ?? env.SMELTER_MODEL ?? (preset.authMode === "none" ? "local" : undefined);
+  if (!model?.trim()) throw new Error("请通过 --model 或 SMELTER_MODEL 指定模型");
+  const apiKeyEnv = config.apiKeyEnv ?? (base.origin === presetBase.origin ? preset.apiKeyEnv : undefined);
+  const authMode = apiKeyEnv ? (preset.adapter === "anthropic-compat" ? "x-api-key" : "bearer") : "none";
+  const contextWindow = config.maxContextTokens ?? 32_768;
+  const maxOutputTokens = config.maxOutputTokens ?? Math.max(1, Math.min(4_096, Math.floor(contextWindow / 4)));
+  const endpoint: ModelEndpoint = {
+    provider,
+    adapter: preset.adapter,
+    baseUrl,
+    authMode,
+    ...(apiKeyEnv ? { apiKeyEnv, apiKey: env[apiKeyEnv] ?? "" } : {}),
+    ...(rates ? { rates } : {}),
+  };
+  const registry: ModelRegistry = {
+    endpoints: { [provider]: endpoint },
+    models: { [model]: { endpointRef: provider, apiModel: model, limits: { contextWindow, maxOutputTokens } } },
+  };
+  const route = { modelRef: model, thinking: config.thinking, maxOutputTokens };
+  const group: ModelGroup = { lead: route, compact: route };
+
+  let budget: BudgetPolicy | undefined;
+  if (config.budget) {
+    if ("ratesByModel" in config.budget) budget = config.budget;
+    else {
+      if (!rates) throw new Error("该模型端点没有已知费率，请使用含模型费率的 --budget JSON");
+      budget = parseBudgetPolicy({
+        ...config.budget,
+        maxOutputTokens,
+        ratesByModel: { [`${provider}:${model}`]: rates },
+        rateSource: `${provider} 本地端点预设`,
+        verifiedAt: new Date().toISOString().slice(0, 10),
+      });
+    }
+  }
+  return { registry, group, budget };
+}
+
+function isPlugin(value: unknown): value is Plugin {
+  if (!value || typeof value !== "object") return false;
+  const plugin = value as Partial<Plugin>;
+  return typeof plugin.name === "string" && !!plugin.name.trim() && typeof plugin.setup === "function"
+    && Array.isArray(plugin.requires)
+    && plugin.requires.every((token) => token && typeof token.key === "symbol" && typeof token.name === "string");
+}
+
+export async function loadExternalPlugins(specs: readonly string[], baseDir: string, signal?: AbortSignal): Promise<Plugin[]> {
+  signal?.throwIfAborted();
+  const plugins: Plugin[] = [];
+  for (const spec of specs) {
+    const boundary = spec.lastIndexOf("#");
+    const path = boundary < 0 ? spec : spec.slice(0, boundary);
+    const exportName = boundary < 0 ? undefined : spec.slice(boundary + 1);
+    if (![".js", ".mjs"].includes(extname(path)) || exportName === "") {
+      throw new Error(`插件路径必须指向 .js 或 .mjs，可用 #导出名指定导出（${spec}）`);
+    }
+    let abort: ReturnType<typeof addAbortListener> | undefined;
+    try {
+      const pending = (async () => {
+        const module: Record<string, unknown> = await import(pathToFileURL(resolve(baseDir, path)).href);
+        signal?.throwIfAborted();
+        let value: unknown;
+        if (exportName !== undefined) value = module[exportName];
+        else if (module.default !== undefined) value = module.default;
+        else {
+          const candidates = Object.values(module).filter((entry) => isPlugin(entry) || typeof entry === "function");
+          if (candidates.length === 1) [value] = candidates;
+        }
+        if (typeof value !== "function") return value;
+        const factory = value as (ctx?: { signal?: AbortSignal }) => Plugin | Promise<Plugin>;
+        return factory({ signal });
+      })();
+      const plugin = signal ? await Promise.race([pending, new Promise<never>((_, reject) => {
+        abort = addAbortListener(signal, () => reject(signal.reason));
+      })]) : await pending;
+      signal?.throwIfAborted();
+      if (!isPlugin(plugin)) throw new Error("需要一个 Plugin 对象或返回 Plugin 的工厂，可用 #导出名消除歧义");
+      plugins.push(plugin);
+    } catch (cause) {
+      signal?.throwIfAborted();
+      const message = cause instanceof Error ? cause.message : String(cause);
+      throw new Error(`插件加载失败（${spec}）${message}`, { cause });
+    } finally {
+      abort?.[Symbol.dispose]();
+    }
+  }
+  return plugins;
+}
+
+export const cliHelp = `用法：smelter [选项]
+
+会话
+  --session <路径>             创建指定路径的会话
+  --resume <路径>              续接指定会话
+  --continue                   续接当前工作目录最近的会话
+  --list-sessions              列出当前工作目录的会话
+  --cwd <目录>                 指定工作目录
+
+模型
+  --provider <名称>            ${providers.join(" | ")}
+  --base-url <URL>              覆盖模型端点
+  --model <名称>                指定模型
+  --api-key-env <环境变量名>    从指定环境变量读取 API Key
+  --thinking <等级>            off | minimal | low | medium | high | xhigh
+  --max-context-tokens <N>     上下文窗口
+  --max-output-tokens <N>      单次最大输出 token 数
+
+运行
+  --plain                      使用纯文本前端
+  --prompt <文本>              提交一条提示词
+  --max-turns <N>              单次运行最多请求模型的次数
+  --budget <配置>              maxUsd=0.5,maxRequests=20 或完整预算 JSON
+  --review [deny|checkpoint]   处理需要审批的工具调用，默认 deny
+  --plugin <路径[#导出名]>      加载插件，可重复
+  --replace <目标=路径>         替换内置插件，可重复
+  --system <文本>              指定静态系统提示词
+  --memory <模式>              off | read | project
+  --skill <路径>               加载 Skill，可重复
+  --load-identity              加载用户身份文件
+  --help                       显示帮助
+`;

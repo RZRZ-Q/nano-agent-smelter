@@ -1,0 +1,12 @@
+{
+  "files": [],
+  "references": [
+    { "path": "packages/kernel" },
+    { "path": "packages/core" },
+    { "path": "packages/models" },
+    { "path": "packages/resources" },
+    { "path": "packages/tools" },
+    { "path": "packages/test-kit" },
+    { "path": "apps/cli" }
+  ]
+}
