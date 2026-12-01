@@ -27,6 +27,7 @@ export interface CliConfig {
   resume?: string;
   continue: boolean;
   listSessions: boolean;
+  noSession?: boolean;
   cwd?: string;
   provider?: CliProvider;
   baseUrl?: string;
@@ -36,44 +37,56 @@ export interface CliConfig {
   plugins: string[];
   replacements: { target: string; spec: string }[];
   system?: string;
+  appendSystemPrompt?: string[];
+  tools?: string[];
   memory?: "off" | "read" | "project";
   skills: string[];
   loadIdentity: boolean;
   budget?: BudgetPolicy | BudgetLimits;
   review?: "deny" | "checkpoint";
   plain: boolean;
+  print?: boolean;
   prompt?: string;
   maxTurns?: number;
   maxContextTokens?: number;
   maxOutputTokens?: number;
   help: boolean;
+  version?: boolean;
 }
 
 const options = {
   session: { type: "string" },
-  resume: { type: "string" },
-  continue: { type: "boolean" },
+  resume: { type: "string", short: "r" },
+  continue: { type: "boolean", short: "c" },
   "list-sessions": { type: "boolean" },
+  "no-session": { type: "boolean" },
   cwd: { type: "string" },
   provider: { type: "string" },
   "base-url": { type: "string" },
-  model: { type: "string" },
+  model: { type: "string", short: "m" },
   "api-key-env": { type: "string" },
   thinking: { type: "string" },
   plugin: { type: "string", multiple: true },
+  extension: { type: "string", short: "e", multiple: true },
   replace: { type: "string", multiple: true },
   system: { type: "string" },
+  "system-prompt": { type: "string" },
+  "append-system-prompt": { type: "string", multiple: true },
+  tools: { type: "string", short: "t" },
+  "no-tools": { type: "boolean" },
   memory: { type: "string" },
   skill: { type: "string", multiple: true },
   "load-identity": { type: "boolean" },
   budget: { type: "string" },
   review: { type: "string" },
   plain: { type: "boolean" },
+  print: { type: "boolean", short: "p" },
   prompt: { type: "string" },
   "max-turns": { type: "string" },
   "max-context-tokens": { type: "string" },
   "max-output-tokens": { type: "string" },
-  help: { type: "boolean" },
+  help: { type: "boolean", short: "h" },
+  version: { type: "boolean", short: "v" },
 } as const;
 
 function readChoice<T extends string>(value: string, choices: readonly T[], option: string): T {
@@ -126,43 +139,70 @@ function readBudget(value: string | undefined): CliConfig["budget"] {
 }
 
 export function parseArgs(argv: readonly string[]): CliConfig {
+  const endOfOptions = argv.indexOf("--");
   const args = argv.map((arg, index) => {
     const next = argv[index + 1];
-    return arg === "--review" && (next === undefined || next.startsWith("-")) ? "--review=deny" : arg;
+    return arg === "--review" && (endOfOptions < 0 || index < endOfOptions)
+      && (next === undefined || next.startsWith("-")) ? "--review=deny" : arg;
   });
-  let values;
+  let values, positionals, tokens;
   try {
-    ({ values } = parseNodeArgs({ args, options, strict: true, allowPositionals: false }));
+    ({ values, positionals, tokens } = parseNodeArgs({ args, options, strict: true, allowPositionals: true, tokens: true }));
   } catch (cause) {
     const message = (cause as Error).message;
-    const option = message.match(/--[\w-]+/)?.[0];
+    const option = message.match(/-{1,2}[\w-]+/)?.[0];
     switch ((cause as NodeJS.ErrnoException).code) {
       case "ERR_PARSE_ARGS_UNKNOWN_OPTION": throw new Error(`未知选项 ${option ?? "（请查看 --help）"}`);
       case "ERR_PARSE_ARGS_INVALID_OPTION_VALUE": throw new Error(`${option ?? "选项"} 的参数值无效或缺失`);
-      case "ERR_PARSE_ARGS_UNEXPECTED_POSITIONAL": throw new Error("请使用 --prompt 传入提示词，或用 --help 查看选项");
       default: throw cause;
     }
   }
 
-  if ([values.session !== undefined, values.resume !== undefined, values.continue, values["list-sessions"]].filter(Boolean).length > 1) {
-    throw new Error("--session、--resume、--continue、--list-sessions 只能使用一个");
+  if ([values.session !== undefined, values.resume !== undefined, values.continue,
+    values["list-sessions"], values["no-session"]].filter(Boolean).length > 1) {
+    throw new Error("--session、--resume、--continue、--list-sessions、--no-session 只能使用一个");
   }
-  for (const option of ["session", "resume", "cwd", "base-url", "model", "api-key-env"] as const) {
+  for (const option of ["session", "resume", "cwd", "base-url", "api-key-env"] as const) {
     if (values[option] !== undefined && !values[option].trim()) throw new Error(`--${option} 需要非空参数值`);
   }
+  if (values.prompt !== undefined && positionals.length) {
+    throw new Error("--prompt 与位置参数提示词只能使用一种");
+  }
+
+  let provider = values.provider === undefined ? undefined : readChoice(values.provider, providers, "--provider");
+  let model = values.model;
+  if (provider === undefined && model?.includes("/")) {
+    const boundary = model.indexOf("/");
+    const prefix = model.slice(0, boundary);
+    if (isProvider(prefix)) {
+      provider = prefix;
+      model = model.slice(boundary + 1);
+    }
+  }
+  if (model !== undefined && !model.trim()) throw new Error("--model 需要非空参数值");
+
+  const plugins: string[] = [];
+  let system: string | undefined;
+  for (const token of tokens) {
+    if (token.kind !== "option" || token.value === undefined) continue;
+    if (token.name === "plugin" || token.name === "extension") plugins.push(token.value);
+    if (token.name === "system" || token.name === "system-prompt") system = token.value;
+  }
+  const tools = values["no-tools"] ? [] : values.tools?.split(",").map((name) => name.trim()).filter(Boolean);
 
   return {
     session: values.session,
     resume: values.resume,
     continue: values.continue ?? false,
     listSessions: values["list-sessions"] ?? false,
+    ...(values["no-session"] ? { noSession: true } : {}),
     cwd: values.cwd,
-    provider: values.provider === undefined ? undefined : readChoice(values.provider, providers, "--provider"),
+    provider,
     baseUrl: values["base-url"],
-    model: values.model,
+    model,
     apiKeyEnv: values["api-key-env"],
     thinking: values.thinking === undefined ? undefined : thinkingLevels[readChoice(values.thinking, thinkingOptions, "--thinking")],
-    plugins: values.plugin ?? [],
+    plugins,
     replacements: (values.replace ?? []).map((value) => {
       const boundary = value.indexOf("=");
       const target = value.slice(0, boundary);
@@ -170,18 +210,22 @@ export function parseArgs(argv: readonly string[]): CliConfig {
       if (boundary < 1 || !target.trim() || !spec.trim()) throw new Error("--replace 使用 目标=插件路径");
       return { target, spec };
     }),
-    system: values.system,
+    system,
+    ...(values["append-system-prompt"] ? { appendSystemPrompt: values["append-system-prompt"] } : {}),
+    ...(tools !== undefined ? { tools } : {}),
     memory: values.memory === undefined ? undefined : readChoice(values.memory, ["off", "read", "project"] as const, "--memory"),
     skills: values.skill ?? [],
     loadIdentity: values["load-identity"] ?? false,
     budget: readBudget(values.budget),
     review: values.review === undefined ? undefined : readChoice(values.review, ["deny", "checkpoint"] as const, "--review"),
     plain: values.plain ?? false,
-    prompt: values.prompt,
+    ...(values.print ? { print: true } : {}),
+    prompt: values.prompt ?? (positionals.length ? positionals.join(" ") : undefined),
     maxTurns: readPositiveInt(values["max-turns"], "--max-turns"),
     maxContextTokens: readPositiveInt(values["max-context-tokens"], "--max-context-tokens"),
     maxOutputTokens: readPositiveInt(values["max-output-tokens"], "--max-output-tokens"),
     help: values.help ?? false,
+    ...(values.version ? { version: true } : {}),
   };
 }
 
@@ -288,19 +332,20 @@ export async function loadExternalPlugins(specs: readonly string[], baseDir: str
   return plugins;
 }
 
-export const cliHelp = `用法：smelter [选项]
+export const cliHelp = `用法：smelter [选项] [提示词…]
 
 会话
   --session <路径>             创建指定路径的会话
-  --resume <路径>              续接指定会话
-  --continue                   续接当前工作目录最近的会话
+  -r, --resume <路径>          续接指定会话
+  -c, --continue               续接当前工作目录最近的会话
   --list-sessions              列出当前工作目录的会话
+  --no-session                 仅在内存中保存本次会话
   --cwd <目录>                 指定工作目录
 
 模型
   --provider <名称>            ${providers.join(" | ")}
   --base-url <URL>              覆盖模型端点
-  --model <名称>                指定模型
+  -m, --model <名称>           指定模型，支持 预设名称/模型名称
   --api-key-env <环境变量名>    从指定环境变量读取 API Key
   --thinking <等级>            off | minimal | low | medium | high | xhigh
   --max-context-tokens <N>     上下文窗口
@@ -308,15 +353,20 @@ export const cliHelp = `用法：smelter [选项]
 
 运行
   --plain                      使用纯文本前端
-  --prompt <文本>              提交一条提示词
+  -p, --print                  执行一条提示词后退出，省略提示词时读取管道输入
+  --prompt <文本|->            提交一条提示词，使用 - 读取标准输入
   --max-turns <N>              单次运行最多请求模型的次数
   --budget <配置>              maxUsd=0.5,maxRequests=20 或完整预算 JSON
   --review [deny|checkpoint]   处理需要审批的工具调用，默认 deny
-  --plugin <路径[#导出名]>      加载插件，可重复
+  -e, --extension <路径[#导出名]>  加载插件，可重复，等同于 --plugin
   --replace <目标=路径>         替换内置插件，可重复
-  --system <文本>              指定静态系统提示词
+  --system-prompt <文本>       指定静态系统提示词，等同于 --system
+  --append-system-prompt <文本>  追加静态系统提示词，可重复
+  -t, --tools <名称,名称>      仅启用指定工具
+  --no-tools                   禁用所有工具
   --memory <模式>              off | read | project
   --skill <路径>               加载 Skill，可重复
   --load-identity              加载用户身份文件
-  --help                       显示帮助
+  -h, --help                   显示帮助
+  -v, --version                显示版本
 `;

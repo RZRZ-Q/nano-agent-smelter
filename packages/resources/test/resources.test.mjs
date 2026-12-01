@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
-import fs, { link, mkdir, readFile, realpath, rename, symlink, writeFile } from "node:fs/promises";
+import fs, { link, mkdir, readFile, realpath, rename, symlink, unlink, writeFile } from "node:fs/promises";
 import { syncBuiltinESMExports } from "node:module";
 import { basename, dirname, join } from "node:path";
 import { test } from "node:test";
@@ -206,6 +206,57 @@ test("Skill 同名覆盖记录来源及被遮蔽路径，正文哈希在读取�
   assert.equal(updated.staticInstructions, initial.staticInstructions);
 });
 
+test("社区与旧版 Skill 路径按优先级覆盖，并保留静态索引的 JSON 哈希", async (t) => {
+  const project = await tempProject(t);
+  const layers = [
+    [project.home, ".agents/skills"], [project.home, ".pi/agent/skills"], [project.home, ".smelter/skills"],
+    [project.cwd, ".claude/skills"], [project.cwd, ".pi/skills"], [project.cwd, ".agents/skills"],
+    [project.cwd, ".nano/skills"], [project.cwd, ".smelter/skills"],
+  ];
+  const shadowed = await Promise.all(layers.map(([base, directory]) =>
+    put(join(base, directory, "example", "SKILL.md"), skillText(directory)).then((path) => realpath(path)),
+  ));
+  const explicit = await put(join(project.cwd, "override/SKILL.md"), skillText("显式"));
+  const { resources } = await install(t, project, { env: project.env, skills: ["override"] });
+  const snapshot = resources.inspect();
+  assert.equal(snapshot.skills.length, 1);
+  const [entry] = snapshot.skills;
+  assert.deepEqual(entry, { name: "example", description: "显式", path: await realpath(explicit), source: "explicit", shadowed });
+  const json = JSON.stringify(entry);
+  assert.ok(snapshot.staticInstructions.includes(`<available_skills>\n可用 Skill（匹配任务时先读取 SKILL.md）\n${json}\n</available_skills>`));
+  assert.deepEqual(snapshot.sources.filter(({ kind }) => kind === "skill"), [{ kind: "skill", path: entry.path, hash: digest(json) }]);
+});
+
+test("Skill 用户目录隔离同时检查 HOME 和用户目录的真实路径", async (t) => {
+  const project = await tempProject(t);
+  const hostSkill = await put(join(project.home, ".agents/skills/example/SKILL.md"), skillText("HOME Skill"));
+  const isolatedUserDir = join(project.scratchDir, ".smelter");
+  const isolatedSkill = await put(join(isolatedUserDir, "skills/example/SKILL.md"), skillText("隔离 Skill"));
+  const alias = join(project.home, "profile");
+  await symlink(isolatedUserDir, alias, "dir");
+
+  for (const userDir of [isolatedUserDir, alias]) {
+    const { resources } = await install(t, project, { env: project.env, userDir });
+    assert.deepEqual(resources.inspect().skills, [{
+      name: "example", description: "隔离 Skill", path: await realpath(isolatedSkill), source: "user",
+    }]);
+  }
+  const { resources } = await install(t, project, { env: { HOME: project.home }, userDir: undefined });
+  assert.deepEqual(resources.inspect().skills, [{
+    name: "example", description: "HOME Skill", path: await realpath(hostSkill), source: "user",
+  }]);
+
+  const isolatedHome = join(project.scratchDir, "home");
+  await mkdir(join(isolatedHome, ".agents"), { recursive: true });
+  await symlink(dirname(dirname(hostSkill)), join(isolatedHome, ".agents/skills"), "dir");
+  const isolated = await install(t, project, { env: { HOME: isolatedHome }, userDir: undefined });
+  assert.deepEqual(isolated.resources.inspect().skills, []);
+  assert.ok(isolated.resources.inspect().diagnostics.some(({ message }) => /超出允许范围/.test(message)));
+
+  await symlink(isolatedUserDir, join(isolatedHome, ".smelter"), "dir");
+  await assert.rejects(install(t, project, { env: { HOME: isolatedHome }, userDir: undefined }), /超出允许范围/);
+});
+
 test("B18：显式 Skill 缺失、无效和超大 frontmatter 均阻止启动", async (t) => {
   const project = await tempProject(t);
   await put(join(project.cwd, "malformed/SKILL.md"), "---\nname: BAD_NAME\ndescription: hello\n---\n");
@@ -273,6 +324,44 @@ test("beforeTool 对真实路径应用嵌套规则，待下一次尾部加载后
   const memoryPath = await put(join(project.cwd, ".smelter/memory/topic.md"), "只读");
   await symlink(dirname(memoryPath), join(project.cwd, "memory-alias"));
   assert.equal((await check("write", "memory-alias/topic.md")).decision, "deny");
+});
+
+test("目录指令逐级选取覆盖文件、AGENTS 和 CLAUDE，发现与写入门禁使用同一选择", async (t) => {
+  const project = await tempProject(t);
+  const userDir = join(project.home, ".smelter");
+  const root = await realpath(project.cwd);
+  const ancestor = await put(join(root, "a/CLAUDE.md"), "上级 CLAUDE");
+  const standard = await put(join(root, "a/b/AGENTS.md"), "中层 AGENTS");
+  const override = await put(join(root, "a/b/c/AGENTS.override.md"), "下级覆盖");
+  const fallback = await put(join(root, "a/b/c/AGENTS.md"), "下级回退");
+  const target = await put(join(dirname(override), "data.txt"), "目标");
+  await Promise.all([
+    put(join(userDir, "AGENTS.override.md"), "用户覆盖"),
+    put(join(userDir, "AGENTS.md"), "被遮蔽用户 AGENTS"),
+    put(join(userDir, "CLAUDE.md"), "被遮蔽用户 CLAUDE"),
+    put(join(root, "CLAUDE.md"), "根目录 CLAUDE"),
+    put(join(root, "a/b/CLAUDE.md"), "被遮蔽中层 CLAUDE"),
+    put(join(root, "a/b/c/CLAUDE.md"), "被遮蔽下级 CLAUDE"),
+  ]);
+  const { resources, hooks, signal, check, tail } = await install(t, project, { memory: "off" });
+  const [prefix] = await hooks.collectStaticPrefixes();
+  assert.match(prefix.text, /用户覆盖[\s\S]*根目录 CLAUDE/);
+  assert.doesNotMatch(prefix.text, /被遮蔽/);
+  assert.equal((await check("write", target)).reason.split("：").at(-1), ancestor);
+  assert.deepEqual((await resources.readInstructions(target, signal)).sources.map(({ path }) => path), [ancestor, standard, override]);
+  assert.equal((await check("edit", target)).decision, "deny");
+  assert.deepEqual((await tail()).observations.map(({ source }) => source), [ancestor, standard, override]);
+  assert.equal((await check("write", target)).decision, "allow");
+
+  await unlink(override);
+  assert.deepEqual((await resources.readInstructions(target, signal)).sources.map(({ path }) => path), [fallback]);
+  assert.equal((await check("write", target)).reason.split("：").at(-1), fallback);
+  assert.deepEqual((await tail()).observations.map(({ source }) => source), [ancestor, standard, fallback]);
+  assert.equal((await check("edit", target)).decision, "allow");
+
+  await put(override, Buffer.from([0xff]));
+  assert.deepEqual((await resources.readInstructions(target, signal)).sources, []);
+  assert.ok((await check("write", target)).reason.startsWith(`目录指令不可读，禁止修改：${override}`));
 });
 
 test("不可读的目录指令记录诊断，继续发现下级指令并拒绝修改", async (t) => {

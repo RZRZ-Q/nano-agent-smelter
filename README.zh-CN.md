@@ -122,6 +122,8 @@ const judge = httpJudgePlugin({
 
 ## 深入文档
 
+- [12 课渐进式 Agent Harness 工程课程](docs/learn/README.md)
+- [与 Pi 本体的深度对照](docs/vs-pi.md)
 - [架构全景与一下午读穿源码导览](docs/architecture-panorama.md)
 - [v2 全能力熔炉架构设计 RFC](docs/v2-rfc.md)
 - [初代原型深度审计、18 项缺陷闭环与验证台账](docs/v1-audit-and-closure.md)

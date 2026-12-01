@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { composeApp, parseArgs, resolveModelConfig, runCli } from "@smelter/cli";
-import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, listSessionFiles, readAnyJournal } from "@smelter/core";
+import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, ToolsToken, listSessionFiles, readAnyJournal } from "@smelter/core";
 import { tempProject } from "@smelter/test-kit";
 
 const main = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -67,7 +67,7 @@ async function invoke(project, args, input = "") {
   const code = await runCli(["--cwd", project.cwd, ...args], {
     env: project.env,
     signal: new AbortController().signal,
-    stdin: Readable.from(input ? [input] : []),
+    stdin: Readable.from(Array.isArray(input) ? input : input ? [input] : []),
     stdout: capture(chunk => { stdout += chunk; }),
     stderr: capture(chunk => { stderr += chunk; }),
   });
@@ -251,6 +251,76 @@ test("--prompt 执行工具并写入 v4 Journal，列表、自动续接和指定
   assert.deepEqual((await readAnyJournal(path)).runs.map(item => item.status), ["completed", "completed", "completed"]);
 });
 
+test("位置参数、打印模式和 stdin 各提交一条完整提示词", async t => {
+  const project = await offlineProject(t);
+  const args = [...project.modelArgs, "--no-session"];
+  const prompt = "第一行\r\n第二行\n";
+  const bytes = Buffer.from(prompt);
+  for (const [flags, input, expected] of [
+    [["列出", "顶层模块"], "", "列出 顶层模块"],
+    [["-p", "直接打印"], "忽略这行\n", "直接打印"],
+    [["--prompt", "-"], [bytes.subarray(0, 2), bytes.subarray(2)], prompt],
+    [["-p", "-"], prompt, prompt],
+    [["--print"], prompt, prompt],
+  ]) {
+    const result = await invoke(project, [...args, ...flags], input);
+    assert.equal(result.code, 0, result.stderr);
+    assert.equal(result.stdout, `离线回答：${expected}\n`);
+  }
+  assert.deepEqual(await readdir(project.sessionsDir), []);
+});
+
+test("装配阶段应用临时会话、系统提示词和工具白名单", async t => {
+  const project = await offlineProject(t);
+  const base = ["--cwd", project.cwd, ...project.modelArgs];
+  const compose = (args) => composeApp(parseArgs([...base, ...args]), { env: project.env });
+  const app = await compose(["--no-session", "--system-prompt", "基础", "--append-system-prompt", "第一段",
+    "--append-system-prompt", "第二段", "--tools", "bash,read,missing", "--review", "deny"]);
+  try {
+    await app.get(LoopToken).run("临时提示词", { text() {}, notice() {} });
+    const configuration = app.get(SessionToken).latestConfiguration();
+    assert.ok(configuration.plugins.some(({ name }) => name === "store-memory"));
+    assert.ok(configuration.systemPrompt.startsWith("基础\n\n第一段\n\n第二段"));
+    assert.deepEqual(configuration.tools.map(({ name }) => name), ["read"]);
+    assert.equal(app.get(ToolsToken).get("bash"), undefined);
+    assert.equal(app.get(SessionToken).snapshot().length, 2);
+    assert.deepEqual(await readdir(project.sessionsDir), []);
+  } finally {
+    await app.close();
+  }
+
+  const disabled = await compose(["--no-tools"]);
+  await disabled.close();
+  const { path } = await onlySession(project);
+  const resumed = await compose(["--resume", path, "--append-system-prompt", "续接追加"]);
+  try {
+    const configuration = resumed.get(SessionToken).latestConfiguration();
+    assert.ok(configuration.systemPrompt.startsWith("续接追加"));
+    assert.deepEqual(configuration.tools, []);
+    assert.equal(resumed.get(ToolsToken).get("read"), undefined);
+  } finally {
+    await resumed.close();
+  }
+});
+
+test("/session 显示当前会话统计，/quit 退出交互", async t => {
+  const project = await offlineProject(t);
+  const result = await invoke(project, [...project.modelArgs, "--plain"], "先运行\n/session\n/quit\n不会运行\n");
+  assert.equal(result.code, 0, result.stderr);
+  const { header } = await onlySession(project);
+  assert.ok(result.stdout.includes(`会话 ID：${header.sessionId}\n工作目录：${header.cwd}\n`), result.stdout);
+  assert.match(result.stdout, /配置 revision：1\n消息条数：2\n运行轮数：1\n/);
+  assert.doesNotMatch(result.stdout, /不会运行/);
+});
+
+test("-v 与 --version 输出当前版本并跳过模型装配", async t => {
+  const project = await tempProject(t);
+  for (const flag of ["-v", "--version"]) {
+    assert.deepEqual(await invoke(project, [flag]), { code: 0, stdout: "0.1.0\n", stderr: "" });
+  }
+  assert.deepEqual(await readdir(project.sessionsDir), []);
+});
+
 test("共享 CommandsToken 提供帮助、插件、上下文、计量和手动压缩", async t => {
   const project = await offlineProject(t);
   const first = "待压缩的完整历史。".repeat(100);
@@ -368,22 +438,24 @@ test("/reject 恢复任务并跳过待审批工具", async t => {
 test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout: 15000 }, async t => {
   const project = await offlineProject(t);
   const options = { cwd: project.cwd, env: project.env, timeout: 5000 };
-  const args = ["--import", noNetwork, main, ...project.modelArgs, "--review", "checkpoint"];
+  const append = ["--append-system-prompt", "审批附加指令"];
+  const args = ["--import", noNetwork, main, ...project.modelArgs, "--review", "checkpoint", ...append];
   await exec(process.execPath, [...args, "--prompt", "写入文件"], options);
   const target = join(project.cwd, "result.txt");
   await assert.rejects(access(target), { code: "ENOENT" });
   const { path } = await onlySession(project);
   const journal = await readAnyJournal(path);
   assert.equal(journal.runs[0].status, "suspended");
+  assert.equal(journal.records.find(({ type }) => type === "configuration").systemPrompt, "审批附加指令");
   const suspended = journal.records.find(record => record.type === "checkpoint");
   assert.equal(suspended?.action, "suspended");
   assert.equal(suspended.checkpoint.toolName, "write");
 
-  const resume = ["--import", noNetwork, main, ...project.modelArgs, "--resume", path, "--prompt"];
-  const pending = await exec(process.execPath, [...resume, "/pending"], options);
+  const resume = ["--import", noNetwork, main, ...project.modelArgs, "--resume", path];
+  const pending = await exec(process.execPath, [...resume, "--prompt", "/pending"], options);
   assert.ok(pending.stdout.includes(suspended.checkpoint.id), pending.stdout);
   await assert.rejects(access(target), { code: "ENOENT" });
-  const approved = await exec(process.execPath, [...resume, "/approve"], options);
+  const approved = await exec(process.execPath, [...resume, ...append, "--prompt", "/approve"], options);
   assert.match(approved.stdout, /写入已完成/);
   assert.equal(await readFile(target, "utf8"), "离线工具结果");
   const restored = await readAnyJournal(path);
@@ -398,6 +470,7 @@ test("B16：下游关闭输出后帮助、会话列表、提示词和报错各�
   const project = await offlineProject(t);
   for (const [stream, args] of [
     ["stdout", ["--help"]],
+    ["stdout", ["-v"]],
     ["stdout", ["--list-sessions"]],
     ["stdout", [...project.modelArgs, "--prompt", "下游已关闭"]],
     ["stderr", ["--unknown"]],

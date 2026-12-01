@@ -5,6 +5,9 @@ import type { Plugin } from "@smelter/kernel";
 const fileLimit = 1024 * 1024;
 const pageLimit = 32 * 1024;
 const pathSchema = { type: "string", minLength: 1 };
+const oldTextSchema = { type: "string", minLength: 1 };
+const newTextSchema = { type: "string" };
+const singleEditFields = [["oldText", "newText"], ["old_text", "new_text"], ["old_string", "new_string"]] as const;
 
 function checkPath(path: unknown): asserts path is string {
   if (typeof path !== "string" || !path || path.includes("\0")) {
@@ -51,6 +54,8 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
             type: "object", required: ["path"], additionalProperties: false,
             properties: {
               path: pathSchema,
+              offset: { type: "integer", minimum: 1, description: "从第几行起读，等同于 start_line，默认 1。" },
+              limit: { type: "integer", minimum: 1, description: "最多读取多少行，等同于 max_lines，默认 200。" },
               start_line: { type: "integer", minimum: 1, default: 1 },
               start_column: { type: "integer", minimum: 1, default: 1, description: "首行从此列起读，按 Unicode 码点从 1 计数。" },
               max_lines: { type: "integer", minimum: 1, default: 200 },
@@ -60,14 +65,24 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
         },
         effects: { readOnly: true, concurrencySafe: true },
         async execute(args, { cwd, domain, signal }) {
-          const { path, start_line = 1, start_column = 1, max_lines = 200, line_numbers = false } = args as {
-            path: string; start_line?: number; start_column?: number; max_lines?: number; line_numbers?: boolean;
+          const { path, offset, limit, start_line, start_column = 1, max_lines, line_numbers = false } = args as {
+            path: string; offset?: number; limit?: number; start_line?: number; start_column?: number;
+            max_lines?: number; line_numbers?: boolean;
           };
           checkPath(path);
-          if ([start_line, start_column, max_lines].some((value) => !Number.isSafeInteger(value) || value < 1)
+          if ([offset, limit, start_line, start_column, max_lines].some((value) =>
+            value !== undefined && (!Number.isSafeInteger(value) || value < 1))
               || typeof line_numbers !== "boolean") {
             throw new Error("read 的行号、列号与行数须为正整数，line_numbers 须为布尔值");
           }
+          if (offset !== undefined && start_line !== undefined && offset !== start_line) {
+            throw new Error("read 的 offset 和 start_line 冲突");
+          }
+          if (limit !== undefined && max_lines !== undefined && limit !== max_lines) {
+            throw new Error("read 的 limit 和 max_lines 冲突");
+          }
+          const startLine = offset ?? start_line ?? 1;
+          const maxLines = limit ?? max_lines ?? 200;
           signal.throwIfAborted();
           const requested = resolve(cwd, path);
           const override = await resources?.readOverride(requested, signal);
@@ -86,11 +101,11 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
             while (offset < text.length) {
               const newline = text.indexOf("\n", offset);
               const end = newline < 0 ? text.length : newline;
-              if (line - start_line >= max_lines) {
+              if (line - startLine >= maxLines) {
                 laterLines = true;
                 return;
               }
-              if (line >= start_line) {
+              if (line >= startLine) {
                 if (!started) {
                   const prefix = `${selected ? "\n" : ""}${line_numbers ? `${line}: ` : ""}`;
                   if (Buffer.byteLength(prefix) > body.length - size) {
@@ -103,7 +118,7 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
                 }
                 // 解码器负责跨块 UTF-8，for-of 保持每个 Unicode 码点完整。
                 for (const character of text.slice(offset, end)) {
-                  if (line !== start_line || column >= start_column) {
+                  if (line !== startLine || column >= start_column) {
                     if (Buffer.byteLength(character) > body.length - size) {
                       outputTruncated = true;
                       return;
@@ -133,7 +148,7 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
           if (!outputTruncated && !laterLines) consume(decodeUtf8(decoder));
           signal.throwIfAborted();
           const next = outputTruncated || laterLines ? { next_start_line: line, next_start_column: column } : undefined;
-          const range = selected ? `${start_line}-${start_line + selected - 1}` : "空范围";
+          const range = selected ? `${startLine}-${startLine + selected - 1}` : "空范围";
           const continuation = next ? `；续读 start_line=${line}, start_column=${column}` : "";
           const summary = `行范围：${range}；${next ? "已截断" : "未截断"}` +
             `${outputTruncated ? "（输出上限 32 KiB）" : ""}${continuation}` +
@@ -163,34 +178,86 @@ export function editPlugin(): Plugin {
       ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
         schema: {
           name: "edit",
-          description: "精确替换 UTF-8 文件中唯一一处 old_text，替换前后均最多 1 MiB。",
+          description: "精确替换 UTF-8 文件中的文本，每处须在原文中唯一匹配且互不重叠，替换前后均最多 1 MiB。",
           parameters: {
-            type: "object", required: ["path", "old_text", "new_text"], additionalProperties: false,
-            properties: { path: pathSchema, old_text: { type: "string", minLength: 1 }, new_text: { type: "string" } },
+            type: "object", required: ["path"], additionalProperties: false,
+            properties: {
+              path: pathSchema,
+              edits: {
+                type: "array", minItems: 1, description: "一处或多处替换，各项在同一份原文中匹配。",
+                items: {
+                  type: "object", required: ["oldText", "newText"], additionalProperties: false,
+                  properties: { oldText: oldTextSchema, newText: newTextSchema },
+                },
+              },
+              oldText: oldTextSchema, newText: newTextSchema,
+              old_text: oldTextSchema, new_text: newTextSchema,
+              old_string: oldTextSchema, new_string: newTextSchema,
+            },
           },
         },
         effects: { readOnly: false, concurrencySafe: false },
         async execute(args, { cwd, domain, signal }) {
-          const { path, old_text, new_text } = args as { path: string; old_text: string; new_text: string };
+          const fields = args as Record<string, unknown>;
+          const { path, edits } = fields;
           checkPath(path);
-          if (typeof old_text !== "string" || !old_text || typeof new_text !== "string") {
-            throw new Error("edit 需要非空 old_text 与字符串 new_text");
+          const singles = singleEditFields.filter(([oldKey, newKey]) =>
+            fields[oldKey] !== undefined || fields[newKey] !== undefined);
+          if (singles.length + Number(edits !== undefined) !== 1) {
+            throw new Error("edit 须使用一种参数形式：edits、oldText/newText、old_text/new_text 或 old_string/new_string");
           }
-          if (old_text.includes("\0") || new_text.includes("\0")) throw new Error("edit 拒绝包含 NUL 的文本");
+          const [oldKey, newKey] = singles[0] ?? ["oldText", "newText"];
+          const inputs = edits === undefined ? [{ oldText: fields[oldKey], newText: fields[newKey] }] : edits;
+          if (!Array.isArray(inputs) || !inputs.length) throw new Error("edit 的 edits 须为非空数组");
+          const pairs = Array.from(inputs, (input: unknown) => {
+            if (input === null || typeof input !== "object" || Array.isArray(input)) {
+              throw new Error("edit 的每项替换须为包含 oldText 和 newText 的对象");
+            }
+            const { oldText, newText, ...extra } = input as Record<string, unknown>;
+            if (Object.keys(extra).length) throw new Error("edit 的替换项只允许 oldText 和 newText");
+            if (typeof oldText !== "string" || !oldText || typeof newText !== "string") {
+              throw new Error(`edit 需要非空 ${oldKey} 与字符串 ${newKey}`);
+            }
+            if (oldText.includes("\0") || newText.includes("\0")) throw new Error("edit 拒绝包含 NUL 的文本");
+            return { oldText, newText };
+          });
           signal.throwIfAborted();
           const target = await domain.resolvePath(path, cwd);
           const source = await domain.readBytes(target, fileLimit + 1, signal);
           if (source.length > fileLimit) throw new Error("edit 源文件超过 1 MiB，未修改");
           if (source.includes(0)) throw new Error("edit 拒绝包含 NUL 的二进制文件");
           const text = decodeUtf8(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }), source);
-          const index = text.indexOf(old_text);
-          if (index < 0) throw new Error("edit 未找到 old_text，未修改");
-          if (text.indexOf(old_text, index + 1) >= 0) throw new Error("edit 找到多处 old_text，未修改");
-          const replacement = Buffer.from(text.slice(0, index) + new_text + text.slice(index + old_text.length));
-          if (replacement.length > fileLimit) throw new Error("edit 替换后文件超过 1 MiB，未修改");
+          const crlf = (edits !== undefined || oldKey === "oldText") && text.includes("\r\n") && !/(?<!\r)\n/.test(text);
+          const matches = pairs.map((pair, index) => {
+            const oldText = crlf ? pair.oldText.replace(/\r?\n/g, "\r\n") : pair.oldText;
+            const newText = crlf ? pair.newText.replace(/\r?\n/g, "\r\n") : pair.newText;
+            const label = edits === undefined ? oldKey : `edits[${index}].oldText`;
+            const start = text.indexOf(oldText);
+            if (start < 0) throw new Error(`edit 未找到 ${label}，未修改`);
+            if (text.indexOf(oldText, start + 1) >= 0) throw new Error(`edit 找到多处 ${label}，未修改`);
+            return { start, end: start + oldText.length, newText };
+          }).sort((a, b) => a.start - b.start);
+          let end = 0;
+          const parts = [];
+          for (const match of matches) {
+            if (match.start < end) throw new Error("edit 的替换范围重叠，未修改");
+            parts.push(text.slice(end, match.start), match.newText);
+            end = match.end;
+          }
+          parts.push(text.slice(end));
+          const updated = parts.join("");
+          if (Buffer.byteLength(updated) > fileLimit) throw new Error("edit 替换后文件超过 1 MiB，未修改");
+          const replacement = Buffer.from(updated);
           signal.throwIfAborted();
-          await domain.writeBytes(target, replacement, signal);
-          return { content: [{ type: "text", text: `已替换 1 处：${target}（${replacement.length} 字节）` }] };
+          const atomic = domain as ExecutionDomain & {
+            writeBytesAtomic?(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
+          };
+          if (edits !== undefined && atomic.writeBytesAtomic) {
+            await atomic.writeBytesAtomic(target, source, replacement, signal);
+          } else {
+            await domain.writeBytes(target, replacement, signal);
+          }
+          return { content: [{ type: "text", text: `已替换 ${matches.length} 处：${target}（${replacement.length} 字节）` }] };
         },
       }));
     },

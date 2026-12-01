@@ -1,11 +1,11 @@
 import assert from "node:assert/strict";
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdir, readFile, readdir, realpath, stat, writeFile } from "node:fs/promises";
+import { chmod, lstat, mkdir, open, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { DomainToken, ResourcesToken, ToolsToken, hooksPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin } from "@smelter/core";
+import { DomainToken, ResourcesToken, ToolsToken, hooksPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin, validateToolArguments } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { resourcesPlugin } from "../../resources/dist/index.js";
 import { tempProject } from "../../test-kit/src/index.ts";
@@ -98,6 +98,26 @@ test("read 流式定位大文件尾部，按 Unicode 码点续读跨 UTF-8 块�
   await assert.rejects(run("read", { path: "bad.txt" }), /NUL/);
 });
 
+test("read 接受 Pi 的 offset 和 limit，并检查与原参数的冲突", async (t) => {
+  const { cwd, tools, run } = await setup(t);
+  const path = "lines.txt";
+  await writeFile(join(cwd, path), Array.from({ length: 201 }, (_, i) => `line ${i + 1}`).join("\n"));
+  const piArgs = { path, offset: 2, limit: 2 };
+  validateToolArguments(tools.get("read").schema, piArgs);
+  const page = await run("read", piArgs);
+  assert.equal(pageBody(page), "line 2\nline 3");
+  assert.deepEqual(page.details, { next_start_line: 4, next_start_column: 1 });
+  const same = await run("read", { ...piArgs, start_line: 2, max_lines: 2, start_column: 2, line_numbers: true });
+  assert.equal(pageBody(same), "2: ine 2\n3: line 3");
+  const standard = await run("read", { path });
+  assert.equal(pageBody(standard).split("\n").length, 200);
+  assert.deepEqual(standard.details, { next_start_line: 201, next_start_column: 1 });
+  await assert.rejects(run("read", { ...piArgs, start_line: 3 }), /offset.*start_line.*冲突/);
+  await assert.rejects(run("read", { ...piArgs, max_lines: 3 }), /limit.*max_lines.*冲突/);
+  await assert.rejects(run("read", { path, offset: 0 }), /正整数/);
+  await assert.rejects(run("read", { path, limit: 1.5 }), /正整数/);
+});
+
 test("read 优先读取资源覆盖，并将新发现的规则来源带到结果", async (t) => {
   const { app, cwd, run } = await setup(t, { withResources: true });
   const nested = join(await realpath(cwd), "nested");
@@ -152,6 +172,92 @@ test("edit 与 write 经执行域操作，检查唯一匹配、普通文件、�
   assert.equal((await stat(join(cwd, path))).size, oversize.length);
   await assert.rejects(run("write", { path: "missing/child", content: "x" }), { code: "ENOENT" });
   await assert.rejects(run("write", { path: ".", content: "x" }), /普通文件|EISDIR/);
+});
+
+test("edit 接受 Pi 批量与单项参数和 Claude 单项参数", async (t) => {
+  const { cwd, tools, run } = await setup(t);
+  const path = "edit.txt";
+  const target = join(cwd, path);
+  const initial = "alpha\r\nbeta\r\ngamma\r\n";
+  const schema = tools.get("edit").schema;
+  await writeFile(target, initial);
+  await chmod(target, 0o640);
+  const original = await open(target, "r");
+  try {
+    const args = { path, edits: [{ oldText: "beta\n", newText: "alpha\n" }, { oldText: "alpha", newText: "omega" }] };
+    validateToolArguments(schema, args);
+    assert.match((await run("edit", args)).content[0].text, /已替换 2 处/);
+    assert.equal(await readFile(target, "utf8"), "omega\r\nalpha\r\ngamma\r\n");
+    assert.equal(await original.readFile("utf8"), initial);
+    assert.equal((await stat(target)).mode & 0o777, 0o640);
+  } finally {
+    await original.close();
+  }
+  for (const args of [{ path, oldText: "omega", newText: "pi" }, { path, old_string: "pi", new_string: "claude" }]) {
+    validateToolArguments(schema, args);
+    await run("edit", args);
+  }
+  assert.equal(await readFile(target, "utf8"), "claude\r\nalpha\r\ngamma\r\n");
+});
+
+test("edit 批量拒绝无效、未匹配、重复与重叠的替换，不写入部分结果", async (t) => {
+  const { cwd, run } = await setup(t);
+  const path = "edit.txt";
+  const target = join(cwd, path);
+  const initial = "abcdef\nrepeat\nrepeat";
+  await writeFile(target, initial);
+  for (const [edits, error] of [
+    [[], /非空数组/],
+    [[{ oldText: "abc" }], /newText/],
+    [[{ oldText: "abc", newText: "A", extra: true }], /只允许/],
+    [[{ oldText: "abc", newText: "A" }, { oldText: "missing", newText: "B" }], /未找到/],
+    [[{ oldText: "abc", newText: "A" }, { oldText: "repeat", newText: "B" }], /多处/],
+    [[{ oldText: "abc", newText: "A" }, { oldText: "cde", newText: "B" }], /重叠/],
+    [[{ oldText: "abc", newText: "A" }, { oldText: "bc", newText: "B" }], /重叠/],
+    [[{ oldText: "abc", newText: "A\0" }], /NUL/],
+    [[{ oldText: "abc", newText: "好".repeat(200_000) }, { oldText: "def", newText: "好".repeat(200_000) }], /替换后文件超过/],
+  ]) {
+    await assert.rejects(run("edit", { path, edits }), error);
+    assert.equal(await readFile(target, "utf8"), initial);
+  }
+  await assert.rejects(run("edit", { path, oldText: "abc", new_text: "A" }), /一种参数形式/);
+});
+
+test("宿主批量 edit 经符号链接更新原文件，并拒绝覆盖已经变化的原文", async (t) => {
+  const { cwd, domain, run } = await setup(t);
+  const path = "link.txt";
+  const target = join(cwd, "target.txt");
+  await writeFile(target, "old text");
+  await symlink("target.txt", join(cwd, path));
+  await run("edit", { path, edits: [{ oldText: "old", newText: "new" }] });
+  assert.ok((await lstat(join(cwd, path))).isSymbolicLink());
+  assert.equal(await readFile(target, "utf8"), "new text");
+
+  const readBytes = domain.readBytes;
+  domain.readBytes = async (...args) => {
+    const previous = await readBytes(...args);
+    await writeFile(target, "usertext");
+    return previous;
+  };
+  await assert.rejects(run("edit", { path, edits: [{ oldText: "new", newText: "discarded" }] }), /发生变化/);
+  assert.equal(await readFile(target, "utf8"), "usertext");
+  assert.deepEqual((await readdir(cwd)).sort(), [".git", "link.txt", "target.txt"]);
+});
+
+test("bash 接受以秒表示的超时，保留毫秒参数并检查冲突", async (t) => {
+  const { tools, run } = await setup(t);
+  const args = { command: "printf ok", timeout: 1.001, timeout_ms: 1001 };
+  validateToolArguments(tools.get("bash").schema, args);
+  const same = await run("bash", args);
+  assert.equal(same.isError, false);
+  assert.match(same.content[0].text, /stdout:\nok\nstderr:/);
+  const timeout = await run("bash", { command: "exec sleep 1", timeout: 0.05 });
+  assert.equal(timeout.details.timedOut, true);
+  for (const value of [0, -1, Number.POSITIVE_INFINITY, 2_147_483.648]) {
+    await assert.rejects(run("bash", { command: "printf unexpected", timeout: value }), /有限秒数/);
+  }
+  await assert.rejects(run("bash", { ...args, timeout: 1.0011 }), /timeout.*timeout_ms.*冲突/);
+  await assert.rejects(run("bash", { ...args, timeout_ms: 1001.1 }), /timeout_ms.*整数/);
 });
 
 test("bash 通过宿主域执行并清理 POSIX 进程组，返回 0600 工件", async (t) => {

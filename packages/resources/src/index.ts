@@ -18,6 +18,7 @@ export interface ResourcesOptions {
   memory?: MemoryMode;
   skills?: string[];
   userDir?: string;
+  env?: NodeJS.ProcessEnv;
   loadIdentity?: boolean;
   maxResourceBytes?: number;
 }
@@ -25,14 +26,34 @@ export interface ResourcesOptions {
 type Diagnostic = ResourceStatus["diagnostics"][number];
 type FixedSnapshot = Awaited<ReturnType<FixedResourceProvider["provide"]>>;
 const MARKDOWN_LIMIT = 1024 * 1024;
+const INSTRUCTION_NAMES = ["AGENTS.override.md", "AGENTS.md", "CLAUDE.md"];
+
+async function readDirectoryRule(scope: string, directory: string, signal: AbortSignal) {
+  for (const name of INSTRUCTION_NAMES) {
+    const path = resolve(directory, name);
+    try {
+      const rule = await readResource(scope, path, signal, MARKDOWN_LIMIT);
+      if (rule) return { rule };
+    } catch (error) {
+      signal.throwIfAborted();
+      return { diagnostic: { path, message: (error as Error).message } };
+    }
+  }
+}
+
+async function optionalRule(scope: string, directory: string, diagnostics: Diagnostic[], signal: AbortSignal) {
+  const selected = await readDirectoryRule(scope, directory, signal);
+  if (selected?.diagnostic) diagnostics.push(selected.diagnostic);
+  return selected?.rule;
+}
 
 function budget(maxBytes: number, diagnostics: Diagnostic[]) {
   let used = 0;
   return {
     get used() { return used; },
-    take(path: string, value: string, separator = "", whole = false) {
+    take(path: string, value: string, separator = "", whole = false, reserve = 0) {
       const bytes = Buffer.from(value);
-      const remaining = maxBytes - used - Buffer.byteLength(separator);
+      const remaining = maxBytes - used - Buffer.byteLength(separator) - reserve;
       if (remaining < bytes.length) {
         diagnostics.push({ path, message: "已达到资源上下文预算，内容被截断" });
         if (whole || remaining <= 0) return { text: "", complete: false };
@@ -60,15 +81,25 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
       const sessionCwd = resolve(session.header.cwd);
       const cwd = await canonicalTarget(sessionCwd);
       const root = await findProjectRoot(cwd);
-      const userDir = await canonicalTarget(resolve(options.userDir ?? process.env.SMELTER_HOME ?? resolve(homedir(), ".smelter")));
-      const identityDir = options.loadIdentity ? await canonicalTarget(options.userDir === undefined ? homedir() : userDir) : userDir;
+      const env = options.env ?? process.env;
+      const configuredUserDir = options.userDir ?? env.SMELTER_HOME;
+      const envHome = env.HOME || env.USERPROFILE;
+      const userDirPath = resolve(configuredUserDir ?? resolve(envHome || homedir(), ".smelter"));
+      const homePath = envHome ? resolve(envHome) : env === process.env && configuredUserDir === undefined ? dirname(userDirPath) : undefined;
+      const home = homePath && inside(homePath, dirname(userDirPath)) ? await canonicalTarget(homePath) : undefined;
+      const userDir = configuredUserDir === undefined
+        ? await scopedTarget(home ?? await canonicalTarget(dirname(userDirPath)), userDirPath)
+        : await canonicalTarget(userDirPath);
+      const sharedHome = home && inside(home, dirname(userDir)) ? home : undefined;
+      const identityHome = options.loadIdentity && options.userDir === undefined
+        ? envHome || (env === process.env ? homedir() : undefined)
+        : undefined;
+      const identityDir = identityHome ? home ?? await canonicalTarget(resolve(identityHome)) : userDir;
       const memory = options.memory ?? "project";
       const maxBytes = options.maxResourceBytes ?? 128 * 1024;
       if (!["off", "read", "project"].includes(memory)) throw new Error(`未知记忆模式：${memory}`);
       if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("maxResourceBytes 必须是正整数");
 
-      const projectRule = resolve(root, "AGENTS.md");
-      const userRule = resolve(userDir, "AGENTS.md");
       const memoryDirs = [resolve(root, MEMORY_DIR), resolve(root, LEGACY_MEMORY_DIR)];
       const appendOnlyLogs = [ADMISSIONS, EPISODES].map((path) => resolve(root, path));
       const reserveLogCase = process.platform === "darwin" || process.platform === "win32";
@@ -76,7 +107,7 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
         log === path || (reserveLogCase && log.toLowerCase() === path.toLowerCase()));
       const denyLog = (path: string) => ({ allow: false, reason: `项目日志仅允许通过专用接口追加：${path}` });
       const visited = new Set([cwd]);
-      const delivered = new Map<string, string>();
+      const delivered = new Map<string, Pick<TextResource, "path" | "hash">>();
       const bodyHashes = new Map<string, string>();
       const providers = new Map<FixedResourceProvider, { snapshot?: Promise<FixedSnapshot> }>();
       const startupDiagnostics: Diagnostic[] = [];
@@ -93,10 +124,11 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
         }
       }
 
-      const staticRules = (await Promise.all([[userDir, userRule], [root, projectRule]].map(([scope, path]) =>
-        optional(path, startupDiagnostics, signal, () => readResource(scope, path, signal, MARKDOWN_LIMIT)),
-      ))).filter((rule): rule is TextResource => rule !== undefined);
-      const index = await loadSkills({ projectRoot: root, userDir, paths: options.skills }, signal);
+      const [userRule, projectRule] = await Promise.all([userDir, root].map((directory) =>
+        optionalRule(directory, directory, startupDiagnostics, signal),
+      ));
+      const staticRules = [userRule, projectRule].filter((rule): rule is TextResource => rule !== undefined);
+      const index = await loadSkills({ projectRoot: root, userDir, home: sharedHome, paths: options.skills }, signal);
       startupDiagnostics.push(...index.diagnostics);
 
       for (const note of session.lastRequest()?.contextNotes ?? []) {
@@ -107,16 +139,25 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
           }
         }
       }
-      function rulePaths(directory: string) {
-        const paths: string[] = [];
-        if (!inside(root, directory)) return paths;
+      function ruleDirectories(directory: string) {
+        const directories: string[] = [];
+        if (!inside(root, directory)) return directories;
         for (let dir = directory;; dir = dirname(dir)) {
-          paths.unshift(resolve(dir, "AGENTS.md"));
-          if (dir === root) return paths;
+          directories.unshift(dir);
+          if (dir === root) return directories;
         }
       }
       const formatRule = (rule: TextResource) =>
         `目录指令（${rule.path}，适用于所在目录及子目录，更具体目录优先）\n${rule.text}`;
+
+      function wasDelivered(rule: TextResource) {
+        const previous = delivered.get(dirname(rule.path));
+        return previous?.path === rule.path && previous.hash === rule.hash;
+      }
+
+      function markDelivered({ path, hash }: TextResource) {
+        delivered.set(dirname(path), { path, hash });
+      }
 
       function inSessionPath(path: string) {
         return inside(sessionCwd, path) ? resolve(cwd, relative(sessionCwd, path)) : path;
@@ -145,14 +186,14 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
         const skills = new Map(index.skills.map((item) => [item.name, item]));
         let instructions = "";
 
-        function add(path: string, text: string, whole = false) {
-          const item = bytes.take(path, text, instructions ? "\n\n" : "", whole);
+        function add(path: string, text: string, whole = false, reserve = 0) {
+          const item = bytes.take(path, text, instructions ? "\n\n" : "", whole, reserve);
           instructions += item.text;
           return item;
         }
 
         for (const rule of staticRules) {
-          const result = add(rule.path, rule.path === userRule ? `用户指令（${userRule}）\n${rule.text}` : formatRule(rule));
+          const result = add(rule.path, rule === userRule ? `用户指令（${rule.path}）\n${rule.text}` : formatRule(rule));
           if (result.text) sources.push(source("instructions", rule));
           if (result.complete) rules.push(rule);
         }
@@ -170,13 +211,18 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
             skills.set(item.name, { ...item, source: "fixed", ...(shadowed.length ? { shadowed } : {}) });
           }
         }
+        const skillClosing = "\n</available_skills>";
+        let hasSkills = false;
         for (const item of skills.values()) {
           const { bodyHash: _bodyHash, ...metadata } = item;
           const json = JSON.stringify(metadata);
-          if (add(item.path, `可用 Skill（匹配任务时先读取 SKILL.md）\n${json}`, true).complete) {
+          const opening = hasSkills ? "" : "<available_skills>\n";
+          if (add(item.path, `${opening}可用 Skill（匹配任务时先读取 SKILL.md）\n${json}`, true, Buffer.byteLength(skillClosing)).complete) {
+            hasSkills = true;
             sources.push({ kind: "skill", path: item.path, hash: sha256(json) });
           }
         }
+        if (hasSkills) instructions += bytes.take("available_skills", skillClosing).text;
         return { instructions, sources, skills: [...skills.values()], used: bytes.used, rules };
       }
 
@@ -204,13 +250,12 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
           return item.complete;
         }
 
-        const paths = new Set([...visited].flatMap(rulePaths));
-        for (const path of paths) {
-          const rule = await optional(path, diagnostics, requestSignal, () => readResource(root, path, requestSignal, MARKDOWN_LIMIT));
+        const directories = new Set([...visited].flatMap(ruleDirectories));
+        for (const directory of directories) {
+          const rule = await optionalRule(root, directory, diagnostics, requestSignal);
           if (!rule) continue;
-          const stableHash = (inTail ? delivered.get(path) : stable.rules.find((item) => item.path === path)?.hash);
-          if (path === projectRule && rule.hash === stableHash &&
-            stable.rules.some((item) => item.path === path && item.hash === rule.hash)) continue;
+          if (directory === root && (!inTail || wasDelivered(rule)) &&
+            stable.rules.some((item) => item.path === rule.path && item.hash === rule.hash)) continue;
           if (add("instructions", rule, formatRule(rule))) pendingRules.push(rule);
         }
 
@@ -241,7 +286,7 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
 
         requestSignal.throwIfAborted();
         if (inTail) {
-          for (const rule of pendingRules) delivered.set(rule.path, rule.hash);
+          for (const rule of pendingRules) markDelivered(rule);
         }
         current = {
           projectRoot: root, memory, sources, skills: stable.skills, diagnostics,
@@ -274,9 +319,9 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
           requestSignal.throwIfAborted();
           const directory = dirname(await canonicalTarget(resolve(cwd, path)));
           const sources: ResourceSource[] = [];
-          for (const path of rulePaths(directory)) {
-            const rule = await optional(path, current.diagnostics, requestSignal, () => readResource(root, path, requestSignal, MARKDOWN_LIMIT));
-            if (rule && delivered.get(path) !== rule.hash) sources.push(source("instructions", rule));
+          for (const parent of ruleDirectories(directory)) {
+            const rule = await optionalRule(root, parent, current.diagnostics, requestSignal);
+            if (rule && !wasDelivered(rule)) sources.push(source("instructions", rule));
           }
           requestSignal.throwIfAborted();
           if (inside(root, directory)) visited.add(directory);
@@ -308,7 +353,9 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
       const hooks = ctx.get(HooksToken);
       ctx.defer(hooks.staticPrefix(ctx.name, async () => {
         const stable = frozenStatic ??= assembleStatic(await fixed(signal), staticDiagnostics);
-        for (const rule of stable.rules) delivered.set(rule.path, rule.hash);
+        for (const rule of stable.rules) {
+          if (!delivered.has(dirname(rule.path))) markDelivered(rule);
+        }
         return stable.instructions || undefined;
       }));
       ctx.defer(hooks.tailContext(ctx.name, async ({ signal, note }) => {
@@ -358,15 +405,14 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
           signal.throwIfAborted();
           return { allow: false, reason: (error as Error).message };
         }
-        for (const path of rulePaths(dirname(target))) {
-          try {
-            const rule = await readResource(root, path, signal, MARKDOWN_LIMIT);
-            if (rule && delivered.get(path) !== rule.hash) {
-              return { allow: false, reason: `修改前请用 read 读取目录指令，待下一请求加载后再修改：${path}` };
-            }
-          } catch (error) {
-            signal.throwIfAborted();
-            return { allow: false, reason: `目录指令不可读，禁止修改：${path}（${(error as Error).message}）` };
+        for (const directory of ruleDirectories(dirname(target))) {
+          const selected = await readDirectoryRule(root, directory, signal);
+          if (selected?.diagnostic) {
+            const { path, message } = selected.diagnostic;
+            return { allow: false, reason: `目录指令不可读，禁止修改：${path}（${message}）` };
+          }
+          if (selected?.rule && !wasDelivered(selected.rule)) {
+            return { allow: false, reason: `修改前请用 read 读取目录指令，待下一请求加载后再修改：${selected.rule.path}` };
           }
         }
         signal.throwIfAborted();

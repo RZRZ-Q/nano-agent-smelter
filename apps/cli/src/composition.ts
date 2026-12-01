@@ -2,8 +2,8 @@ import { realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
-  CommandsToken, LoopToken, StoreToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
-  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, newSessionFile, readAnyJournal, serialExecutorPlugin,
+  CommandsToken, LoopToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
+  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readAnyJournal, serialExecutorPlugin,
   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
 } from "@smelter/core";
@@ -58,6 +58,10 @@ export function coreCommandsPlugin(): Plugin {
     requires: [CommandsToken],
     setup(ctx) {
       const registry = ctx.get(CommandsToken);
+      const exit = (command: CommandContext) => {
+        command.loop.cancel();
+        command.exit?.();
+      };
       const commands: SlashCommand[] = [
         { name: "help", description: "列出可用命令", run: ({ write }) =>
           write(registry.list().map(({ name, description }) => `/${name}  ${description}`).join("\n") + "\n") },
@@ -66,6 +70,14 @@ export function coreCommandsPlugin(): Plugin {
         { name: "context", description: "查看上下文状态", run: ({ loop, write }) => {
           const { rawMessages, activeMessages, estimatedTokens, inputBudget, projectionVersion } = loop.inspect().context;
           return write(`上下文：${activeMessages}/${rawMessages} 条消息，估算 ${estimatedTokens}/${inputBudget} token，投影版本 ${projectionVersion}\n`);
+        } },
+        { name: "session", description: "查看会话信息与统计", run: ({ session, write }) => {
+          const { sessionId, cwd } = session.header;
+          const revision = session.latestConfiguration()?.revision ?? "无";
+          const records = session.records();
+          const messages = records.filter(({ type }) => type === "message").length;
+          const runs = records.filter(({ type }) => type === "run-start").length;
+          return write(`会话 ID：${sessionId}\n工作目录：${cwd}\n配置 revision：${revision}\n消息条数：${messages}\n运行轮数：${runs}\n`);
         } },
         { name: "usage", description: "查看会话用量与费用", run: ({ session, write }) =>
           write(`${formatUsage(summarizeUsage(session.records()))}\n`) },
@@ -83,10 +95,8 @@ export function coreCommandsPlugin(): Plugin {
         } },
         { name: "approve", description: "批准待审批工具，可指定断点 ID", run: (command) => decide(command, "approved") },
         { name: "reject", description: "拒绝待审批工具，可附断点 ID 与理由", run: (command) => decide(command, "rejected") },
-        { name: "exit", description: "退出交互", run(command: CommandContext) {
-          command.loop.cancel();
-          command.exit?.();
-        } },
+        { name: "exit", description: "退出交互", run: exit },
+        { name: "quit", description: "退出交互", run: exit },
       ];
       for (const command of commands) ctx.defer(registry.register(ctx.name, command));
     },
@@ -127,8 +137,13 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
 
   const saved = previous?.metadata;
   const review = config.review ?? (saved?.review === "deny" || saved?.review === "checkpoint" ? saved.review : undefined);
-  const system = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
+  const baseSystem = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
+  const appendSystemPrompt = config.appendSystemPrompt ?? (config.system === undefined && Array.isArray(saved?.appendSystemPrompt)
+    ? saved.appendSystemPrompt.filter((part): part is string => typeof part === "string") : undefined);
+  const system = [...(baseSystem ? [baseSystem] : []), ...(appendSystemPrompt ?? [])].join("\n\n");
   const memory = config.memory ?? (saved?.memory === "read" || saved?.memory === "project" ? saved.memory : "off");
+  const toolNames = config.tools ?? (Array.isArray(saved?.tools)
+    ? saved.tools.filter((name): name is string => typeof name === "string") : undefined);
   const skills = config.skills.length ? config.skills.map((skill) => resolve(cwd, skill))
     : Array.isArray(saved?.skills) ? saved.skills.filter((item): item is string => typeof item === "string") : [];
   const loadIdentity = config.loadIdentity || saved?.loadIdentity === true;
@@ -149,12 +164,11 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     thinking: config.thinking ?? (sameProvider ? configuredModel?.thinking : undefined),
   };
 
-  const managed = resume === undefined && config.session === undefined;
-  const path = resume ?? (config.session === undefined
+  const path = config.noSession ? undefined : resume ?? (config.session === undefined
     ? (await newSessionFile(cwd, sessionsDir)).path : resolve(cwd, config.session));
-  const store = jsonlStorePlugin(path, resume !== undefined, { sync: true });
+  const store = path === undefined ? memoryStorePlugin() : jsonlStorePlugin(path, resume !== undefined, { sync: true });
   let booted = false;
-  if (managed) {
+  if (path !== undefined && resume === undefined && config.session === undefined) {
     const { setup } = store;
     store.setup = (ctx) => setup({
       ...ctx,
@@ -173,7 +187,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     store,
     sessionPlugin({ cwd, expectedRevision: previous?.revision }), hostDomainPlugin({ root: cwd }),
     hooksPlugin(), toolsPlugin(),
-    resourcesPlugin({ userDir: env === process.env ? undefined : userDir, memory, skills, loadIdentity }),
+    resourcesPlugin({ env, memory, skills, loadIdentity }),
     readPlugin({ withResources: true }), historyReadPlugin(), editPlugin(), writePlugin(), bashPlugin(),
     serialExecutorPlugin(), commandsPlugin(), coreCommandsPlugin(),
   ];
@@ -260,12 +274,16 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   external.push(...(options.plugins ?? []).map((plugin) => ({ plugin, source: "injected" })));
   for (const { plugin, source } of external) if (!plugin.requires.includes(LoopToken)) add(plugin, source);
   if (review) install("preset-review", () => reviewPresetPlugin({ mode: review }));
+  if (toolNames !== undefined) add({
+    name: "cli-tool-filter", requires: [ToolsToken],
+    setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
+  });
   install("loop", () => loopPlugin({
     systemPrompt: system, sources: [], plugins: provenance,
     // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
     budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
     metadata: {
-      system, memory, skills, loadIdentity, review,
+      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, review, tools: toolNames,
       externalModel: replacesModel,
       customBaseUrl: endpoint ? customBaseUrl : undefined,
       customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,

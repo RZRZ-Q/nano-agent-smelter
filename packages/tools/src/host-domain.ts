@@ -1,8 +1,8 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
-import { mkdir, open, type FileHandle } from "node:fs/promises";
-import { resolve } from "node:path";
+import { lstat, mkdir, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
+import { dirname, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -146,6 +146,7 @@ function preview(output: OutputCapture): { text: string; truncated: boolean } {
 
 export function createHostDomain(options: HostDomainOptions): ExecutionDomain & {
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
+  writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
 } {
   if (process.platform === "win32") throw new Error("HostDomain 仅支持 POSIX 系统");
   const root = resolve(options.root);
@@ -402,6 +403,57 @@ export function createHostDomain(options: HostDomainOptions): ExecutionDomain & 
         await file.truncate(content.length);
       } finally {
         await file.close();
+      }
+    },
+    async writeBytesAtomic(path, expected, content, signal) {
+      signal.throwIfAborted();
+      const requested = resolve(root, path);
+      const target = await realpath(requested);
+      const original = await open(target, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
+      try {
+        const before = await original.stat({ bigint: true });
+        if (!before.isFile()) throw new Error("edit 仅支持普通文件");
+        if (before.nlink !== 1n) throw new Error("edit 的原子批量替换不支持有多个硬链接的文件");
+        const changed = "edit 源文件在读取后发生变化，未修改";
+        if (before.size !== BigInt(expected.length)) throw new Error(changed);
+        const temporary = resolve(dirname(target), `.smelter-edit-${randomUUID()}.tmp`);
+        signal.throwIfAborted();
+        const staged = await open(temporary, "wx", 0o600);
+        let committed = false;
+        try {
+          try {
+            await staged.writeFile(content);
+            const { uid, gid } = await staged.stat({ bigint: true });
+            if (uid !== before.uid || gid !== before.gid) await staged.chown(Number(before.uid), Number(before.gid));
+            await staged.chmod(Number(before.mode & 0o777n));
+          } finally {
+            await staged.close();
+          }
+
+          const snapshot = Buffer.alloc(expected.length + 1);
+          let size = 0;
+          while (size < snapshot.length) {
+            signal.throwIfAborted();
+            const { bytesRead } = await original.read(snapshot, size, snapshot.length - size, size);
+            if (bytesRead === 0) break;
+            size += bytesRead;
+          }
+          if (size !== expected.length || !snapshot.subarray(0, size).equals(expected) || await realpath(requested) !== target) {
+            throw new Error(changed);
+          }
+          const current = await lstat(target, { bigint: true });
+          if (current.dev !== before.dev || current.ino !== before.ino ||
+              current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
+            throw new Error(changed);
+          }
+          signal.throwIfAborted();
+          await rename(temporary, target);
+          committed = true;
+        } finally {
+          if (!committed) await rm(temporary, { force: true });
+        }
+      } finally {
+        await original.close();
       }
     },
     async spawn(spec, signal) {

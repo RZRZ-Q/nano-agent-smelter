@@ -1,7 +1,7 @@
 import { addAbortListener } from "node:events";
 import { resolve } from "node:path";
 import { createInterface } from "node:readline";
-import type { Readable, Writable } from "node:stream";
+import { addAbortSignal, type Readable, type Writable } from "node:stream";
 import { CommandsToken, LoopToken, SessionToken, listSessionFiles, type Observer } from "@smelter/core";
 import {
   cliHelp, cliUserDirectory, composeApp, parseArgs, runStatusText, type CommandContext,
@@ -61,6 +61,10 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
       await tell(cliHelp);
       return 0;
     }
+    if (config.version) {
+      await tell("0.1.0\n");
+      return 0;
+    }
     if (config.listSessions) {
       const { sessions, entries, excluded } = await listSessionFiles(config.cwd ?? process.cwd(), resolve(cliUserDirectory(env), "sessions"));
       signal.throwIfAborted();
@@ -70,6 +74,16 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
         await warn(`${entry.path}：${entry.message}\n`);
       }
       return 0;
+    }
+
+    let prompt = config.prompt;
+    if (prompt === "-" || (config.print && prompt === undefined)) {
+      if (prompt === undefined && (stdin as NodeJS.ReadStream).isTTY) {
+        throw new Error("--print 需要提示词，可用 --prompt - 从标准输入读取");
+      }
+      prompt = "";
+      for await (const chunk of addAbortSignal(signal, stdin).setEncoding("utf8")) prompt += chunk;
+      signal.throwIfAborted();
     }
 
     const app = await composeApp(config, { env, signal });
@@ -118,8 +132,8 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
           runCode = result.status === "cancelled" ? 130 : result.status === "failed" || result.status === "limited" ? 1 : 0;
         },
       };
-      if (config.prompt !== undefined) {
-        await interaction.submit(config.prompt, plainObserver);
+      if (prompt !== undefined) {
+        await interaction.submit(prompt, plainObserver);
         return runCode;
       }
 

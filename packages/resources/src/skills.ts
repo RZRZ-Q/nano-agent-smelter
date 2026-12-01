@@ -59,6 +59,7 @@ async function readMetadata(file: SkillFile, source: SkillIndexEntry["source"], 
 export async function loadSkills(options: {
   projectRoot: string;
   userDir: string;
+  home?: string;
   paths?: readonly string[];
 }, signal: AbortSignal) {
   signal.throwIfAborted();
@@ -77,7 +78,11 @@ export async function loadSkills(options: {
   }
 
   const locations = [
+    ...(options.home ? [[options.home, ".agents/skills", "user"], [options.home, ".pi/agent/skills", "user"]] as const : []),
     [options.userDir, "skills", "user"],
+    [options.projectRoot, ".claude/skills", "project"],
+    [options.projectRoot, ".pi/skills", "project"],
+    [options.projectRoot, ".agents/skills", "project"],
     [options.projectRoot, ".nano/skills", "project"],
     [options.projectRoot, ".smelter/skills", "project"],
   ] as const;

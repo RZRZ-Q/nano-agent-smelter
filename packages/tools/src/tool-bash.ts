@@ -1,9 +1,12 @@
 import { ToolsToken } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 
+const maxTimeoutMs = 2_147_483_647;
+const maxTimeoutSeconds = maxTimeoutMs / 1000;
+
 export function bashPlugin(options: { toolTimeoutMs?: number; captureLimitBytes?: number } = {}): Plugin {
   const { toolTimeoutMs, captureLimitBytes } = options;
-  if (toolTimeoutMs !== undefined && (!Number.isSafeInteger(toolTimeoutMs) || toolTimeoutMs < 1 || toolTimeoutMs > 2 ** 31 - 1)) {
+  if (toolTimeoutMs !== undefined && (!Number.isSafeInteger(toolTimeoutMs) || toolTimeoutMs < 1 || toolTimeoutMs > maxTimeoutMs)) {
     throw new Error("bash 超时须为 1 至 2147483647 毫秒的整数");
   }
   if (captureLimitBytes !== undefined && (!Number.isSafeInteger(captureLimitBytes) || captureLimitBytes < 1 || captureLimitBytes > 64 * 1024 * 1024)) {
@@ -21,19 +24,27 @@ export function bashPlugin(options: { toolTimeoutMs?: number; captureLimitBytes?
             type: "object", required: ["command"], additionalProperties: false,
             properties: {
               command: { type: "string", minLength: 1 },
-              timeout_ms: { type: "integer", minimum: 1, maximum: 2 ** 31 - 1 },
+              timeout: { type: "number", exclusiveMinimum: 0, maximum: maxTimeoutSeconds, description: "命令超时，单位为秒。" },
+              timeout_ms: { type: "integer", minimum: 1, maximum: maxTimeoutMs },
             },
           },
         },
         effects: { readOnly: false, concurrencySafe: false },
         async execute(args, { cwd, domain, signal }) {
-          const { command, timeout_ms } = args as { command: string; timeout_ms?: number };
+          const { command, timeout, timeout_ms } = args as { command: string; timeout?: number; timeout_ms?: number };
           if (typeof command !== "string" || !command) throw new Error("bash 需要非空 command");
-          if (timeout_ms !== undefined && (!Number.isSafeInteger(timeout_ms) || timeout_ms < 1 || timeout_ms > 2 ** 31 - 1)) {
+          if (timeout_ms !== undefined && (!Number.isSafeInteger(timeout_ms) || timeout_ms < 1 || timeout_ms > maxTimeoutMs)) {
             throw new Error("bash 的 timeout_ms 须为 1 至 2147483647 毫秒的整数");
           }
+          if (timeout !== undefined && (!Number.isFinite(timeout) || timeout <= 0 || timeout > maxTimeoutSeconds)) {
+            throw new Error(`bash 的 timeout 须为大于 0 且不超过 ${maxTimeoutSeconds} 的有限秒数`);
+          }
+          if (timeout !== undefined && timeout_ms !== undefined && timeout !== timeout_ms / 1000) {
+            throw new Error("bash 的 timeout 和 timeout_ms 冲突，须表示相同的时长");
+          }
           signal.throwIfAborted();
-          const timeoutMs = toolTimeoutMs === undefined ? timeout_ms : Math.min(timeout_ms ?? toolTimeoutMs, toolTimeoutMs);
+          const requestedTimeoutMs = timeout === undefined ? timeout_ms : Math.max(1, Math.round(timeout * 1000));
+          const timeoutMs = toolTimeoutMs === undefined ? requestedTimeoutMs : Math.min(requestedTimeoutMs ?? toolTimeoutMs, toolTimeoutMs);
           const { stdout, stderr, ...details } = await domain.spawn({
             command: "/bin/bash", args: ["--noprofile", "--norc", "-c", command], cwd,
             timeoutMs, captureLimitBytes,

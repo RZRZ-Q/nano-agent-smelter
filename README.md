@@ -122,6 +122,8 @@ Each directory documents what the sample can reproduce and which numbers came fr
 
 ## Architecture & Audit Docs
 
+- [Agent Harness engineering in 12 lessons (ZH)](docs/learn/README.md)
+- [Pi and Smelter: shared conventions, trade-offs, and added capabilities (ZH)](docs/vs-pi.md)
 - [Architecture Panorama & Codebase Tour (ZH)](docs/architecture-panorama.md)
 - [v2 Smelter Architecture RFC (ZH)](docs/v2-rfc.md)
 - [v1 Deep Audit, Bug Closure & Verification Ledger (ZH)](docs/v1-audit-and-closure.md)
