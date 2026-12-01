@@ -83,7 +83,6 @@ export async function loadSkills(options: {
     [options.projectRoot, ".claude/skills", "project"],
     [options.projectRoot, ".pi/skills", "project"],
     [options.projectRoot, ".agents/skills", "project"],
-    [options.projectRoot, ".nano/skills", "project"],
     [options.projectRoot, ".smelter/skills", "project"],
   ] as const;
   for (const [scope, suffix, source] of locations) {

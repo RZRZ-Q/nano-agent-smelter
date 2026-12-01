@@ -104,6 +104,48 @@ test("v4 持久化去重 blob，保留原始字节和分支头，恢复只追加
   }
 });
 
+test("写入和恢复的会话历史深度冻结，仅复制查询数组", async t => {
+  const { cwd } = await tempProject(t);
+  const store = memoryStorePlugin();
+  const app = await boot([store, sessionPlugin({ cwd })]);
+  const session = app.get(SessionToken);
+  await session.configure(config);
+  await session.startRun({ runId: "run", kind: "task", rootTaskId: "root" });
+  await session.appendMessage("run", user);
+  const assistant = { role: "assistant", stopReason: "stop", timestamp: 2, content: [
+    { type: "thinking", thinking: "推理", signature: "encoded-signature" },
+    { type: "thinking", thinking: "", redactedData: "encoded-redaction" },
+  ] };
+  await assert.rejects(session.appendMessage("run", { ...assistant, content: [{ ...assistant.content[0], signature: 42 }] }),
+    /message 必须为对话消息/);
+  await session.appendMessage("run", assistant);
+  await session.appendRequest({ runId: "run", callId: "raw", index: 1, configuration: 1, role: "lead",
+    contextHooks: [], messages: [system, user, assistant] });
+  const initial = session.records();
+  await app.close();
+
+  const restored = await boot([memoryStorePlugin(initial), sessionPlugin({ cwd })]);
+  t.after(() => restored.close());
+  for (const current of [session, restored.get(SessionToken)]) {
+    const records = current.records();
+    const snapshot = current.snapshot();
+    assert.notEqual(records, current.records());
+    assert.notEqual(snapshot, current.snapshot());
+    assert.equal(records.at(-1), current.records().at(-1));
+    assert.equal(snapshot.at(-1), current.snapshot().at(-1));
+    assert.equal(snapshot.at(-1), current.activeContext().at(-1));
+    assert.equal(snapshot.at(-1), records.findLast(record => record.type === "message").message);
+    assert.throws(() => { records.at(-1).messageHashes.push("改写"); }, TypeError);
+    assert.throws(() => { snapshot.at(-1).content[0].signature = "改写"; }, TypeError);
+    const blob = records.findLast(record => record.type === "blob");
+    assert.throws(() => { blob.payload.content[1].redactedData = "改写"; }, TypeError);
+    records.length = 0;
+    snapshot.pop();
+    assert.equal(current.records().length, initial.length);
+    assert.deepEqual(current.snapshot().at(-1), assistant);
+  }
+});
+
 test("追加与回放拒绝孤立、错配、跨 run 和重复工具结果，接受未闭合批次前缀", async t => {
   const { cwd } = await tempProject(t);
   const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd })]);

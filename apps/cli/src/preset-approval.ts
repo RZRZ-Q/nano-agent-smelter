@@ -1,9 +1,9 @@
 import { HooksToken, ToolsToken, hashPayload } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 
-export function reviewPresetPlugin({ mode = "deny" }: { mode?: "deny" | "checkpoint" } = {}): Plugin {
+export function approvalPresetPlugin({ mode = "deny" }: { mode?: "deny" | "checkpoint" } = {}): Plugin {
   return {
-    name: "preset-review",
+    name: "preset-approval",
     requires: mode === "deny" ? [ToolsToken] : [ToolsToken, HooksToken],
     setup(ctx) {
       const tools = ctx.get(ToolsToken);

@@ -77,6 +77,86 @@ test("模型与工具只能在相应记录提交后推进", async t => {
   runtime.model.assertExhausted();
 });
 
+test("本地估算通过后，上游 HTTP 400 超窗只触发一次压缩与重试", async t => {
+  const overflow = new Error("openai-compat 请求失败（HTTP 400）：context_length_exceeded");
+  for (const stillOverflows of [false, true]) await t.test(stillOverflows ? "再次超窗" : "恢复成功", async t => {
+    const history = "上一轮原文".repeat(100);
+    const { loop, model, session } = await harness(t, {
+      turns: [
+        assistantReply({ text: "上一轮回复" }),
+        (messages, options) => {
+          assert.equal(options.role, "lead");
+          assert.equal(messages[1].content, history);
+          throw overflow;
+        },
+        (messages, options) => {
+          assert.equal(options.role, "compact");
+          assert.match(messages[1].content, /上一轮原文/);
+          return assistantReply({ text: "短摘要" });
+        },
+        (messages, options) => {
+          assert.equal(options.role, "lead");
+          assert.match(messages[1].content, /短摘要/);
+          assert.equal(messages.at(-1).content, "本轮目标");
+          if (stillOverflows) throw overflow;
+          return assistantReply({ text: "恢复完成" });
+        },
+      ],
+    });
+    await loop.run(history, observer);
+    if (stillOverflows) await assert.rejects(loop.run("本轮目标", observer), error => error === overflow);
+    else assert.equal((await loop.run("本轮目标", observer)).status, "completed");
+    assert.deepEqual(session.records().filter(record => record.type === "compaction").map(record => record.reason), ["auto"]);
+    assert.equal(session.snapshot()[0].content, history);
+    model.assertExhausted();
+  });
+});
+
+test("超窗回退保留被拒请求刚消费的旧 run 补充原文", async t => {
+  const previousSupplement = "旧 run 未答复的补充";
+  const { loop, model, session } = await harness(t, {
+    turns: [
+      (messages, options) => {
+        assert.equal(options.role, "lead");
+        assert.equal(messages[2].content, previousSupplement);
+        assert.deepEqual(session.pendingSupplements(), []);
+        throw new Error("openai-compat 请求失败（HTTP 400）：context_length_exceeded");
+      },
+      async (messages, options) => {
+        assert.equal(options.role, "compact");
+        const payload = JSON.parse(messages[1].content);
+        assert.deepEqual(payload.currentSupplements, [{ index: 1, content: previousSupplement }]);
+        assert.deepEqual(payload.messages.map(message => message.index), [0]);
+        await loop.supplement("压缩期间的新补充");
+        return assistantReply({ text: "旧目标摘要" });
+      },
+      (messages, options) => {
+        assert.equal(options.role, "lead");
+        assert.deepEqual(messages.slice(-3).map(message => message.content),
+          [previousSupplement, "新目标", "压缩期间的新补充"]);
+        return assistantReply({ text: "已回答" });
+      },
+    ],
+  });
+  const controller = new AbortController();
+  const previous = loop.run("旧目标原文".repeat(100), {
+    ...observer,
+    message(message) {
+      if (message.content === previousSupplement) controller.abort();
+    },
+  }, { signal: controller.signal });
+  const { id } = await loop.supplement(previousSupplement);
+  assert.equal((await previous).status, "cancelled");
+  assert.equal((await loop.run("新目标", observer)).status, "completed");
+  const [rejected, compact, retry] = session.records().filter(record => record.type === "request");
+  assert.deepEqual(rejected.supplementIds, [id]);
+  assert.equal(compact.role, "compact");
+  assert.equal(retry.supplementIds.length, 1);
+  assert.notEqual(retry.supplementIds[0], id);
+  assert.deepEqual(session.latestCompaction().preservedUserMessages, [1]);
+  model.assertExhausted();
+});
+
 test("三个提交边界分别阻断模型、工具、后续工具和模型", async t => {
   for (const [boundary, expectedModel, expectedTools] of [["request", 0, 0], ["assistant", 1, 0], ["toolResult", 1, 1]]) {
     await t.test(boundary, async t => {
@@ -471,7 +551,7 @@ test("旧版审批断点缺少 Hook 所属插件时由当前策略重新挂起",
   }));
   const first = await harness(t, { turns: [toolTurn(toolCall("legacy"))], install });
   const paused = await first.loop.run("开始", observer);
-  const initial = first.session.records();
+  const initial = structuredClone(first.session.records());
   for (const record of initial) {
     if (record.type === "checkpoint") delete record.checkpoint.hookOwner;
     if (record.type === "run-end") delete record.result.checkpoint.hookOwner;

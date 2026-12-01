@@ -38,9 +38,10 @@ export function renderInspectHtml({ nonce }: InspectHtmlOptions = {}): string {
     .file-picker, .field { display: flex; align-items: center; flex-wrap: wrap; gap: .5rem; }
     .file-picker { min-width: 0; }
     label, .tab { font-size: .83rem; font-weight: 650; }
-    select, button { font: inherit; }
-    select { min-width: 0; max-width: min(25rem, 66vw); padding: .48rem .65rem; border: 1px solid #B4BDCE; border-radius: .35rem; color: var(--ink); background: var(--white); }
+    select, input, button { font: inherit; }
+    select, input, #auth button { min-width: 0; max-width: min(25rem, 66vw); padding: .48rem .65rem; border: 1px solid #B4BDCE; border-radius: .35rem; color: var(--ink); background: var(--white); }
     select:disabled { color: var(--muted); background: var(--wash); }
+    #auth { margin-bottom: 1.25rem; }
     :focus-visible { outline: 2px solid var(--blue); outline-offset: 3px; }
     main { padding-block: 1.8rem 3rem; }
     h1, h2, h3, p, pre, dl, dd, ul, ol { margin: 0; }
@@ -134,6 +135,11 @@ export function renderInspectHtml({ nonce }: InspectHtmlOptions = {}): string {
   <main>
     <h1>会话检查器</h1>
     <p id="status" class="status" role="status">正在读取会话日志列表…</p>
+    <form id="auth" class="field" autocomplete="off" hidden>
+      <label for="token">访问令牌</label>
+      <input id="token" type="password" required>
+      <button type="submit">连接</button>
+    </form>
     <div id="report" hidden>
       <dl id="metrics" class="metrics" aria-label="会话关键指标"></dl>
       <div class="section-grid">
@@ -211,6 +217,9 @@ function inspectPage(): void {
   const pair = get<HTMLSelectElement>("pair");
   const reportView = get("report");
   const status = get("status");
+  const auth = get<HTMLFormElement>("auth");
+  const tokenInput = get<HTMLInputElement>("token");
+  const submit = auth.querySelector("button")!;
   const number = new Intl.NumberFormat("zh-CN");
   const percent = new Intl.NumberFormat("zh-CN", { style: "percent", maximumFractionDigits: 2 });
   const currency = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 8 });
@@ -218,6 +227,7 @@ function inspectPage(): void {
   const roleNames = { lead: "主代理", subagent: "子代理", compact: "压缩", vision: "视觉", router: "路由", judge: "评审", evolution: "演化" };
   const timeStates: Record<string, string> = { pending: "等待中", running: "运行中", completed: "已完成", cancelled: "已取消", failed: "失败", limited: "达到限制", suspended: "等待审批", rejected: "已拒绝" };
   let activeLoad: AbortController | undefined;
+  let token = "";
 
   function el<K extends keyof HTMLElementTagNameMap>(tag: K, text?: string, className?: string): HTMLElementTagNameMap[K] {
     const node = document.createElement(tag);
@@ -722,7 +732,17 @@ function inspectPage(): void {
   }
 
   async function request<T>(url: string, signal?: AbortSignal): Promise<T> {
-    const response = await fetch(url, { cache: "no-store", signal });
+    const response = await fetch(url, {
+      cache: "no-store", signal, headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+    });
+    if (response.status === 401) {
+      signal?.throwIfAborted();
+      token = "";
+      file.disabled = true;
+      auth.hidden = false;
+      tokenInput.focus();
+      throw new Error("请输入有效的访问令牌。");
+    }
     if (!response.ok) {
       const data = await response.json().catch(() => null);
       throw new Error(typeof data?.error === "string" ? data.error : `读取失败（HTTP ${response.status}）`);
@@ -748,6 +768,8 @@ function inspectPage(): void {
   async function loadFiles(): Promise<void> {
     try {
       const { files } = await request<{ files: FileEntry[] }>("/api/files");
+      auth.hidden = true;
+      file.replaceChildren();
       if (files.length === 0) {
         updateStatus("未发现可检查的会话日志。");
         return;
@@ -758,12 +780,25 @@ function inspectPage(): void {
         file.append(option);
       }
       file.disabled = false;
-      file.addEventListener("change", loadReport);
       await loadReport();
     } catch (error) {
       updateStatus(`无法读取会话日志列表。${error instanceof Error ? error.message : ""}`, true);
     }
   }
 
+  file.addEventListener("change", loadReport);
+  auth.addEventListener("submit", async event => {
+    event.preventDefault();
+    const value = tokenInput.value.trim();
+    if (!value || submit.disabled) return;
+    token = value;
+    tokenInput.value = "";
+    submit.disabled = true;
+    try {
+      await loadFiles();
+    } finally {
+      submit.disabled = false;
+    }
+  });
   void loadFiles();
 }

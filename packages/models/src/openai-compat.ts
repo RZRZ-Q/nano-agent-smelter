@@ -92,10 +92,13 @@ function wireMessages(messages: Message[], provider?: string) {
   };
 }
 
-function thinkingOptions({ provider, thinking }: CompatModelOptions): object {
+function thinkingOptions({ provider = "openai-compat", thinking }: CompatModelOptions, reasoningModel: boolean): object {
   if (thinking === undefined) return {};
   const enabled = thinking !== "off";
   switch (provider) {
+    case "openai-compat":
+      if (!enabled || !reasoningModel) return {};
+      return { reasoning_effort: thinking === "max" ? "high" : thinking };
     case "deepseek":
       return { reasoning_effort: enabled ? thinking : "none" };
     case "qwen":
@@ -110,15 +113,20 @@ function thinkingOptions({ provider, thinking }: CompatModelOptions): object {
 }
 
 export function createOpenAICompatModel(config: CompatModelOptions) {
+  const reasoningModel = /^(?:o[134]|gpt-5|gpt-6)(?:$|[-_.])/i.test(config.apiModel);
+  const officialHost = new URL(config.baseUrl).hostname === "api.openai.com";
+  const useCompletionTokens = /^(?:o[134]|gpt-5)(?:$|[-_.])/i.test(config.apiModel) ||
+    (officialHost && (/^(?:o[134]|gpt-5)/i.test(config.apiModel) ||
+      ((config.provider ?? "openai-compat") === "openai-compat" && config.thinking !== undefined)));
   return createCompatModel(config, {
     adapter: "openai-compat",
     path: "/chat/completions",
     payload(messages, outputTokens) {
       return {
         ...wireMessages(messages, config.provider),
-        ...thinkingOptions(config),
+        ...thinkingOptions(config, reasoningModel),
         model: config.apiModel,
-        max_tokens: outputTokens,
+        [useCompletionTokens ? "max_completion_tokens" : "max_tokens"]: outputTokens,
         stream: true,
         stream_options: { include_usage: true },
       };

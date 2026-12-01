@@ -33,6 +33,14 @@ function normalize<T>(value: T): T {
   return JSON.parse(json) as T;
 }
 
+function deepFreeze<T>(value: T): T {
+  if (value !== null && typeof value === "object") {
+    for (const item of Object.values(value)) deepFreeze(item);
+    Object.freeze(value);
+  }
+  return value;
+}
+
 export function sessionPlugin(options: SessionOptions = {}): Plugin {
   return {
     name: "session",
@@ -41,7 +49,7 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
       const store = ctx.get(StoreToken);
       const records = normalize(await store.load());
       const validator = new SessionLogValidator();
-      for (const record of records) validator.append(record);
+      for (const record of records) validator.append(deepFreeze(record));
       if (validator.header && options.cwd !== undefined && validator.header.cwd !== options.cwd) {
         throw new Error(`session cwd 不匹配：记录 ${validator.header.cwd}，请求 ${options.cwd}`);
       }
@@ -71,6 +79,7 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
           writable = false;
           throw error;
         }
+        deepFreeze(record);
         apply();
         records.push(record);
       }
@@ -114,13 +123,13 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
             saved.revision = validator.revision + 1;
           });
         },
-        snapshot() { return structuredClone(validator.messages); },
-        activeContext() { return structuredClone(projectContext(validator.messages, validator.latestCompaction)); },
+        snapshot() { return [...validator.messages]; },
+        activeContext() { return projectContext(validator.messages, validator.latestCompaction); },
         latestCompaction() {
           const record = validator.latestCompaction;
           return record && structuredClone(record);
         },
-        records() { return structuredClone(records); },
+        records() { return [...records]; },
         resolveRequestMessages(request) { return resolveRequestMessages(request, validator.blobs); },
         startRun(input) { return commit({ ...input, type: "run-start", timestamp: Date.now() }); },
         appendSupplement(runId, text) {

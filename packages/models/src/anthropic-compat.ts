@@ -2,6 +2,9 @@ import type { ContentBlock, Message, ToolSchema } from "@smelter/core";
 import { createCompatModel, parseJsonObject, type CompatModelOptions } from "./compat.js";
 import { createUsageCollector, isTokenCount } from "./metering.js";
 
+const ephemeral = { type: "ephemeral" };
+const thinkingBudgets = { low: 1024, medium: 4096, high: 8192, max: 16384 };
+
 function inputBlocks(content: ContentBlock[]): Record<string, unknown>[] {
   return content.flatMap((block): Record<string, unknown>[] => {
     if (block.type === "text") return [{ type: "text", text: block.text }];
@@ -17,7 +20,9 @@ function wireMessages(messages: Message[]) {
   const system: string[] = [];
   const tools = new Map<string, ToolSchema>();
   const formatted: { role: "user" | "assistant"; content: Record<string, unknown>[] }[] = [];
-  for (const message of messages) {
+  const lastCommitted = messages.findLastIndex(message => message.role !== "system" &&
+    !(message.role === "user" && typeof message.content === "string" && message.content.startsWith("[尾部观察]\n")));
+  for (const [index, message] of messages.entries()) {
     if (message.role === "system") {
       system.push(message.content);
       for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
@@ -33,6 +38,10 @@ function wireMessages(messages: Message[]) {
         content = message.content.flatMap((block): Record<string, unknown>[] => {
           if (block.type === "text") return [{ type: "text", text: block.text }];
           if (block.type === "toolCall") return [{ type: "tool_use", id: block.id, name: block.name, input: block.arguments }];
+          if (block.type === "thinking") {
+            if (block.redactedData !== undefined) return [{ type: "redacted_thinking", data: block.redactedData }];
+            if (block.signature) return [{ type: "thinking", thinking: block.thinking, signature: block.signature }];
+          }
           return [];
         });
         break;
@@ -42,15 +51,23 @@ function wireMessages(messages: Message[]) {
         }];
         break;
     }
+    if (index === lastCommitted) {
+      // Anthropic 只允许在非 thinking 块上标记缓存断点。
+      const end = content.findLastIndex(block => block.type !== "thinking" && block.type !== "redacted_thinking");
+      if (end >= 0) content[end] = { ...content[end], cache_control: ephemeral };
+    }
     const last = formatted.at(-1);
     if (last?.role === role) last.content.push(...content);
     else formatted.push({ role, content });
   }
+  const systemText = system.join("\n\n");
   return {
     messages: formatted,
-    ...(system.length ? { system: system.join("\n\n") } : {}),
+    ...(systemText ? { system: [{ type: "text", text: systemText, cache_control: ephemeral }] } : {}),
     ...(tools.size ? {
-      tools: [...tools.values()].map(({ name, description, parameters }) => ({ name, description, input_schema: parameters })),
+      tools: [...tools.values()].map(({ name, description, parameters }, index) => ({
+        name, description, input_schema: parameters, ...(index === tools.size - 1 ? { cache_control: ephemeral } : {}),
+      })),
     } : {}),
   };
 }
@@ -66,20 +83,29 @@ interface AnthropicEvent {
   type?: string;
   index?: number;
   message?: { model?: string; usage?: AnthropicUsage };
-  content_block?: { type: string; text?: string; input?: Record<string, unknown>; id?: string; name?: string };
-  delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string };
+  content_block?: {
+    type: string; text?: string; input?: Record<string, unknown>; id?: string; name?: string;
+    thinking?: string; signature?: string; data?: string;
+  };
+  delta?: { type?: string; text?: string; partial_json?: string; stop_reason?: string; thinking?: string; signature?: string };
   usage?: AnthropicUsage;
   error?: { message?: string };
 }
 
 export function createAnthropicCompatModel(config: CompatModelOptions) {
+  const adaptiveThinking = /^claude-(?:opus|sonnet)-(?:4-[6-9]|[5-9])/i.test(config.apiModel);
   return createCompatModel(config, {
     adapter: "anthropic-compat",
     path: "/messages",
     rootPrefix: "/v1",
     headers: { "anthropic-version": "2023-06-01" },
     payload(messages, outputTokens) {
-      return { ...wireMessages(messages), model: config.apiModel, max_tokens: outputTokens, stream: true };
+      const { thinking } = config;
+      const payload = { ...wireMessages(messages), model: config.apiModel, max_tokens: outputTokens, stream: true };
+      if (!thinking || thinking === "off") return payload;
+      if (adaptiveThinking) return { ...payload, thinking: { type: "adaptive" }, output_config: { effort: thinking } };
+      if (outputTokens < 2048) return payload;
+      return { ...payload, thinking: { type: "enabled", budget_tokens: Math.min(thinkingBudgets[thinking], outputTokens - 1024) } };
     },
     async consume(read, onText) {
       const blocks = new Map<number, ContentBlock>();
@@ -113,6 +139,13 @@ export function createAnthropicCompatModel(config: CompatModelOptions) {
               const text = typeof block.text === "string" ? block.text : "";
               blocks.set(index, { type: "text", text });
               if (text) await onText(text);
+            } else if (block?.type === "thinking") {
+              blocks.set(index, {
+                type: "thinking", thinking: typeof block.thinking === "string" ? block.thinking : "",
+                ...(typeof block.signature === "string" ? { signature: block.signature } : {}),
+              });
+            } else if (block?.type === "redacted_thinking" && typeof block.data === "string") {
+              blocks.set(index, { type: "thinking", thinking: "", redactedData: block.data });
             } else if (block?.type === "tool_use") {
               if (!block.id || !block.name) throw new Error("Messages 工具调用缺少 ID 或名称");
               blocks.set(index, { type: "toolCall", id: block.id, name: block.name, arguments: block.input ?? {} });
@@ -125,6 +158,10 @@ export function createAnthropicCompatModel(config: CompatModelOptions) {
             if (previous?.type === "text" && delta?.type === "text_delta" && typeof delta.text === "string" && delta.text) {
               previous.text += delta.text;
               await onText(delta.text);
+            } else if (previous?.type === "thinking" && delta?.type === "thinking_delta" && typeof delta.thinking === "string") {
+              previous.thinking += delta.thinking;
+            } else if (previous?.type === "thinking" && delta?.type === "signature_delta" && typeof delta.signature === "string") {
+              previous.signature = (previous.signature ?? "") + delta.signature;
             } else if (delta?.type === "input_json_delta" && typeof delta.partial_json === "string") {
               const tool = args.get(index);
               if (tool && !tool.complete) tool.json += delta.partial_json;

@@ -76,7 +76,9 @@ function block(value: unknown): boolean {
   if (!object(value)) return false;
   switch (value.type) {
     case "text": return typeof value.text === "string";
-    case "thinking": return typeof value.thinking === "string";
+    case "thinking": return typeof value.thinking === "string" &&
+      (value.signature === undefined || typeof value.signature === "string") &&
+      (value.redactedData === undefined || typeof value.redactedData === "string");
     case "image": return typeof value.data === "string" && name(value.mimeType);
     case "toolCall": return name(value.id) && name(value.name) && object(value.arguments);
     default: return false;

@@ -1,5 +1,6 @@
 import { randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
+import { setTimeout as delay } from "node:timers/promises";
 import type {
   AssistantMessage,
   BudgetCallKey,
@@ -24,6 +25,8 @@ export interface CompatModelOptions {
   rates?: BudgetRates;
   extraHeaders?: HeadersInit;
   fetch?: typeof fetch;
+  maxRetries?: number;
+  retryBaseDelayMs?: number;
   modelRef?: string;
   endpointRef?: string;
   provider?: string;
@@ -108,16 +111,67 @@ async function awaitAbortable<T>(pending: T | PromiseLike<T>, signal: AbortSigna
   }
 }
 
-async function cancelStream(stream: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array>): Promise<void> {
+async function cancelStream(
+  stream: ReadableStream<Uint8Array> | ReadableStreamDefaultReader<Uint8Array>, signal: AbortSignal,
+): Promise<void> {
   let timer: NodeJS.Timeout | undefined;
   try {
-    await Promise.race([
-      stream.cancel().catch(() => {}),
+    await awaitAbortable(Promise.race([
+      stream.cancel(),
       new Promise<void>((resolve) => { timer = setTimeout(resolve, 1_000); }),
-    ]);
+    ]), signal);
+  } catch {
+    // 清理失败或取消不覆盖原有请求结果。
   } finally {
     clearTimeout(timer);
   }
+}
+
+async function errorDetail(response: Response, signal: AbortSignal): Promise<{ detail: string; code?: string }> {
+  if (!response.body) return { detail: "" };
+  const reader = response.body.getReader();
+  const decoder = new TextDecoder();
+  let remaining = 4_096;
+  let detail = "";
+  try {
+    while (remaining > 0) {
+      signal.throwIfAborted();
+      const { value, done } = await awaitAbortable(reader.read(), signal);
+      if (done) break;
+      const chunk = value.subarray(0, remaining);
+      detail += decoder.decode(chunk, { stream: true });
+      remaining -= chunk.byteLength;
+    }
+    detail += decoder.decode();
+  } finally {
+    await cancelStream(reader, signal);
+    reader.releaseLock();
+  }
+  let code: unknown;
+  try {
+    const body = JSON.parse(detail);
+    code = body?.error?.code ?? body?.code;
+    if (typeof body?.error?.message === "string") detail = body.error.message;
+    else if (typeof body?.message === "string") detail = body.message;
+  } catch {
+    // 非 JSON 或截断的正文直接使用文本摘要。
+  }
+  return {
+    detail: detail.replace(/\p{Cc}/gu, " ").trim().slice(0, 500),
+    code: typeof code === "string" ? code : undefined,
+  };
+}
+
+const retryableStatuses = new Set([429, 503, 529]);
+const beforeInferenceStatuses = new Set([400, 401, 403, 404, 413, 422, ...retryableStatuses]);
+const maxRetryDelayMs = 5_000;
+
+function retryAfterMs(value: string | null): number | undefined {
+  if (!value) return undefined;
+  if (/^\d+$/.test(value)) return Number(value) * 1_000;
+  if (!/^[a-z]{3}/i.test(value)) return undefined;
+  const timestamp = Date.parse(value);
+  return Number.isFinite(timestamp) ? Math.max(0, timestamp - Date.now()) : undefined;
 }
 
 export function createCompatModel(config: CompatModelOptions, wire: {
@@ -134,6 +188,10 @@ export function createCompatModel(config: CompatModelOptions, wire: {
   }
   const basePath = url.pathname.replace(/\/+$/, "");
   url.pathname = basePath.endsWith(wire.path) ? basePath : `${basePath || wire.rootPrefix || ""}${wire.path}`;
+  const { maxRetries = 2, retryBaseDelayMs = 250 } = config;
+  if (!Number.isSafeInteger(maxRetries) || maxRetries < 0 || !Number.isFinite(retryBaseDelayMs) || retryBaseDelayMs < 0) {
+    throw new Error("模型重试次数必须是非负整数，退避基准须为非负毫秒数");
+  }
   const selection = {
     id: config.modelRef ?? config.apiModel,
     provider: config.provider ?? wire.adapter,
@@ -175,8 +233,18 @@ export function createCompatModel(config: CompatModelOptions, wire: {
       let reservation: BudgetCallKey | undefined;
       if (scope && ledger) {
         // 字节数和协议开销作保守上界，图片 token 无法从压缩大小推定。
-        const hasImage = messages.some(message => Array.isArray(message.content) && message.content.some(block => block.type === "image"));
-        const inputTokens = Math.max(Buffer.byteLength(body) + 4096, hasImage ? config.limits.contextWindow : 0);
+        let images = 0;
+        const withoutImageData = messages.map(message => {
+          if (message.role === "system" || typeof message.content === "string" ||
+              !message.content.some(block => block.type === "image")) return message;
+          return { ...message, content: message.content.map(block => {
+            if (block.type !== "image") return block;
+            images++;
+            return { ...block, data: "" };
+          }) };
+        });
+        const textBytes = Buffer.byteLength(images ? JSON.stringify(wire.payload(withoutImageData, outputTokens)) : body);
+        const inputTokens = Math.min(config.limits.contextWindow, Math.ceil(textBytes / 2) + images * 5_000) + 2_048;
         const reservationRates = rates && {
           ...rates,
           input: Math.max(rates.input, rates.cacheRead, rates.cacheWrite ?? 0),
@@ -198,15 +266,49 @@ export function createCompatModel(config: CompatModelOptions, wire: {
       let response: Response | undefined;
       let reader: ReadableStreamDefaultReader<Uint8Array> | undefined;
       let issued = false;
+      let inferencePossible = false;
       try {
-        signal.throwIfAborted();
-        issued = true;
-        const pendingResponse = Promise.resolve((config.fetch ?? globalThis.fetch)(url.href, { method: "POST", headers, body, signal, redirect: "error" }));
-        void pendingResponse.then(late => {
-          if (signal.aborted && late.body && !late.bodyUsed) void cancelStream(late.body);
-        }, () => {});
-        response = await awaitAbortable(pendingResponse, signal);
-        if (!response.ok) throw new Error(`${wire.adapter} 请求失败（HTTP ${response.status}）`);
+        for (let attempt = 0; ; attempt++) {
+          signal.throwIfAborted();
+          issued = true;
+          inferencePossible = true;
+          try {
+            const pending = Promise.resolve((config.fetch ?? globalThis.fetch)(url.href, { method: "POST", headers, body, signal, redirect: "error" }));
+            void pending.then(late => {
+              if (signal.aborted && late.body && !late.bodyUsed) void cancelStream(late.body, signal);
+            }, () => {});
+            response = await awaitAbortable(pending, signal);
+          } catch (error) {
+            signal.throwIfAborted();
+            throw error;
+          }
+          inferencePossible = !beforeInferenceStatuses.has(response.status);
+          signal.throwIfAborted();
+          if (response.ok) break;
+          const failed = response;
+          response = undefined;
+          const serverDelay = retryAfterMs(failed.headers.get("retry-after"));
+          if (attempt >= maxRetries || !retryableStatuses.has(failed.status) ||
+              (serverDelay !== undefined && serverDelay > maxRetryDelayMs)) {
+            let detail = "";
+            let code: string | undefined;
+            try {
+              ({ detail, code } = await errorDetail(failed, signal));
+            } catch {
+              // 读取错误正文失败时仍报告已收到的 HTTP 状态。
+            }
+            signal.throwIfAborted();
+            throw new Error(`${wire.adapter} 请求失败（HTTP ${failed.status}）${detail ? `：${detail}` : ""}`,
+              code === undefined ? undefined : { cause: code });
+          }
+          if (failed.body) await cancelStream(failed.body, signal);
+          try {
+            await delay(serverDelay ?? Math.min(maxRetryDelayMs, retryBaseDelayMs * 2 ** attempt), undefined, { signal });
+          } catch (error) {
+            signal.throwIfAborted();
+            throw error;
+          }
+        }
         const stream = response.body;
         if (!stream) throw new Error(`${wire.adapter} 响应缺少 SSE 流`);
         const streamReader = reader = stream.getReader();
@@ -242,9 +344,9 @@ export function createCompatModel(config: CompatModelOptions, wire: {
       } catch (error) {
         try {
           if (ledger && reservation) {
-            if (issued) {
+            if (inferencePossible) {
               await ledger.markUnsettled(reservation, error instanceof Error ? error.message : String(error));
-            } else if ("releaseUnissued" in ledger && typeof ledger.releaseUnissued === "function") {
+            } else if (!issued && "releaseUnissued" in ledger && typeof ledger.releaseUnissued === "function") {
               await ledger.releaseUnissued(reservation);
             } else {
               await ledger.settle({ key: reservation, usd: 0, usage: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } });
@@ -258,10 +360,10 @@ export function createCompatModel(config: CompatModelOptions, wire: {
         throw error;
       } finally {
         if (reader) {
-          await cancelStream(reader);
+          await cancelStream(reader, signal);
           reader.releaseLock();
         } else if (response?.body) {
-          await cancelStream(response.body);
+          await cancelStream(response.body, signal);
         }
       }
     },

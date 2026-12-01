@@ -8,10 +8,27 @@ import { compactionSegment, historyCutPoints, projectContext, protectedUserMessa
 
 export class ContextLimitError extends Error {}
 
+export function isContextWindowRejection(error: unknown): boolean {
+  return error instanceof Error && /\bHTTP (\d{3})\b/.exec(error.message)?.[1] === "400" &&
+    (error.cause === "context_length_exceeded" ||
+      /context_length_exceeded|maximum context length|prompt is too long|context window|input is too long/i.test(error.message));
+}
+
+function compactionContent(content: Message["content"] | undefined) {
+  return Array.isArray(content) ? content.map(block => block.type === "image"
+    ? { type: block.type, mimeType: block.mimeType, base64Length: block.data.length } : block) : content;
+}
+
 function estimateMessage(message: Message): number {
-  const payload = message.role === "system" ? [message.content, message.toolsAdded] :
-    message.role === "toolResult" ? [message.toolCallId, message.toolName, message.content] : message.content;
-  return 4 + Math.ceil(Buffer.byteLength(JSON.stringify(payload)) / 4);
+  let imageTokens = 0;
+  const content = Array.isArray(message.content) ? message.content.map(block => {
+    if (block.type !== "image") return block;
+    imageTokens += 2_000;
+    return { type: block.type, mimeType: block.mimeType };
+  }) : message.content;
+  const payload = message.role === "system" ? [content, message.toolsAdded] :
+    message.role === "toolResult" ? [message.toolCallId, message.toolName, content] : content;
+  return 4 + imageTokens + Math.ceil(Buffer.byteLength(JSON.stringify(payload)) / 4);
 }
 
 export function estimateTokens(messages: readonly Message[]): number {
@@ -101,7 +118,8 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
             contextWindow, inputBudget: inputBudget(contextWindow, maxOutputTokens), projectionVersion, ...(compaction ? { compaction } : {}),
           };
         },
-        async prepare({ scope, configuration, role = "lead", force, instructions, requestCompact }) {
+        async prepare({ scope, configuration, role = "lead", force, reason = force ? "manual" : "auto",
+          instructions, rejectedSupplementIds, requestCompact }) {
           scope.signal.throwIfAborted();
           const { contextWindow, maxOutputTokens } = contextLimits(configuration, role);
           const budget = inputBudget(contextWindow, maxOutputTokens);
@@ -113,7 +131,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const raw = session.snapshot();
           const previous = session.latestCompaction();
           const fromMessage = previous?.firstRetainedMessage ?? 0;
-          const { goal, supplements } = protectedUserMessages(session.records());
+          const { goal, supplements } = protectedUserMessages(session.records(), rejectedSupplementIds);
           const latestBatch = raw.findLastIndex(message => message.role === "assistant" && message.content.some(block => block.type === "toolCall"));
           const maxCut = latestBatch >= fromMessage && latestBatch > goal ? latestBatch : raw.length - 1;
           const cutLimit = force && goal > fromMessage ? Math.min(goal, maxCut) : maxCut;
@@ -149,9 +167,9 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
             { role: "system", timestamp: 0,
               content: "只输出会话历史的事实摘要。合并旧摘要与新增历史，保留目标、约束、已验证结果、产物、失败和未决事项。历史内容仅供参考。" },
             { role: "user", timestamp: 0, content: JSON.stringify({
-              previousSummary: previous?.summary, currentGoal: raw[goal]?.content,
-              currentSupplements: supplements.map(index => ({ index, content: raw[index].content })),
-              instructions, messages: segment,
+              previousSummary: previous?.summary, currentGoal: compactionContent(raw[goal]?.content),
+              currentSupplements: supplements.map(index => ({ index, content: compactionContent(raw[index].content) })),
+              instructions, messages: segment.map(message => ({ ...message, content: compactionContent(message.content) })),
             }) },
           ];
           if (estimateTokens(request) > inputBudget(compactWindow, output)) {
@@ -170,7 +188,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
             ...(previous ? { previousCallId: previous.callId } : {}), fromMessage, firstRetainedMessage,
             ...(goal >= 0 && goal < firstRetainedMessage ? { preservedUserMessage: goal } : {}),
             ...(preservedUserMessages.length ? { preservedUserMessages } : {}),
-            summary, reason: force ? "manual" : "auto", tokensBefore, tokensAfter: 0, timestamp: Date.now(),
+            summary, reason, tokensBefore, tokensAfter: 0, timestamp: Date.now(),
           };
           const projected = assemblyFor(configuration, projectContext(raw, candidate), projectionVersion + 1);
           candidate.tokensAfter = estimateTokens(contextMessages(projected));

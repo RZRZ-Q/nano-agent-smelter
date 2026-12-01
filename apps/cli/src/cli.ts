@@ -21,7 +21,15 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
   const controller = new AbortController();
   const signal = io.signal ? AbortSignal.any([controller.signal, io.signal]) : controller.signal;
   let interrupted: number | undefined;
-  const onSigint = () => { interrupted ??= 130; controller.abort(); };
+  let cancelPlainTurn: (() => void) | undefined;
+  const onSigint = () => {
+    if (cancelPlainTurn) {
+      cancelPlainTurn();
+      return;
+    }
+    interrupted ??= 130;
+    controller.abort();
+  };
   const onSigterm = () => { interrupted ??= 143; controller.abort(); };
   process.on("SIGINT", onSigint);
   process.on("SIGTERM", onSigterm);
@@ -139,20 +147,22 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
 
       const input = stdin as NodeJS.ReadStream;
       const output = stdout as NodeJS.WriteStream;
-      if (!config.plain && input.isTTY && output.isTTY) return await runTui(interaction, { stdin: input, stdout: output, signal });
+      if (!config.plain && input.isTTY && output.isTTY) {
+        return await runTui(interaction, { stdin: input, stdout: output, signal, initialMessages: session.activeContext() });
+      }
 
       const terminal = Boolean(input.isTTY && output.isTTY);
       const lines = createInterface({ input: stdin, output: terminal ? stdout : undefined, terminal });
       const abort = addAbortListener(signal, () => lines.close());
-      const onInputInterrupt = () => { onSigint(); lines.close(); };
-      lines.on("SIGINT", onInputInterrupt);
+      lines.on("SIGINT", onSigint);
       try {
         if (terminal) lines.prompt();
         for await (const line of lines) {
           if (signal.aborted) break;
           if (line.trim()) {
             try {
-              await interaction.submit(line, plainObserver);
+              cancelPlainTurn = interaction.cancel;
+              await interaction.submit(line, plainObserver).finally(() => { cancelPlainTurn = undefined; });
             } catch (error) {
               if (signal.aborted) throw error;
               await warn(`${error instanceof Error ? error.message : String(error)}\n`);
@@ -163,7 +173,7 @@ export async function runCli(argv: readonly string[], io: CliIO = {}): Promise<n
         }
       } finally {
         abort[Symbol.dispose]();
-        lines.off("SIGINT", onInputInterrupt);
+        lines.off("SIGINT", onSigint);
         lines.close();
       }
       return 0;

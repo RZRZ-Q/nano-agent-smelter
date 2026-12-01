@@ -7,7 +7,7 @@ import {
   type LoopRunOptions, type LoopService, type Message, type Observer, type RunLimits, type RunResult,
   type RunScope, type RunStartRecord, type ToolCallBlock,
 } from "./contracts.js";
-import { ContextLimitError, contextMessages } from "./context.js";
+import { ContextLimitError, contextMessages, isContextWindowRejection } from "./context.js";
 
 export type LoopConfiguration = Pick<ConfigurationRecord, "systemPrompt" | "sources" | "plugins" | "metadata" | "budgetPolicy">;
 type ConfigurationInput = LoopConfiguration | ((cwd: string, previous?: ConfigurationRecord) => Awaitable<LoopConfiguration>);
@@ -260,21 +260,39 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
               }
             }
           }
+          let recoveredOverflow = false;
+          let recoveredAssembly: ContextAssembly | undefined;
+          let rejectedSupplementIds: string[] | undefined;
           while (true) {
             signal.throwIfAborted();
             if (limits.maxRequests !== undefined && modelRequests >= limits.maxRequests) return outcome("limited", "request_limit");
             await incorporate();
-            const assembly = await context.prepare({ scope, configuration, role: mainRole, requestCompact });
+            const assembly = recoveredAssembly && !session.pendingSupplements().length
+              ? recoveredAssembly : await context.prepare({ scope, configuration, role: mainRole, requestCompact, rejectedSupplementIds });
+            recoveredAssembly = undefined;
             await received();
             signal.throwIfAborted();
 
             // Hook 或压缩期间新到的补充需要先提交为消息，再重新准备请求。
             const supplements = session.pendingSupplements();
             if (supplements.some(item => !materialized.has(item.id))) continue;
+            const supplementIds = supplements.map(item => item.id);
             const messages = contextMessages(assembly);
             context.assertFits(messages, configuration, mainRole);
-            const { response } = await request(messages, maxOutputTokens, mainRole, assembly, supplements.map(item => item.id));
-            for (const item of supplements) materialized.delete(item.id);
+            let response;
+            try {
+              ({ response } = await request(messages, maxOutputTokens, mainRole, assembly, supplementIds));
+            } catch (error) {
+              if (recoveredOverflow || !isContextWindowRejection(error) || session.snapshot().length <= 1) throw error;
+              recoveredOverflow = true;
+              rejectedSupplementIds = supplementIds;
+              recoveredAssembly = await context.prepare({ scope, configuration, role: mainRole, requestCompact,
+                force: true, reason: "auto", rejectedSupplementIds });
+              continue;
+            } finally {
+              for (const item of supplements) materialized.delete(item.id);
+            }
+            rejectedSupplementIds = undefined;
             await commit(response);
             signal.throwIfAborted();
 

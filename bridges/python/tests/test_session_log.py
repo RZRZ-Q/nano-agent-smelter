@@ -215,6 +215,114 @@ class BridgeTests(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, r"<memory>:1: .*UTF-8"):
             parse_session_log(encode(header).replace("fixture", "\ud83d\ude42") + "\n")
 
+    def test_v4_message_and_tool_call_ids_are_unique(self):
+        call = {"type": "toolCall", "id": "t", "name": "test", "arguments": {}}
+        prefix = [*self.session_log_base(), start(), message(USER, "user")]
+        for record, error in (
+            (message(assistant(""), ""), r"message\.id"),
+            (message(assistant(""), "user"), r"message\.id"),
+            (message(assistant("", content=[call, call], stopReason="toolUse"), "batch"), r"toolCall\.id"),
+        ):
+            with self.subTest(record=record), self.assertRaisesRegex(ValueError, rf"session\.jsonl:5: .*{error}"):
+                read_session_log(self.write_session_log([*prefix, record]))
+
+    def test_v4_tools_must_settle_the_matching_batch_after_approval(self):
+        args = {"values": [{"flag": True, "number": 1, "negativeZero": -0.0}]}
+        call = {"type": "toolCall", "id": "t", "name": "test", "arguments": args}
+        batch = message(assistant("", content=[call], stopReason="toolUse"), "batch")
+        result = {"role": "toolResult", "toolCallId": "t", "toolName": "test",
+                  "content": [], "isError": False, "timestamp": 6}
+        tool_result = message(result, "tool")
+        checkpoint = {"id": "approval", "runId": "task", "callId": "t", "toolName": "test",
+                      "args": args, "batchIndex": 0, "policyHash": "fixture", "reason": "审批", "createdAt": 5}
+        suspend = {"type": "checkpoint", "action": "suspended", "checkpoint": checkpoint}
+        approve = {**suspend, "action": "approved", "decidedAt": 6}
+        end = {"type": "run-end", "result": {"runId": "task", "status": "suspended",
+                                              "modelRequests": 1, "checkpoint": checkpoint}}
+        prefix = [*self.session_log_base(), start(), message(USER, "user"), request(1, "lead")]
+        bool_args = {**checkpoint, "args": {"values": [{"flag": 1, "number": True, "negativeZero": -0.0}]}}
+        zero_args = {**checkpoint, "args": {"values": [{"flag": True, "number": 1, "negativeZero": 0}]}}
+        for records, error in (
+            ([tool_result], "toolResult 必须匹配"),
+            ([batch, start("other"), message(result, "tool", "other")], "toolResult 必须匹配"),
+            ([batch, message({**result, "toolCallId": "unknown"}, "tool")], "toolResult 必须匹配"),
+            ([batch, message({**result, "toolName": "different"}, "tool")], "toolResult 必须匹配"),
+            ([batch, tool_result, message(result, "again")], "toolResult 必须匹配"),
+            ([batch, suspend, end, tool_result], "toolResult 必须匹配"),
+            ([batch, {**suspend, "checkpoint": bool_args}], "checkpoint 必须唯一且匹配"),
+            ([batch, {**suspend, "checkpoint": zero_args}], "checkpoint 必须唯一且匹配"),
+            ([batch, {**suspend, "checkpoint": {**checkpoint, "batchIndex": False}}], "checkpoint 结构无效"),
+            ([batch, suspend, {**end, "result": {**end["result"], "checkpoint": bool_args}}],
+             "run-end 的 checkpoint 与挂起状态不匹配"),
+            ([batch, suspend, end, {**approve, "checkpoint": bool_args}], "checkpoint 决议必须匹配"),
+            ([batch, suspend, end, approve, approve], "checkpoint 决议必须匹配"),
+            ([batch, suspend, end, approve, tool_result, {**batch, "id": "next-batch"}, suspend],
+             "checkpoint 必须唯一且匹配"),
+            ([batch, request(2, "next")], "发出模型请求前必须补齐"),
+            ([batch, message(assistant(""), "early")], "追加对话消息前必须补齐"),
+        ):
+            with self.subTest(records=records), self.assertRaisesRegex(ValueError, error):
+                read_session_log(self.write_session_log([*prefix, *records]))
+        suspended = [*prefix, batch, suspend, end]
+        self.assertEqual(read_session_log(self.write_session_log(suspended))["runs"][0]["status"], "suspended")
+        equivalent = {**checkpoint, "args": {"values": [{"number": 1.0, "negativeZero": -0.0, "flag": True}]}}
+        resumed = read_session_log(self.write_session_log([
+            *suspended, {**approve, "checkpoint": equivalent}, tool_result, request(2, "next"),
+        ]))
+        self.assertEqual(resumed["runs"][0]["requests"], 2)
+
+    def test_v4_supplements_stop_at_suspended_run_end_and_resume_after_decision(self):
+        call = {"type": "toolCall", "id": "t", "name": "test", "arguments": {}}
+        checkpoint = {"id": "approval", "runId": "task", "callId": "t", "toolName": "test",
+                      "args": {}, "batchIndex": 0, "policyHash": "fixture", "reason": "审批", "createdAt": 5}
+        suspend = {"type": "checkpoint", "action": "suspended", "checkpoint": checkpoint}
+        end = {"type": "run-end", "result": {"runId": "task", "status": "suspended",
+                                              "modelRequests": 1, "checkpoint": checkpoint}}
+        supplement = {"type": "supplement", "runId": "task", "id": "during", "text": "已接收的补充", "timestamp": 6}
+        prefix = [*self.session_log_base(), start(), message(USER, "user"), request(1, "lead"),
+                  message(assistant("", content=[call], stopReason="toolUse"), "batch")]
+        for records in (
+            [*prefix, supplement, suspend, end],
+            [*prefix, suspend, supplement, end],
+            [*prefix, suspend, end, {**suspend, "action": "approved"}, supplement],
+        ):
+            self.assertIn(supplement, read_session_log(self.write_session_log(records))["records"])
+        with self.assertRaisesRegex(ValueError, "supplement 的 run"):
+            read_session_log(self.write_session_log([*prefix, suspend, end, supplement]))
+
+    def test_v4_supplements_are_consumed_in_receipt_order_with_matched_text(self):
+        first = {"role": "user", "content": "第一条", "timestamp": 3}
+        second = {"role": "user", "content": "第二条", "timestamp": 4}
+        prefix = [
+            *self.session_log_base(), start(), message(USER, "user"),
+            *({"type": "supplement", "runId": "task", "id": ident, "text": item["content"],
+               "timestamp": item["timestamp"]} for ident, item in (("s1", first), ("s2", second))),
+        ]
+        mat_first = message(first, "first", supplementId="s1")
+        mat_second = message(second, "second", supplementId="s2")
+        consume = request(1, "next", supplementIds=["s1", "s2"], messages=[SYSTEM, USER, first, second])
+        for records, error in (
+            ([message(first, "first", supplementId="unknown")], r"message\.supplementId"),
+            ([message(second, "first", supplementId="s1")], r"message\.supplementId"),
+            ([mat_first, {**mat_first, "id": "duplicate"}], r"message\.supplementId"),
+            ([mat_first, consume], r"request\.supplementIds"),
+            ([mat_first, mat_second, {**consume, "supplementIds": ["s2", "s1"]}], r"request\.supplementIds"),
+            ([mat_first, mat_second, {**consume, "role": "compact"}], r"request.*supplementIds"),
+            ([mat_first, mat_second, {**consume, "messages": [SYSTEM, USER, second, first]}], r"request\.messages"),
+            ([mat_first, mat_second, consume, request(2, "again", supplementIds=["s1"])], r"request\.supplementIds"),
+        ):
+            with self.subTest(records=records), self.assertRaisesRegex(ValueError, error):
+                read_session_log(self.write_session_log([*prefix, *records]))
+        accepted = read_session_log(self.write_session_log([*prefix, mat_first, mat_second, consume]))
+        self.assertEqual(accepted["runs"][0]["requests"], 1)
+        numeric = {**first, "timestamp": 1}
+        bool_timestamp = request(1, "bool-time", supplementIds=["s1"],
+                                 messages=[SYSTEM, USER, {**numeric, "timestamp": True}])
+        with self.assertRaisesRegex(ValueError, r"request\.messages"):
+            read_session_log(self.write_session_log([
+                *prefix, {**mat_first, "message": numeric}, bool_timestamp,
+            ]))
+
     def test_compaction_projects_context_without_changing_snapshot(self):
         supplement = {"role": "user", "content": "保留补充", "timestamp": 3}
         old = assistant("将被摘要的回复")
@@ -291,7 +399,9 @@ class BridgeTests(unittest.TestCase):
     def test_trajectory_export_preserves_tool_roundtrip_and_aux_option(self):
         args = {"query": "雪"}
         call = {"type": "toolCall", "id": "lookup-1", "name": "lookup", "arguments": args}
-        first = assistant("", content=[call], stopReason="toolUse", usage=USAGE,
+        thinking = [{"type": "thinking", "thinking": "推理", "signature": "signed"},
+                    {"type": "thinking", "thinking": "", "redactedData": "opaque"}]
+        first = assistant("", content=[*thinking, call], stopReason="toolUse", usage=USAGE,
                           metering={"tokens": "reported", "cost": "explicit-zero"})
         tool = {
             "role": "toolResult", "toolCallId": call["id"], "toolName": call["name"],
@@ -308,6 +418,7 @@ class BridgeTests(unittest.TestCase):
             start("child", "subagent", parentRunId="task"), message(USER, "child-user", "child"),
         ]
         session_log = read_session_log(self.write_session_log(records))
+        self.assertEqual(snapshot(session_log)[1]["content"], [*thinking, call])
         trajectory, child = export_trajectories(session_log)
         self.assertEqual(trajectory["session_id"], "fixture")
         self.assertEqual(trajectory["run_id"], "task")

@@ -29,14 +29,14 @@ proposal + expected SHA-256 -> compare and update -> admissions.jsonl
 
 用户目录和项目根目录的规则在启动时读取，静态前缀首次组装时冻结。每个目录按 `AGENTS.override.md`、`AGENTS.md`、`CLAUDE.md` 的顺序取第一份。普通 `read` 发现所在路径的新目录规则，由下一次请求的尾部观察交给模型。`write`、`edit` 的前置 Hook 核对目标路径上的规则哈希。遇到模型尚未收到的新规则时，这次修改会被拒绝，读过并进入下一次请求后才可继续。项目根从实际工作路径往上找最近的 `.git`，兼容 worktree 的 `.git` 文件。
 
-Skill 使用渐进式披露。静态前缀中的 `<available_skills>` 逐条记录名称、描述、位置等 JSON 元数据。模型按任务匹配描述，再用 `read` 打开 `SKILL.md`。项目技能可放在 `.agents/skills/` 或 `.smelter/skills/`，加载器也识别 `.claude/skills/`、`.pi/skills/` 和旧版 `.nano/skills/`。按 Agent Skills 规范编写时，让 `name` 与父目录同名。当前加载器按子目录查找文件，单独校验 frontmatter 中的 `name` 并以它为索引键。同名资源记录被覆盖的来源，使用 `--skill` 显式加载的文件若校验失败，CLI 会中止启动。见[元数据校验](../../packages/resources/src/skills.ts#L37-L49)和[技能发现](../../packages/resources/src/skills.ts#L70-L122)。
+Skill 使用渐进式披露。静态前缀中的 `<available_skills>` 逐条记录名称、描述、位置等 JSON 元数据。模型按任务匹配描述，再用 `read` 打开 `SKILL.md`。项目技能可放在 `.agents/skills/` 或 `.smelter/skills/`，加载器也识别 `.claude/skills/` 和 `.pi/skills/`。按 Agent Skills 规范编写时，让 `name` 与父目录同名。当前加载器按子目录查找文件，单独校验 frontmatter 中的 `name` 并以它为索引键。同名资源记录被覆盖的来源，使用 `--skill` 显式加载的文件若校验失败，CLI 会中止启动。 [元数据校验](../../packages/resources/src/skills.ts#L37-L49) · [技能发现](../../packages/resources/src/skills.ts#L70-L123)
 
 ### 四层文件记忆
 
 | 层 | 文件 | 进入请求的方式 |
 | --- | --- | --- |
 | 身份 | `SOUL.md`、`USER.md` | CLI 使用 `--load-identity` 后，从用户主目录读取并作为尾部观察加载。 |
-| 项目 | `.smelter/memory/MEMORY.md` 与同目录主题 Markdown | 索引作为尾部观察加载，主题正文由 `read` 按需打开。当前索引缺失时读取旧目录 `.nano/memory/` 的索引。 |
+| 项目 | `.smelter/memory/MEMORY.md` 与同目录主题 Markdown | 索引作为尾部观察加载，主题正文由 `read` 按需打开。 |
 | 情景 | `.smelter/memory/episodes/index.md`、`.smelter/memory/episodes/events.jsonl` | 历次工作摘要作为尾部观察加载，事件由 `appendEpisode` 逐行追加。 |
 | 准入 | `.smelter/memory/admissions.jsonl` | 运行时查询或人工审计，记录目标、哈希、来源、理由与状态。 |
 
@@ -115,7 +115,7 @@ Skill 正文延后读取，编进前缀的仅有元数据。部署了固定资�
 | 机制 | Pi 本体 | Claude Code | Smelter |
 | --- | --- | --- | --- |
 | 项目约定 | 发现 `AGENTS.md` 和 `CLAUDE.md` 等文件。 [配置文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/configuration.md) | 以 `CLAUDE.md` 保存手写说明，使用 `@path` 引用其他文件。 [记忆文档](https://code.claude.com/docs/en/memory) | 同目录择一加载，嵌套新规则从尾部交给模型，再放行对应的文件修改。 |
-| 技能发现 | 用 `<available_skills>` 格式化目录，匹配后读正文。 [Skill 源码](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/src/core/skills.ts#L355-L383) | 用 Skill 描述发现能力，调用时加载完整指令。 [Skill 文档](https://code.claude.com/docs/en/skills) | `<available_skills>` 中的 JSON 元数据进入前缀，正文由普通读取工具打开。 |
+| 技能发现 | 用 `<available_skills>` 格式化目录，匹配后读正文。 [Skill 源码](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/src/core/skills.ts#L332-L357) | 用 Skill 描述发现能力，调用时加载完整指令。 [Skill 文档](https://code.claude.com/docs/en/skills) | `<available_skills>` 中的 JSON 元数据进入前缀，正文由普通读取工具打开。 |
 | 跨会话记忆 | 项目约定按发现规则加载。 [配置文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/configuration.md) | auto memory 存储于项目关联目录，主题文件按需读取。 [记忆文档](https://code.claude.com/docs/en/memory) | 身份、项目、情景、准入分文件保存，变化中的索引作为尾部观察加载，写入提议带基线哈希。 |
 
 ## 动手试一试

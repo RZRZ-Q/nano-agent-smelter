@@ -58,7 +58,9 @@ CLI 默认使用 `openai-compat`。vLLM 预设使用 `http://127.0.0.1:8000/v1`�
 
 CLI 新会话默认不启用工具审批。使用 `--approval <deny|checkpoint>` 时，两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩调用。用 `-e/--extension`（兼容 `--plugin`）加载插件，可用 `--replace model-registry=./model.mjs#factory` 替换内置插件。
 
-项目 Skill 推荐放在 `.agents/skills` 或 `.smelter/skills`。加载器校验 `name` 字段，目前接受与父目录不同的名称。Agent Skills 规范要求二者同名。旧仓迁移仍可读取 `.nano/skills` 和 `.nano/memory`。 [Agent Skills 规范](https://agentskills.io/specification)
+CLI 默认装配 `concurrentExecutorPlugin`，允许声明并发安全的只读工具并行执行，写操作形成串行屏障。可用 `--replace executor=...` 替换。交互模式内置 `/fork` 和 `/handoff`，TUI 续接时显示活动上下文历史。`--plain` 交互生成期间按一次 `Ctrl-C` 会取消当前轮并回到输入提示符。 [CLI 装配](apps/cli/src/composition.ts) · [CLI 交互](apps/cli/src/cli.ts)
+
+项目 Skill 推荐放在 `.agents/skills` 或 `.smelter/skills`。加载器校验 `name` 字段，目前接受与父目录不同的名称。Agent Skills 规范要求二者同名。 [Agent Skills 规范](https://agentskills.io/specification)
 
 ### Gateway 与会话检查器
 
@@ -71,7 +73,7 @@ node apps/inspect/dist/main.js benchmarks/01-prefix-cache-delivery/stable-prefix
 
 Gateway 默认使用回环地址的 `vllm` 模型预设，工具审批默认为 `checkpoint`。外层 gateway session ID 是路由参数，对应日志文件名的主干。日志头 `header.sessionId` 是由会话日志另行生成的 UUID。
 
-`smelter-inspect` 接受单个会话日志文件或目录。读取单个文件时加 `--json`，可直接输出分析结果。
+`smelter-inspect` 接受单个会话日志文件或目录。读取单个文件时加 `--json`，可直接输出分析结果。监听非回环地址须同时传入 `--allow-non-loopback` 和由可见 ASCII 字符组成的 `--auth-token <令牌>`。HTTP 未加密，跨网络访问请使用 HTTPS 反向代理或加密隧道。配置令牌后，`/api` 和 `/api/*` 请求须携带 `Authorization: Bearer <令牌>`。服务器拒绝 `Sec-Fetch-Site` 为 `cross-site` 或 `same-site` 的请求。 [Inspect 服务](apps/inspect/src/server.ts)
 
 ### Python 读取器与桥接模板
 

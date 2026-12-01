@@ -58,6 +58,11 @@ const previewLimit = 32 * 1024;
 const stderrLimit = 4096;
 const termGraceMs = 250;
 const discoveryPageSize = 25;
+const stdioEnvKeys = [
+  "PATH", "HOME", "USER", "LOGNAME", "SHELL", "LANG", "LC_ALL", "LC_CTYPE", "TMPDIR", "TEMP", "TMP", "TERM", "TZ",
+  "SYSTEMROOT", "SSL_CERT_FILE", "SSL_CERT_DIR", "NODE_EXTRA_CA_CERTS", "XDG_CONFIG_HOME", "XDG_CACHE_HOME", "XDG_DATA_HOME",
+  "GIT_CONFIG_GLOBAL", "GIT_CONFIG_SYSTEM", "GIT_CONFIG_NOSYSTEM",
+];
 
 type JsonObject = Record<string, unknown>;
 type Message = { jsonrpc: "2.0"; id?: number; method: string; params?: JsonObject };
@@ -131,7 +136,13 @@ function signalGroup(pid: number, signal: NodeJS.Signals | 0): boolean {
 
 function stdioTransport(config: Extract<McpServerConfig, { transport: "stdio" }>): Transport {
   if (process.platform === "win32") throw new Error("MCP stdio 进程组需要 POSIX 系统");
-  const child = spawn(config.command, config.args ?? [], { cwd: config.cwd, env: config.env,
+  // Node 默认会把 NODE_V8_COVERAGE 注入显式环境。
+  const env: NodeJS.ProcessEnv = { NODE_V8_COVERAGE: undefined };
+  for (const key of stdioEnvKeys) {
+    const value = process.env[key];
+    if (value !== undefined) env[key] = value;
+  }
+  const child = spawn(config.command, config.args ?? [], { cwd: config.cwd, env: { ...env, ...config.env },
     detached: true, stdio: ["pipe", "pipe", "pipe"] });
   const requests = new Map<number, { resolve(value: JsonObject): void; reject(reason: unknown): void }>();
   let stopping: Promise<void> | undefined;

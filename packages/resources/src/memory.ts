@@ -6,7 +6,6 @@ import { missing, openScopedFile, readResource, scopedTarget } from "./files.js"
 export type MemoryMode = "off" | "read" | "project";
 
 export const MEMORY_DIR = ".smelter/memory";
-export const LEGACY_MEMORY_DIR = ".nano/memory";
 export const MEMORY_LIMIT = 8 * 1024;
 export const IDENTITY_LIMIT = 16 * 1024;
 export const ADMISSIONS = `${MEMORY_DIR}/admissions.jsonl`;
@@ -26,11 +25,9 @@ export async function findProjectRoot(cwd: string): Promise<string> {
 }
 
 export async function readProjectMemory(root: string, signal: AbortSignal) {
-  for (const directory of [MEMORY_DIR, LEGACY_MEMORY_DIR]) {
-    const scope = await scopedTarget(root, resolve(root, directory));
-    const memory = await readResource(scope, resolve(scope, "MEMORY.md"), signal, MEMORY_LIMIT);
-    if (memory) return { ...memory, path: resolve(root, directory, "MEMORY.md") };
-  }
+  const scope = await scopedTarget(root, resolve(root, MEMORY_DIR));
+  const memory = await readResource(scope, resolve(scope, "MEMORY.md"), signal, MEMORY_LIMIT);
+  if (memory) return { ...memory, path: resolve(root, MEMORY_DIR, "MEMORY.md") };
 }
 
 export interface EpisodeEntry {

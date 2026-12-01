@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { createHash, randomBytes, timingSafeEqual } from "node:crypto";
 import { once } from "node:events";
 import { constants } from "node:fs";
 import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
@@ -14,6 +14,7 @@ export interface InspectServerOptions {
   host?: string;
   port?: number;
   allowNonLoopback?: boolean;
+  authToken?: string;
 }
 
 export interface InspectServer {
@@ -33,7 +34,9 @@ class HttpError extends Error {
   constructor(readonly status: number, message: string) { super(message); }
 }
 
-function isLoopback(host: string) {
+const digest = (value: string) => createHash("sha256").update(value).digest();
+
+export function isLoopback(host: string) {
   return host === "::1" || (isIP(host) === 4 && host.startsWith("127."));
 }
 
@@ -121,13 +124,17 @@ async function readReport(source: Source, id: string) {
 }
 
 export function createInspectServer(options: InspectServerOptions): InspectServer {
-  const { rootOrFile, host: configuredHost = "127.0.0.1", port = 0 } = options;
+  const { rootOrFile, host: configuredHost = "127.0.0.1", port = 0, authToken } = options;
   const host = configuredHost.toLowerCase() === "localhost" ? "127.0.0.1" : configuredHost;
   const local = isLoopback(host);
   if (!rootOrFile || !host || !Number.isInteger(port) || port < 0 || port > 65_535) {
     throw new Error("Inspect 的路径、主机或端口无效");
   }
   if (!local && options.allowNonLoopback !== true) throw new Error("非回环监听必须显式启用 allowNonLoopback");
+  if ((!local || authToken !== undefined) && (typeof authToken !== "string" || !/^[\x21-\x7e]+$/.test(authToken))) {
+    throw new Error("Inspect 的 authToken（--auth-token）必须由非空的可打印 ASCII 字符组成，且不能包含空格");
+  }
+  const authorization = authToken === undefined ? undefined : digest(`Bearer ${authToken}`);
 
   const configuredPath = resolve(rootOrFile);
   let source: Promise<Source> | undefined;
@@ -163,14 +170,21 @@ export function createInspectServer(options: InspectServerOptions): InspectServe
     }
 
     try {
-      if (req.method !== "GET" && req.method !== "HEAD") {
-        return json(405, { error: "仅支持 GET 和 HEAD" }, { allow: "GET, HEAD" });
-      }
-      const requestHost = req.headers?.host;
+      const site = req.headers["sec-fetch-site"];
+      if (site === "cross-site" || site === "same-site") throw new HttpError(403, "拒绝跨源请求");
+      const requestHost = req.headers.host;
       // 回环监听也可能收到经 DNS 重绑定发起的浏览器请求。
       if (local && requestHost && !isLocalHostHeader(requestHost)) throw new HttpError(403, "请求主机必须是回环地址");
       if (closing) throw new HttpError(503, "Inspect 正在关闭");
       const { path, query } = requestTarget(req.url ?? "");
+      const receivedAuthorization = req.headers.authorization;
+      if (authorization && (path === "/api" || path.startsWith("/api/")) &&
+          (typeof receivedAuthorization !== "string" || !timingSafeEqual(authorization, digest(receivedAuthorization)))) {
+        return json(401, { error: "需要有效的 Bearer Token" }, { "www-authenticate": "Bearer" });
+      }
+      if (req.method !== "GET" && req.method !== "HEAD") {
+        return json(405, { error: "仅支持 GET 和 HEAD" }, { allow: "GET, HEAD" });
+      }
       if (path === "/") {
         const nonce = randomBytes(18).toString("base64");
         const policy = `default-src 'none'; script-src 'nonce-${nonce}'; style-src 'nonce-${nonce}'; connect-src 'self'; base-uri 'none'; frame-ancestors 'none'; form-action 'none'`;

@@ -3,15 +3,20 @@ import { once } from "node:events";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
 import { analyzeSessionLogFile } from "./analyzer.js";
-import { createInspectServer, type InspectServer } from "./server.js";
+import { createInspectServer, isLoopback, type InspectServer } from "./server.js";
+
+const httpWarning = "Inspect 的 HTTP 连接未加密，跨网络访问应使用 HTTPS 反向代理或加密隧道。";
 
 const help = `用法：smelter-inspect <会话日志目录或 .jsonl 文件> [选项]
 
   --json                     将单个会话日志的报告以 JSON 写入标准输出
   --host <地址>               监听地址，默认 127.0.0.1
   --port <端口>               监听端口，默认 0（由系统分配）
-  --allow-non-loopback       允许非回环监听
+  --auth-token <令牌>         Inspect API 的 Bearer Token
+  --allow-non-loopback       允许非回环监听，须提供 --auth-token
   -h, --help                 显示此帮助
+
+${httpWarning}
 `;
 
 export interface InspectCliIO {
@@ -68,6 +73,7 @@ export async function runInspectCli(argv: readonly string[], io: InspectCliIO = 
           json: { type: "boolean" },
           host: { type: "string" },
           port: { type: "string" },
+          "auth-token": { type: "string" },
           "allow-non-loopback": { type: "boolean" },
           help: { type: "boolean", short: "h" },
         },
@@ -93,12 +99,14 @@ export async function runInspectCli(argv: readonly string[], io: InspectCliIO = 
       rootOrFile,
       host: values.host,
       port: values.port === undefined ? undefined : Number(values.port),
+      authToken: values["auth-token"],
       allowNonLoopback: values["allow-non-loopback"],
     });
     const address = await server.start();
     if (signal.aborted) return;
     const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
     await write(stdout, `会话检查器已监听 http://${host}:${address.port}\n`);
+    if (!isLoopback(address.address)) await write(stderr, `${httpWarning}\n`);
     if (!signal.aborted) await once(signal, "abort");
   }
 

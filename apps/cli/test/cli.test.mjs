@@ -3,12 +3,12 @@ import { execFile, spawn } from "node:child_process";
 import { once } from "node:events";
 import { access, readdir, readFile, writeFile } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { Readable, Writable } from "node:stream";
+import { PassThrough, Readable, Writable } from "node:stream";
 import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
-import { composeApp, parseArgs, resolveModelConfig, runCli } from "@smelter/cli";
-import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, ToolsToken, listSessionFiles, readSessionLog } from "@smelter/core";
+import { approvalPresetPlugin, composeApp, parseArgs, resolveModelConfig, runCli } from "@smelter/cli";
+import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, ToolsToken, hashPayload, listSessionFiles, readSessionLog } from "@smelter/core";
 import { tempProject } from "@smelter/test-kit";
 
 const main = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -39,6 +39,13 @@ async function offlineProject(t) {
             const last = messages.findLast(message => message.role === "toolResult" ||
               (message.role === "user" && message.timestamp > 0));
             const response = { provider: selection.provider, model: selection.id };
+            if (last?.content === "等待取消") {
+              await onText("生成已开始");
+              signal.throwIfAborted();
+              await new Promise((_, reject) => {
+                signal.addEventListener("abort", () => reject(signal.reason), { once: true });
+              });
+            }
             if (role === "compact") return assistantReply({ ...response, text: "离线摘要" });
             const toolName = last?.content === "写入文件" ? "write"
               : typeof last?.content === "string" && /^调用 (read|read_history)$/.exec(last.content)?.[1];
@@ -78,6 +85,17 @@ async function onlySession(project) {
   const { sessions } = await listSessionFiles(project.cwd, project.sessionsDir);
   assert.equal(sessions.length, 1);
   return sessions[0];
+}
+
+function terminalStreams(write) {
+  const stdin = Object.assign(new PassThrough(), {
+    isTTY: true, isRaw: false,
+    setRawMode(raw) { this.isRaw = raw; return this; },
+  });
+  const stdout = Object.assign(new Writable({
+    write(chunk, _encoding, done) { write(chunk.toString()); done(); },
+  }), { isTTY: true, columns: 90, rows: 35 });
+  return { stdin, stdout };
 }
 
 test("parseArgs 解析会话、模型、插件、资源、预算、审批、运行和输出选项", async t => {
@@ -223,6 +241,28 @@ test("外部模型替换同一装配槽，未知替换目标报错", async t => 
   }
 });
 
+test("并发执行器是默认装配，执行器替换槽仍可选择串行执行器", async t => {
+  const project = await offlineProject(t);
+  const plugin = join(project.cwd, "executor.mjs");
+  await writeFile(plugin, `export { serialExecutorPlugin as default } from ${JSON.stringify(import.meta.resolve("@smelter/core"))};`);
+  for (const target of [undefined, "executor", "executor-concurrent"]) {
+    const session = `${target ?? "default"}.jsonl`;
+    const replacement = target ? ["--replace", `${target}=${plugin}`] : [];
+    const result = await invoke(project, [...project.modelArgs, ...replacement, "--session", session, "--prompt", "/plugins"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, target ? /executor-serial/ : /executor-concurrent  builtin/);
+    const { records } = await readSessionLog(join(project.cwd, session));
+    const configuration = records.find(({ type }) => type === "configuration");
+    assert.deepEqual(configuration.plugins.filter(({ name }) => name.startsWith("executor-")), [
+      target ? { name: "executor-serial", source: plugin } : { name: "executor-concurrent", source: "builtin" },
+    ]);
+  }
+  const duplicate = await invoke(project, [...project.modelArgs, "--replace", `executor=${plugin}`,
+    "--replace", `executor-concurrent=${plugin}`, "--prompt", "/plugins"]);
+  assert.equal(duplicate.code, 1);
+  assert.match(duplicate.stderr, /重复替换目标：executor-concurrent/);
+});
+
 test("host-environment 替换内置执行环境插件", async t => {
   const project = await offlineProject(t);
   const plugin = join(project.cwd, "custom-environment.mjs");
@@ -336,6 +376,51 @@ test("/session 显示当前会话统计，/quit 退出交互", async t => {
   assert.doesNotMatch(result.stdout, /不会运行/);
 });
 
+test("默认注册 /fork 与 /handoff，两条命令均不占用模型请求或工具注册", async t => {
+  const project = await offlineProject(t);
+  const result = await invoke(project, [...project.modelArgs, "--plain"],
+    "交接任务\n/fork 备选\n/handoff 继续处理交接\n");
+  assert.equal(result.code, 0, result.stderr);
+  const { sessions } = await listSessionFiles(project.cwd, project.sessionsDir);
+  assert.equal(sessions.length, 2);
+  const fork = sessions.find(({ header }) => header.branch === "备选");
+  const source = sessions.find(({ header }) => header.sessionId === fork?.header.parentSessionId);
+  assert.ok(source && fork);
+  assert.ok(result.stdout.includes(`已创建会话分支：${fork.path}`));
+  assert.match(result.stdout, /# 会话交接[\s\S]*目标：继续处理交接/);
+  const { records } = await readSessionLog(source.path);
+  assert.deepEqual((await readSessionLog(fork.path)).records, [fork.header, ...records.slice(1)]);
+  assert.equal(records.filter(({ type }) => type === "request").length, 1);
+  const configuration = records.find(({ type }) => type === "configuration");
+  assert.deepEqual(configuration.tools.map(({ name }) => name), ["read", "read_history", "edit", "write", "bash"]);
+});
+
+test("TUI 续接时按角色渲染压缩摘要与保留的工具调用和回复", { timeout: 5000 }, async t => {
+  const project = await offlineProject(t);
+  const old = "待压缩的历史消息";
+  const result = await invoke(project, [...project.modelArgs, "--plain"], `${old.repeat(100)}\n写入文件\n/compact\n`);
+  assert.equal(result.code, 0, result.stderr);
+  assert.equal(result.stderr, "");
+  const { path } = await onlySession(project);
+  const rendered = Promise.withResolvers();
+  let output = "";
+  const streams = terminalStreams(chunk => {
+    output += chunk;
+    if (output.includes("就绪")) rendered.resolve();
+  });
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const run = runCli(["--cwd", project.cwd, ...project.modelArgs, "--resume", path], {
+    ...streams, env: project.env, signal: controller.signal,
+  });
+  await Promise.race([rendered.promise, run.then(code => assert.fail(`TUI 在渲染前退出（${code}）`))]);
+  streams.stdin.write("\x04");
+  assert.equal(await run, 0);
+  assert.match(output, /你[\s\S]*离线摘要[\s\S]*写入文件[\s\S]*▶ write[\s\S]*✓ write[\s\S]*助手[\s\S]*写入已完成/);
+  assert.ok(!output.includes(old));
+  assert.equal(streams.stdin.isRaw, false);
+});
+
 test("-v 与 --version 输出当前版本并跳过模型装配", async t => {
   const project = await tempProject(t);
   for (const flag of ["-v", "--version"]) {
@@ -381,6 +466,7 @@ test("共享 CommandsToken 提供帮助、插件、上下文、计量和手动�
 });
 
 test("--approval deny 阻止写入并提交工具错误", async t => {
+  assert.equal(approvalPresetPlugin().name, "preset-approval");
   const project = await offlineProject(t);
   const result = await invoke(project, [...project.modelArgs, "--approval", "deny", "--prompt", "写入文件"]);
   assert.equal(result.code, 0, result.stderr);
@@ -388,6 +474,7 @@ test("--approval deny 阻止写入并提交工具错误", async t => {
   await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
   const { records } = await readSessionLog((await onlySession(project)).path);
   const configuration = records.find(record => record.type === "configuration");
+  assert.ok(configuration.plugins.some(({ name, source }) => name === "preset-approval" && source === "builtin"));
   assert.deepEqual(configuration.tools.map(({ name }) => name), ["read", "read_history"]);
   const tool = records.find(record => record.type === "message" && record.message.role === "toolResult");
   assert.equal(tool?.message.isError, true);
@@ -476,6 +563,7 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
   const suspended = sessionLog.records.find(record => record.type === "checkpoint");
   assert.equal(suspended?.action, "suspended");
   assert.equal(suspended.checkpoint.toolName, "write");
+  assert.equal(suspended.checkpoint.hookOwner, "preset-approval");
 
   const resume = ["--import", noNetwork, main, ...project.modelArgs, "--resume", path];
   const pending = await exec(process.execPath, [...resume, "--prompt", "/pending"], options);
@@ -494,6 +582,67 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
     ["suspended", suspended.checkpoint], ["approved", suspended.checkpoint],
   ]);
   assert.deepEqual(restored.runs.map(run => [run.runId, run.status]), [[sessionLog.runs[0].runId, "completed"]]);
+});
+
+test("交互 --plain 的 Ctrl-C 取消当前生成、重新提示，空闲时退出 130", { timeout: 5000 }, async t => {
+  const project = await offlineProject(t);
+  const firstPrompt = Promise.withResolvers();
+  const generating = Promise.withResolvers();
+  const cancelledPrompt = Promise.withResolvers();
+  const finalPrompt = Promise.withResolvers();
+  let cancelled = false;
+  let answered = false;
+  let output = "";
+  const streams = terminalStreams(chunk => {
+    output += chunk;
+    if (chunk.includes("生成已开始")) generating.resolve();
+    if (chunk.includes("离线回答：")) answered = true;
+    if (chunk.includes("> ")) {
+      if (answered) finalPrompt.resolve();
+      else if (cancelled) cancelledPrompt.resolve();
+      else firstPrompt.resolve();
+    }
+  });
+  const stderr = new Writable({ write(chunk, _encoding, done) {
+    if (chunk.toString().includes("任务已取消")) cancelled = true;
+    done();
+  } });
+  const controller = new AbortController();
+  t.after(() => controller.abort());
+  const run = runCli(["--cwd", project.cwd, ...project.modelArgs, "--plain"], {
+    ...streams, stderr, env: project.env, signal: controller.signal,
+  });
+  const earlyExit = run.then(code => assert.fail(`纯文本交互提前退出（${code}）`));
+  await Promise.race([firstPrompt.promise, earlyExit]);
+  streams.stdin.write("等待取消\n");
+  await Promise.race([generating.promise, earlyExit]);
+  streams.stdin.write("\x03");
+  await Promise.race([cancelledPrompt.promise, earlyExit]);
+  streams.stdin.write("取消后的新任务\n");
+  await Promise.race([finalPrompt.promise, earlyExit]);
+  assert.match(output, /离线回答：等待取消｜取消后的新任务/);
+  streams.stdin.write("\x03");
+  assert.equal(await run, 130);
+  assert.equal(streams.stdin.isRaw, false);
+  const { runs } = await readSessionLog((await onlySession(project)).path);
+  assert.deepEqual(runs.map(({ status }) => status), ["cancelled", "completed"]);
+});
+
+test("--prompt 和 -p 的 SIGINT 取消实际生成并退出 130", { timeout: 10000 }, async t => {
+  const project = await offlineProject(t);
+  for (const flag of ["--prompt", "-p"]) {
+    const child = spawn(process.execPath, ["--import", noNetwork, main, ...project.modelArgs, "--no-session", flag, "等待取消"], {
+      cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000, killSignal: "SIGKILL",
+    });
+    let stderr = "";
+    child.stderr.setEncoding("utf8").on("data", chunk => { stderr += chunk; });
+    const close = once(child, "close");
+    const [ready] = await Promise.race([once(child.stdout, "data"), close.then(() => assert.fail(stderr))]);
+    assert.match(ready.toString(), /生成已开始/);
+    assert.equal(child.kill("SIGINT"), true);
+    assert.deepEqual(await close, [130, null], stderr);
+    assert.match(stderr, /任务已取消/);
+  }
 });
 
 test("B16：下游关闭输出后帮助、会话列表、提示词和报错各自正常退出", { timeout: 7000 }, async t => {

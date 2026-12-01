@@ -439,7 +439,7 @@ test("新旧浏览器事件均可读取，已投影的辅助响应只计量一�
   assert.equal(report.usage.roles.judge.responses, 1);
 });
 
-async function dispatch(server, url, method = "GET") {
+async function dispatch(server, url, method = "GET", headers = {}) {
   const chunks = [];
   const response = new Writable({
     write(chunk, _encoding, done) {
@@ -448,7 +448,7 @@ async function dispatch(server, url, method = "GET") {
     },
   });
   response.writeHead = (status, headers) => Object.assign(response, { status, headers });
-  await server.handleHttp({ url, method, headers: { host: "127.0.0.1" } }, response);
+  await server.handleHttp({ url, method, headers: { host: "127.0.0.1", ...headers } }, response);
   assert.equal(response.writableEnded, true);
   return { status: response.status, headers: response.headers, body: Buffer.concat(chunks).toString("utf8") };
 }
@@ -506,11 +506,49 @@ test("Inspect HTTP 无端口处理报告并限制路径、方法及页面资源"
   const [, nonce] = /script-src 'nonce-([^']+)'/.exec(policy) ?? [];
   assert.ok(nonce);
   assert.ok(page.body.includes(`<script type="module" nonce="${nonce}">`));
+  assert.match(page.body, /<input id="token" type="password"/);
   const [, inline] = /<script type="module" nonce="[^"]+">([\s\S]+?)<\/script>/.exec(page.body) ?? [];
   assert.ok(inline);
   assert.doesNotThrow(() => new Script(inline));
   assert.doesNotMatch(page.body, /\b(?:innerHTML|outerHTML|insertAdjacentHTML)\b/);
   assert.match(page.body, /\btextContent\b/);
+});
+
+test("Inspect 要求非回环监听提供令牌，保护 API 并阻止跨源请求", async t => {
+  const project = await tempProject(t);
+  const rootOrFile = await writeCrashSessionLog(project);
+  const remote = { rootOrFile, host: "0.0.0.0", allowNonLoopback: true };
+  assert.throws(() => createInspectServer(remote), /authToken/);
+  for (const authToken of ["", " ", " token", "token ", "two words", "token\tvalue", "token\n", "令牌", "token\x7f"]) {
+    assert.throws(() => createInspectServer({ ...remote, authToken }), /authToken.*ASCII/);
+    assert.throws(() => createInspectServer({ rootOrFile, authToken }), /authToken.*ASCII/);
+  }
+
+  const authToken = "!inspect-fixture~";
+  const server = createInspectServer({ ...remote, authToken });
+  t.after(() => server.close());
+  await server.start({ listen: false });
+
+  const page = await dispatch(server, "/");
+  assert.equal(page.status, 200);
+  assert.doesNotMatch(page.body, /inspect-fixture/);
+  for (const authorization of [undefined, "Bearer inspect-fixturx", `Basic ${authToken}`]) {
+    const response = await dispatch(server, "/api/files", "GET", { authorization });
+    assert.equal(response.status, 401);
+    assert.equal(response.headers["www-authenticate"], "Bearer");
+    assert.doesNotMatch(response.body, /fixture-v1/);
+  }
+  const headers = { authorization: `Bearer ${authToken}` };
+  const files = await dispatch(server, "/api/files", "GET", { ...headers, "sec-fetch-site": "same-origin" });
+  assert.equal(files.status, 200);
+  assert.deepEqual(JSON.parse(files.body), { files: [{ id: "fixture-v1.jsonl", name: "fixture-v1.jsonl" }] });
+  const url = "/api/report?file=fixture-v1.jsonl";
+  assert.equal((await dispatch(server, url, "HEAD")).status, 401);
+  assert.equal((await dispatch(server, url, "GET", headers)).status, 200);
+  for (const site of ["cross-site", "same-site"]) {
+    assert.equal((await dispatch(server, "/", "GET", { "sec-fetch-site": site })).status, 403);
+    assert.equal((await dispatch(server, url, "GET", { ...headers, "sec-fetch-site": site })).status, 403);
+  }
 });
 
 test("Inspect 默认只在 IPv4 回环地址监听", async t => {
@@ -531,6 +569,37 @@ test("Inspect 默认只在 IPv4 回环地址监听", async t => {
   const response = await fetch(`http://127.0.0.1:${address.port}/api/files`, { signal: AbortSignal.timeout(5000) });
   assert.equal(response.status, 200);
   assert.deepEqual(await response.json(), { files: [{ id: "fixture-v1.jsonl", name: "fixture-v1.jsonl" }] });
+});
+
+test("Inspect CLI 说明令牌与加密要求，并拒绝含空白的令牌", async t => {
+  const project = await tempProject(t);
+  const options = { cwd: project.cwd, env: project.env, timeout: 5000 };
+  const { stdout } = await exec(process.execPath, [main, "--help"], options);
+  assert.match(stdout, /--auth-token <令牌>/);
+  assert.match(stdout, /HTTP 连接未加密.*HTTPS 反向代理或加密隧道/);
+  await assert.rejects(exec(process.execPath, [main, project.sessionsDir, "--auth-token", "token with space"], options), {
+    code: 1, stderr: /authToken.*ASCII/,
+  });
+});
+
+test("Inspect CLI 非回环监听提示使用加密传输", async t => {
+  const project = await tempProject(t);
+  const child = spawn(process.execPath, [
+    main, project.sessionsDir, "--host", "0.0.0.0", "--allow-non-loopback", "--auth-token", "inspect-fixture",
+  ], { cwd: project.cwd, env: project.env, timeout: 5000, stdio: ["ignore", "pipe", "pipe"] });
+  const warning = /HTTP 连接未加密.*HTTPS 反向代理或加密隧道/;
+  let output = "";
+  let diagnostic = "";
+  child.stdout.setEncoding("utf8").on("data", chunk => { output += chunk; });
+  child.stderr.setEncoding("utf8").on("data", chunk => {
+    diagnostic += chunk;
+    if (warning.test(diagnostic)) child.kill("SIGTERM");
+  });
+  const result = await once(child, "close");
+  if (/listen (?:EPERM|EACCES)/.test(diagnostic)) return t.skip("环境禁止非回环监听");
+  assert.deepEqual(result, [0, null], diagnostic);
+  assert.match(output, /http:\/\/0\.0\.0\.0:\d+/);
+  assert.match(diagnostic, warning);
 });
 
 test("Inspect CLI --json 输出可解析报告，关闭 stdout 管道时成功退出", async t => {

@@ -79,7 +79,7 @@ export type CaMeLReceipt = { callId: string; toolName: string } & (
 export interface CamelGuardOptions {
   readonly protectedSinks?: readonly string[];
   readonly classifySource?: (result: ToolResultMessage, ref: ValueRef) => SourceLabel | undefined;
-  readonly propagateControlFlow?: boolean;
+  readonly propagateControlFlow?: boolean | "run";
   readonly onViolation?: "deny" | "checkpoint";
 }
 
@@ -153,7 +153,7 @@ export function camelGuardPlugin({
       const session = ctx.get(SessionToken);
       const ledger = new CapabilityLedger();
       const pendingMcp = new Map<string, PendingMcpCall>();
-      let controlFlow: SourceLabel | undefined;
+      const controlFlow = new Map<string | undefined, SourceLabel>();
 
       function trackMcpCall({ runId, signal }: RunScope, callId: string, name: string, args: unknown) {
         pendingMcp.get(runId)?.clear();
@@ -179,10 +179,12 @@ export function camelGuardPlugin({
         return labels.length ? { ref, label: mergeCapabilities(labels) } : undefined;
       }
 
-      function remember({ ref, label }: LabeledValue) {
+      function remember(runId: string | undefined, { ref, label }: LabeledValue) {
         ledger.set(ref, label);
-        if (propagateControlFlow && isTainted(label)) {
-          controlFlow = mergeCapabilities(controlFlow === undefined ? [label] : [controlFlow, label]);
+        if ((propagateControlFlow === true || (propagateControlFlow === "run" && runId !== undefined)) && isTainted(label)) {
+          const scopeKey = propagateControlFlow === true ? undefined : runId;
+          const previous = controlFlow.get(scopeKey);
+          controlFlow.set(scopeKey, mergeCapabilities(previous === undefined ? [label] : [previous, label]));
         }
       }
 
@@ -206,9 +208,11 @@ export function camelGuardPlugin({
       }
       for (const record of records) {
         if (record.type === "plugin-event" && record.owner === ctx.name && record.schemaVersion === schemaVersion) {
-          if (record.eventType === "camel-denied") callArgs.delete(record.payload.callId as string);
+          if (record.eventType === "camel-denied" && record.runId === assistantRunId) {
+            callArgs.delete(record.payload.callId as string);
+          }
           const value = receiptValue(record);
-          if (value && !deniedValues.has(value.ref)) remember(value);
+          if (value && !deniedValues.has(value.ref)) remember(record.runId, value);
         } else if (record.type === "message" && record.message.role === "assistant") {
           assistantRunId = record.runId;
           callArgs.clear();
@@ -217,12 +221,13 @@ export function camelGuardPlugin({
           }
         } else if (record.type === "checkpoint" && record.action === "rejected" && record.checkpoint.runId === assistantRunId) {
           callArgs.delete(record.checkpoint.callId);
-        } else if (record.type === "message" && record.message.role === "toolResult" && callArgs.has(record.message.toolCallId)) {
+        } else if (record.type === "message" && record.message.role === "toolResult" &&
+            record.runId === assistantRunId && callArgs.has(record.message.toolCallId)) {
           // 工具结果先于回执提交，恢复时从已提交的调用和结果补回标签。
           const ref = resultRef(record.runId, record.message);
           if (!deniedValues.has(ref) && !savedValues.has(ref)) {
             const value = labelOutput(ref, callArgs.get(record.message.toolCallId), record.message);
-            if (value) remember(value);
+            if (value) remember(record.runId, value);
           }
           callArgs.delete(record.message.toolCallId);
         }
@@ -251,7 +256,7 @@ export function camelGuardPlugin({
           const label = ledger.get(ref);
           return label && permits(label, name) ? [] : [{ ref, label }];
         });
-        const control = controlFlow;
+        const control = controlFlow.get(propagateControlFlow === true ? undefined : scope.runId);
         const taintedControl = control && !permits(control, name);
         const violated = deniedRefs.length > 0 || taintedControl;
         await append(scope.runId, {
@@ -263,7 +268,7 @@ export function camelGuardPlugin({
         }
         const reason = `CaMeL ${onViolation === "checkpoint" ? "需要批准" : "拒绝"}汇点 ${name}：${[
           ...(deniedRefs.length ? ["输入含未知或未经授权的值引用"] : []),
-          ...(taintedControl ? ["会话控制流含未经授权的外部来源"] : []),
+          ...(taintedControl ? [`${propagateControlFlow === true ? "会话" : "本次运行"}控制流含未经授权的外部来源`] : []),
         ].join("，")}`;
         if (onViolation === "checkpoint") {
           const policyHash = digest([schemaVersion, name, deniedRefs, control]);
@@ -291,7 +296,7 @@ export function camelGuardPlugin({
         const value = labelOutput(resultRef(scope.runId, result), args, result, name);
         if (value === undefined && !protectedSink(name)) return;
         await append(scope.runId, { phase: "receipt", callId, toolName: name, isError: result.isError, value });
-        if (value) remember(value);
+        if (value) remember(scope.runId, value);
       }));
 
       ctx.defer(hooks.onDenied(ctx.name, async ({ blockedBy, callId, name, args, reason, scope }) => {

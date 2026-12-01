@@ -66,7 +66,7 @@ flowchart TB
 
 ### 3.1 `packages/core` · 契约、会话日志、上下文与执行循环
 
-- 写入与重放共用增量状态机 `SessionLogValidator`。`parseSessionLogV4` 解析 v4 日志。`RequestRecord` 引用按 SHA-256 去重的 `blob`，可还原该轮提交给模型适配器的消息。`PluginEventRecord` 以 `owner`、`eventType` 和 `payload` 记录插件事件。 [session-log.ts](../packages/core/src/session-log.ts)
+- 写入与重放共用增量状态机 `SessionLogValidator`。`parseSessionLogV4` 解析 v4 日志。`Session` 深度冻结载入与新提交的记录。`records()` 和 `snapshot()` 返回浅数组拷贝，`activeContext()` 返回单独组装的活动投影。`RequestRecord` 引用按 SHA-256 去重的 `blob`，可还原该轮提交给模型适配器的消息。`PluginEventRecord` 以 `owner`、`eventType` 和 `payload` 记录插件事件。 [session-log.ts](../packages/core/src/session-log.ts) · [session.ts](../packages/core/src/session.ts)
 - v4 的 `SessionLogV4` 和兼容 v1 至 v3 的 `LegacySessionLog` 组成 `SessionLog`。`readSessionLog` 只读打开文件，`decodeSessionLog` 解码并校验 UTF-8，`parseSessionLog` 按格式分派，旧格式由 `parseLegacySessionLog` 解析为 `LegacySessionRecord` 等结构。写入端使用独占锁，写入失败时持锁截断至已确认的位置。 [session-log-reader.ts](../packages/core/src/session-log-reader.ts) · [store.ts](../packages/core/src/store.ts)
 - 上下文分三区。压缩在合法切点改变活动投影，原始记录仍可分页读取。动态观察放到尾部，有助于相邻请求复用前缀。实际缓存命中率还取决于请求和提供方。 [context.ts](../packages/core/src/context.ts) · [context-history.ts](../packages/core/src/context-history.ts)
   ```text
@@ -102,7 +102,10 @@ flowchart TB
 
 ### 3.2 `packages/models` · 七角色路由、流式适配与预算账本
 - 模型调用按角色选择端点与费率。角色包括 `lead`（主推理）、`subagent`（子代理）、`compact`（上下文压缩）、`vision`（视觉/浏览）、`router`（路由选择）、`judge`（结构化判断）和 `evolution`（演化生成）。 [模型注册表](../packages/models/src/registry.ts)
-- **原生双协议 SSE 适配器**（[openai-compat.ts](../packages/models/src/openai-compat.ts)、[anthropic-compat.ts](../packages/models/src/anthropic-compat.ts)）：零 SDK 黑盒，原生 `fetch` 处理流式文本、推理块、增量工具参数与缓存指标；内置 `deepseek`、`qwen`、`volcengine`、`openrouter` 以及免鉴权显式零费率的本地 `vllm`、`llamacpp`、`mlx` 预设；取消信号触发时立即中断并有界排空底层流。
+- 两种 SSE 适配器使用原生 `fetch`，处理流式文本、推理块、增量工具参数和缓存指标。内置 `deepseek`、`qwen`、`volcengine`、`openrouter`，以及免鉴权、显式零费率的本地 `vllm`、`llamacpp`、`mlx` 预设。
+  - Anthropic 在非空 `system`、末个工具声明、`[尾部观察]` 前最后一条已提交消息的最后一个非推理块上设置 `cache_control: { type: "ephemeral" }`。启用推理时，新模型用 adaptive thinking 的 `effort`，旧模型在输出上限允许时用 Extended Thinking 的 `budget_tokens`。后续请求回传带 `signature` 的 `thinking` 块和 `redacted_thinking` 块。 [Anthropic 适配器](../packages/models/src/anthropic-compat.ts)
+  - `openai-compat` 只在识别出推理模型且显式启用 `thinking` 时传 `reasoning_effort`。 [OpenAI 适配器](../packages/models/src/openai-compat.ts)
+  - `compat.ts` 仅自动重试 HTTP `429/503/529`，重试复用同一次预算预留。有效的 `Retry-After` 超过等待上限时直接报出该 HTTP 错误。明确未进入推理的拒绝按零费用处理，计费不明的错误冻结根账本。取消会中断请求或读流，清理等待有上限。 [共享 HTTP 实现](../packages/models/src/compat.ts)
 - **根任务原子 `BudgetLedger` 与四档诚实计量**（[budget.ts](../packages/models/src/budget.ts)、[metering.ts](../packages/models/src/metering.ts)、[usage.ts](../packages/models/src/usage.ts)）：
   - 按 `rootTaskId` 隔离不同根任务账本，同一根任务内允许多笔并发在途预留（支撑并行 Subagent 共用同一美元/次数上限）；
   - 费率优先绑定 `endpointRef:modelRef`，杜绝续接切换端点后同名别名误继承旧零费率；
@@ -114,7 +117,7 @@ flowchart TB
   2. **项目层**（`.smelter/memory/MEMORY.md` + 同目录主题 Markdown）：索引作为尾部观察加载，详情按需读取；
   3. **情景层**（`.smelter/memory/episodes/index.md` + `events.jsonl`）：只追加历次工作摘要；
   4. **准入审计层**（`.smelter/memory/admissions.jsonl`）：记录每次记忆更新提案、基线哈希、接受/冲突拒绝状态；两份 `.jsonl` 日志受 `beforeTool` 写保护，禁止普通写工具篡改。
-  - `FixedResourceProvider` 允许能力包固定资源版本。项目 Skill 推荐放在 `.agents/skills` 或 `.smelter/skills`，旧仓可读取 `.nano/skills` 和 `.nano/memory`。加载器目前接受与父目录不同的 Skill `name`，Agent Skills 规范要求二者同名。 [Skill 加载器](../packages/resources/src/skills.ts) · [Agent Skills 规范](https://agentskills.io/specification)
+  - `FixedResourceProvider` 允许能力包固定资源版本。项目 Skill 推荐放在 `.agents/skills` 或 `.smelter/skills`。加载器目前接受与父目录不同的 Skill `name`，Agent Skills 规范要求二者同名。 [Skill 加载器](../packages/resources/src/skills.ts) · [Agent Skills 规范](https://agentskills.io/specification)
 - 执行器通过 `ExecutionEnvironmentToken` 装配执行环境，工具通过 `ToolExecutionContext.environment` 访问文件和进程。`read` 可以流式定位文件块，并按 Unicode 码点分页读取长行。 [执行环境契约](../packages/core/src/contracts.ts) · [基础工具](../packages/tools/src/)
   - **Host** 使用宿主权限。`createHostEnvironment` 和 `hostEnvironmentPlugin` 提供独立 POSIX 进程组、管道超时与同执行标记的进程清理。 [host-environment.ts](../packages/tools/src/host-environment.ts)
   - **Git Worktree** 提供独立 Git checkout，Shell 仍使用宿主权限。由 `createGitWorktreeEnvironment` 或 `worktreeEnvironmentPlugin` 装配。 [worktree-environment.ts](../packs/sandbox-security/src/worktree-environment.ts)
@@ -135,6 +138,10 @@ flowchart TB
 | **`@smelter/pack-personal`**<br>[packs/personal](../packs/personal/src) | `channels.ts`<br>`scheduler.ts`<br>`approvals.ts`<br>`memory-hygiene.ts` | 提供 HMAC-SHA256 验签的 Webhook、内存通道、可恢复审批和基于哈希的记忆更新。定时任务预筛用确定性规则或 HTTP Judge 判断是否启动主模型。`SchedulerSession.session` 可提供目标会话服务，`SchedulerEvent` 使用 `job-skipped`、`job-deferred`、`job-failed`。 |
 | **`@smelter/pack-evolution`**<br>[packs/evolution](../packs/evolution/src) | `store.ts`<br>`adapters.ts`<br>`evolution.ts`<br>`rsi.ts` | 管理 `skill`、`prompt`、`plugin`、`program` 四类资产。保存生成响应哈希和选用版本。`ProgramSkill` 是版本化工具宏或 Docker 脚本。`runRsi` 在预算与评估约束下迭代候选。 |
 
+MCP `stdio` 从宿主环境按白名单继承 `PATH`、`HOME` 等基础变量，再叠加服务显式配置的 `env`。宿主模型 API Key 默认不会传入子进程。 [MCP 客户端](../packs/ecosystem/src/mcp-client.ts)
+
+CaMeL 的 `propagateControlFlow: true` 在整个会话保留控制流污点，可配合 `onViolation: "checkpoint"` 逐次审批。`propagateControlFlow: "run"` 只在同一 `runId` 内传播污点。两种模式下，跨 run 的显式 `valueRef` 都由 `CapabilityLedger` 核验。 [CaMeL 守门实现](../packs/sandbox-security/src/camel.ts)
+
 `contextSearchPlugin`（`ContextSearchOptions`，插件名 `context-search`）注册 `search_context`，以关键词、正则或分段方式有界、只读地检索会话日志和文本工件。学术上的 RLM 允许模型在外部环境中检查输入并对片段递归调用自身模型。 [长上下文检索源码](../packs/ecosystem/src/long-context.ts) · [Recursive Language Models](https://arxiv.org/abs/2512.24601)
 
 `evolutionPlugin` 通过 `EvolutionToken` 提供 `EvolutionService`，使用 `EvolutionOptions` 装配，并通过 `EvolutionFeedbackContext` 收集反馈上下文。命令为 `/evolution`、`/feedback`、`/rollback`。冻结 v3 的 `configuration.forge` 由历史读取器处理。 [演化插件](../packs/evolution/src/evolution.ts) · [旧格式读取器](../packages/core/src/session-log-reader.ts)
@@ -143,10 +150,10 @@ flowchart TB
 
 ## 5. Layer 4 · 应用与 Python 桥
 
-1. **`smelter`** 提供 TUI、纯文本及单次命令入口，模型默认使用 `openai-compat`。新会话默认不启用审批。`--approval <deny|checkpoint>` 均放行只读工具，其他调用由 `deny` 拒绝或由 `checkpoint` 挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩。使用 `-e/--extension`（兼容 `--plugin`）加载插件，或用 `--replace model-registry=./model.mjs#factory` 替换内置模型注册表。 [CLI 参数](../apps/cli/src/config.ts) · [CLI 装配](../apps/cli/src/composition.ts)
+1. **`smelter`** 提供 TUI、纯文本及单次命令入口，模型默认使用 `openai-compat`。CLI 默认装配 `concurrentExecutorPlugin`，内置 `/fork` 和 `/handoff`。新会话默认不启用审批。`--approval <deny|checkpoint>` 装配 `preset-approval`，放行只读工具，其他调用由 `deny` 拒绝或由 `checkpoint` 挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩。使用 `-e/--extension`（兼容 `--plugin`）加载插件，或用 `--replace model-registry=./model.mjs#factory` 替换内置模型注册表。 [CLI 参数](../apps/cli/src/config.ts) · [CLI 装配](../apps/cli/src/composition.ts) · [审批预设](../apps/cli/src/preset-approval.ts)
 2. **`smelter-gateway`** 为每个活动会话装配一个 App，并复用独占写锁。支持接收补充时，运行中的新用户消息交给 `loop.supplement()`。默认监听 `127.0.0.1`，默认模型预设为回环地址的 `vllm`，工具审批默认 `checkpoint`。外层 gateway session ID 用于路由并对应 `.jsonl` 文件名，日志头 `header.sessionId` 是独立生成的 UUID。非回环监听须显式启用并提供 Bearer Token，通道入站默认无审批权限。 [Gateway 入口](../apps/gateway/src/main.ts) · [会话池](../apps/gateway/src/session-pool.ts)
-3. **`smelter-inspect`** 是只读会话检查器。`analyzeSessionLogFile` 和 `analyzeSessionLogText` 从日志重建报告，不启动运行时插件。报告标出相邻请求的首个 UTF-8 差异字节、缓存用量、压缩前后的消息与插件事件。传 `--json` 可输出单个文件的报告。 [检查器](../apps/inspect/src/analyzer.ts)
-4. **Python 桥** 使用 Python 3.10+ 标准库。`read_session_log` 与 `parse_session_log` 读取 v1 至 v4，`summarize_usage` 与 TypeScript 对齐。`--trajectories` 或 `export_trajectories` 基于首个主请求系统消息与已提交消息逐 run 导出 ChatML 风格轨迹，供离线分析或 SFT 预处理；构建 verl 的 token-in/token-out `AgentLoopOutput` 仍需在 rollout 侧保留原始 token ID 与逐请求输入，无法仅由导出 JSON 重新分词还原。本地 HTTP Judge 模板默认运行确定性规则，25 ms 是单次本地结构化判断请求的低延迟目标。 [session_log.py](../bridges/python/session_log.py) · [Python 测试](../bridges/python/tests/test_session_log.py) · [MCP stdio 模板](../bridges/python/examples/mcp_server_template.py) · [本地 HTTP Judge 模板](../bridges/python/examples/local_http_judge.py)
+3. **`smelter-inspect`** 是只读会话检查器。`analyzeSessionLogFile` 和 `analyzeSessionLogText` 从日志重建报告，不启动运行时插件。报告标出相邻请求的首个 UTF-8 差异字节、缓存用量、压缩前后的消息与插件事件。传 `--json` 可输出单个文件的报告。非回环监听须同时提供 `--allow-non-loopback` 和由可见 ASCII 字符组成的 `--auth-token <令牌>`。HTTP 未加密，跨网络访问请使用 HTTPS 反向代理或加密隧道。配置令牌后，`/api` 与 `/api/*` 请求须通过 Bearer Token 校验。服务器拒绝 `Sec-Fetch-Site` 为 `cross-site` 或 `same-site` 的请求。 [检查器](../apps/inspect/src/analyzer.ts) · [监听与鉴权](../apps/inspect/src/server.ts)
+4. **Python 桥** 使用 Python 3.10+ 标准库。`read_session_log` 与 `parse_session_log` 在 v4 中校验 `message.id` 唯一性、工具调用与结果的批次配对，以及 `supplementIds` 的消费顺序。v1 至 v3 保留只读兼容。`summarize_usage` 与 TypeScript 对齐。`--trajectories` 或 `export_trajectories` 基于首个主请求系统消息与已提交消息逐 run 导出 ChatML 风格轨迹，供离线分析或 SFT 预处理；构建 verl 的 token-in/token-out `AgentLoopOutput` 仍需在 rollout 侧保留原始 token ID 与逐请求输入，无法仅由导出 JSON 重新分词还原。本地 HTTP Judge 模板默认运行确定性规则，25 ms 是单次本地结构化判断请求的低延迟目标。 [session_log.py](../bridges/python/session_log.py) · [Python 测试](../bridges/python/tests/test_session_log.py) · [MCP stdio 模板](../bridges/python/examples/mcp_server_template.py) · [本地 HTTP Judge 模板](../bridges/python/examples/local_http_judge.py)
 
 ---
 

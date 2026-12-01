@@ -34,7 +34,15 @@ rootTaskId ----> [BudgetLedger queue] <----- check + reserve
 | [OpenAI 兼容](../../packages/models/src/openai-compat.ts) | POST `/chat/completions`，开启流与 `include_usage` | 拼接文本、推理内容和工具参数片段，保留可用的计量字段。用 `[DONE]` 或有效停止原因判定流结束。 |
 | [Anthropic 兼容](../../packages/models/src/anthropic-compat.ts) | POST `/v1/messages`，系统提示和工具结果按 Messages 协议编码 | 按内容块索引拼接增量，以 `message_stop` 收束。输出用量取 `message_delta`，可识别缓存读写。 |
 
+OpenAI 兼容适配器为 `o1`、`o3`、`o4`、`gpt-5` 系列使用 `max_completion_tokens`。向官方主机 `api.openai.com` 发送 `openai-compat` 请求时，显式配置 `thinking` 也会选用该字段。`openai-compat` 在为上述系列或 `gpt-6` 系列启用 `thinking` 时发送 `reasoning_effort`，其中 `max` 映射为 `high`。 [OpenAI 请求编码](../../packages/models/src/openai-compat.ts#L95-L130)
+
+Anthropic 适配器将 `ephemeral` 缓存断点标在非空系统提示、最后一项工具声明，以及最后一条已提交消息的最后一个非推理块。它先定位断点，再合并相邻同角色消息，`[尾部观察]` 即使与工具结果合并也排在断点之后。[Anthropic 消息编码](../../packages/models/src/anthropic-compat.ts#L19-L73)
+
+配置 `low`、`medium`、`high` 或 `max` 时，适配器为匹配的新款 Claude Opus、Sonnet 模型启用 adaptive thinking，档位直接传给 `output_config.effort`。旧款模型在有效输出上限至少为 2,048 token 时启用 Extended Thinking。`budget_tokens` 取对应的 1,024、4,096、8,192 或 16,384 与输出上限减 1,024 两者中的较小值。响应按块收集推理、签名和不透明数据。后续随历史和工具结果回传时，优先将含 `redactedData` 的块编码为 `redacted_thinking`，其余推理块仅在带签名时编码为 `thinking`。 [推理预算](../../packages/models/src/anthropic-compat.ts#L5-L6) · [启用条件](../../packages/models/src/anthropic-compat.ts#L95-L109) · [流式收集](../../packages/models/src/anthropic-compat.ts#L136-L169) · [回传编码](../../packages/models/src/anthropic-compat.ts#L37-L47)
+
 底层共用原生 `fetch` 和 SSE 读流。调用方收到连续文本，结束时得到统一的 assistant 内容块和计量。父任务取消会传进请求和读流，清理等待有上限。
+
+HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一个 `callId` 和预算预留。有效的 `Retry-After`（整数秒或 HTTP 日期）超过 5 秒时直接返回该 HTTP 错误。缺少有效指示时，从 250 毫秒起指数退避，最多等 5 秒。最终 HTTP 错误最多读取 4,096 字节正文，优先取 JSON 错误消息，清理控制字符后保留至多 500 个 UTF-16 代码单元。正文读取失败时仍报告 HTTP 状态。 [错误正文](../../packages/models/src/compat.ts#L130-L163) · [重试状态与等待](../../packages/models/src/compat.ts#L165-L176) · [请求与读流](../../packages/models/src/compat.ts#L270-L321)
 
 ### 七角色模型组
 
@@ -54,13 +62,17 @@ rootTaskId ----> [BudgetLedger queue] <----- check + reserve
 
 ### 原子预留与诚实计量
 
-账本按 `rootTaskId` 隔离。每笔预留在同一队列里读余额、检查请求数和预估费用、持久化记录，再登记占用。网络请求在队列之外发出，所以同一任务的多个调用可以并行在途。结算也经过队列。发出前取消，可以释放预留。请求发出后遇到失败或缺少有效计量，账本保留未结算占用，冻结对应的根任务预算。
+账本按 `rootTaskId` 隔离。每笔预留在同一队列里读余额、检查请求数和预估费用、持久化记录，再登记占用。网络请求在队列之外发出，所以同一任务的多个调用可以并行在途。结算也经过队列。发出前取消，可以释放预留。请求发出后若计量无法确认，账本保留未结算占用，并冻结对应的根任务预算。
+
+视觉输入使用两套估算。窗口检查对结构化图片每张加 2,000 token。兼容适配器做费用预留时，将去掉图片 Base64 数据后的请求载荷字节数除以二并向上取整，再加每张 5,000 token。这部分以模型窗口为上限，再加 2,048 token 的余量。传给主模型的图片保留完整数据，结算使用有效的响应计量。 [窗口估算](../../packages/core/src/context.ts#L22-L36) · [请求与图片预留](../../packages/models/src/compat.ts#L222-L264) · [响应结算](../../packages/models/src/compat.ts#L323-L335)
+
+如果所有已发尝试均以 HTTP 400、401、403、404、413、422、429、503 或 529 拒绝，适配器按零 token、零费用结算，并保留该次请求计数。HTTP 500、502、504、网络断连或流中断等计费不明的错误会冻结根账本。因此，`429 → 400 context_length_exceeded` 后仍可在剩余额度内尝试一次强制压缩，再用新投影重试。压缩和重新发起的模型请求各自占用请求额度。 [拒绝状态](../../packages/models/src/compat.ts#L165-L166) · [预算更新](../../packages/models/src/compat.ts#L344-L354) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L263-L295)
 
 token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate`、`explicit-zero`、`unknown` 四种。一个本地端点的费率明确为零时，费用可以已知，同时 token 仍可能因为响应遗漏而未知。有费率的端点优先按 `endpointRef:modelRef` 匹配，换端点后要重新确认费率。
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。见[预算插件装配](../../apps/cli/src/composition.ts#L270-L273)和[账本持久化接口](../../packages/models/src/budget.ts#L296-L307)。
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285-L287) · [账本持久化接口](../../packages/models/src/budget.ts#L296-L309)
 
 [packages/models/src/budget.ts](../../packages/models/src/budget.ts#L244-L274)
 
@@ -110,7 +122,7 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
 
 ## 动手试一试
 
-构建后运行已有零模型 API 测试。它们用可控的 SSE 响应检查两种协议和缺失用量，并复现两个子任务争抢最后一个预留槽的情况。
+构建后运行已有零模型 API 测试。它们用可控的响应检查两种协议、缓存断点、签名回传、HTTP 重试和缺失用量，并复现两个子任务争抢最后一个预留槽的情况。
 
 ```sh
 node --test packages/models/test/adapters-registry.test.mjs packages/models/test/budget-usage.test.mjs

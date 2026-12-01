@@ -33,14 +33,18 @@ core          input --> [request] --> model --> [assistant]
                            |                         v
                            +---- [toolResult] <---- tool
                                       |
-                          persist each before next tool
+                        persist all before next request
 
 [ ] marks a committed SessionRecord.
 ```
 
 `Token` 的名字便于诊断，服务身份由它的 `Symbol` 决定。应用传入提供方在前、消费者在后的顺序，内核按该顺序检查依赖。插件内部分配资源后即可登记清理，方便在 `setup` 尚未结束时失败回滚。
 
-会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L552-L565) · [运行时会话服务](../../packages/core/src/contracts.ts#L575-L601) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
+会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L554-L567) · [运行时会话服务](../../packages/core/src/contracts.ts#L577-L604) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
+
+`Session` 递归冻结从 Store 加载的记录，也在新记录写入成功后冻结记录及其嵌套数据。`records()` 和 `snapshot()` 分别返回日志记录和对话消息的浅数组副本，调用方可以调整返回数组，里面的记录和消息仍是冻结的。 [加载时冻结](../../packages/core/src/session.ts#L36-L52) · [写入时冻结](../../packages/core/src/session.ts#L73-L85) · [数组读接口](../../packages/core/src/session.ts#L126-L133)
+
+Python 桥读取 v4 时要求 `message` 记录的 `id` 非空且唯一，每条 `toolResult` 要与当前批次中尚未产出结果的工具调用匹配。主请求只能按接收顺序消费已物化、尚未消费的 `supplementIds`，对应用户消息也须按顺序出现在请求中。v1–v3 会话仍可只读检查和导出，CLI 续接要求 v4。 [消息与工具批次校验](../../bridges/python/session_log.py#L181-L214) · [补充输入校验](../../bridges/python/session_log.py#L240-L262) · [旧版读取](../../bridges/python/session_log.py#L139-L148) · [CLI 续接检查](../../apps/cli/src/composition.ts#L123-L135)
 
 每道提交边界都限制下一步能做什么。
 
@@ -48,7 +52,7 @@ core          input --> [request] --> model --> [assistant]
 | --- | --- | --- |
 | `request` | 发出对应的模型请求 | 这次模型调用尚未开始 |
 | 助手消息 `assistant` | 执行这条消息中的工具 | 整个工具批次尚未开始 |
-| 单条 `toolResult` | 推进到下一工具，或在批次结束后准备下一次请求 | 当前工具可能已有副作用，后续动作停下 |
+| 单条 `toolResult` | 串行工具可推进到下一调用，并行读取可按原顺序提交下一结果，整个批次结清后可准备下一次请求 | 当前工具可能已有副作用，已启动的并行读取可能仍在完成，后续写入和模型请求停下 |
 
 第三道边界尤其重要。崩溃发生在工具动作与结果提交之间时，已提交的助手消息仍能说明原来调用了什么。恢复时可以把缺少确认的结果记为中断，具体文件或外部状态需要按实际结果核对。
 
@@ -82,19 +86,19 @@ core          input --> [request] --> model --> [assistant]
   }
 ```
 
-内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 也只是换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。见 [CLI 装配](../../apps/cli/src/composition.ts#L253-L273)。
+内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 会换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。 [CLI 装配](../../apps/cli/src/composition.ts#L261-L278)
+
+CLI 默认装配 `concurrentExecutorPlugin()`。同一批次中，连续声明 `readOnly` 和 `concurrencySafe` 的工具最多同时执行四个，结果仍按调用顺序逐条提交。写入等其他工具构成串行屏障，等前面的读取结清才执行，后续调用也要等它结束。可用 `--replace executor=路径[#导出名]` 换入同样提供 `ExecutorToken` 的执行器，例如核心的串行执行器。 [默认装配与替换槽](../../apps/cli/src/composition.ts#L189-L208) · [并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L26) · [提交顺序](../../packs/super-agent/src/concurrent-executor.ts#L74-L87) · [读并发与写屏障](../../packs/super-agent/src/concurrent-executor.ts#L95-L117)
+
+CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。前者把已提交记录复制到新的会话文件，后者从当前日志汇总 Markdown 交接信息，两者都不发起模型请求。 [工作流插件装配](../../apps/cli/src/composition.ts#L278-L284) · [分支命令](../../packs/super-agent/src/branching.ts#L74-L95) · [交接命令](../../packs/super-agent/src/handoff.ts#L137-L149)
 
 ### 助手消息先于工具批次
 
-循环等待 `request` 返回后提交助手消息，接下来才处理停止原因或进入工具批次。
+循环收到模型回复后先提交助手消息，接下来才处理停止原因或进入工具批次。
 
-[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L274-L289)
+[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L296-L307)
 
 ```ts
-            const messages = contextMessages(assembly);
-            context.assertFits(messages, configuration, mainRole);
-            const { response } = await request(messages, maxOutputTokens, mainRole, assembly, supplements.map(item => item.id));
-            for (const item of supplements) materialized.delete(item.id);
             await commit(response);
             signal.throwIfAborted();
 
@@ -109,15 +113,17 @@ core          input --> [request] --> model --> [assistant]
             }
 ```
 
-`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。执行器的串行循环等待每条结果提交，再通知对应的 `afterTool` 或 `onDenied` Hook。见[提交请求](../../packages/core/src/loop.ts#L127-L152)、[追加请求与 blob](../../packages/core/src/session.ts#L133-L146)和[提交工具结果](../../packages/core/src/executor.ts#L138-L157)。
+`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L127-L152) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L138-L157) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
 
-CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。参见[持久会话选用的 Store](../../apps/cli/src/composition.ts#L168-L170)和[追加与回滚](../../packages/core/src/store.ts#L160-L184)。
+CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。 [持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172) · [追加与回滚](../../packages/core/src/store.ts#L160-L184)
+
+用 `--resume` 打开 TUI 时，界面从 `session.activeContext()` 回放历史，已压缩的会话会显示摘要与保留的消息。使用交互式 `--plain` 时，生成中按一次 Ctrl-C 会取消当前生成并返回输入提示，空闲时按 Ctrl-C 会退出。 [TUI 历史入口](../../apps/cli/src/cli.ts#L148-L152) · [历史投影](../../packages/core/src/context-history.ts#L58-L70) · [历史渲染](../../apps/cli/src/tui.ts#L229-L233) · [Ctrl-C 分发](../../apps/cli/src/cli.ts#L23-L35) · [纯文本交互](../../apps/cli/src/cli.ts#L154-L173)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
 | 观察点 | Pi 本体 | Claude Code | nano-agent-smelter |
 | --- | --- | --- | --- |
-| 循环 | `runLoop` 处理模型输出和工具调用，可走串行或并行工具分发。 [Agent 循环](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/agent/src/agent-loop.ts) | 在收集上下文、行动、验证之间迭代。 [运行原理](https://code.claude.com/docs/en/how-claude-code-works#the-agentic-loop) | 基础串行执行器逐条等待结果落盘，适合从日志定位停点 |
+| 循环 | `runLoop` 处理模型输出和工具调用，可走串行或并行工具分发。 [Agent 循环](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/agent/src/agent-loop.ts) | 在收集上下文、行动、验证之间迭代。 [运行原理](https://code.claude.com/docs/en/how-claude-code-works#the-agentic-loop) | CLI 默认并行读取、串行写入，工具结果按调用顺序落盘 |
 | 扩展 | coding agent 用扩展 API 注册工具、命令和事件处理程序。 [扩展 API](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/extensions.md) | 用 Hooks、Skills 和 MCP 给现成应用增加能力。 [扩展概览](https://code.claude.com/docs/en/features-overview) | 应用先选装配清单，内外插件共享依赖、setup 与清理合同 |
 | 会话 | SessionManager 保存可分支的会话条目。 [SessionManager](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/src/core/session-manager.ts) | 将消息、工具调用与结果保存为 JSONL，可续接或分叉。 [会话](https://code.claude.com/docs/en/how-claude-code-works#work-with-sessions) | 源码显式等待三处提交。同步写入有 I/O 开销，记录可供恢复与审计 |
 
@@ -131,7 +137,7 @@ CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store �
 node --test --test-name-pattern='三个提交边界' packages/core/test/loop-executor.test.mjs
 ```
 
-测试分别让 `request`、助手消息、第一条工具结果的写入失败，数一数每种情况下模型和工具实际调用了几次。三个子测试应通过。尤其留意第三个子测试，第一件工具已经执行，第二件工具和下一次模型调用都还没开始。
+测试用串行执行器分别让 `request`、助手消息、第一条工具结果的写入失败，数一数每种情况下模型和工具实际调用了几次。三个子测试应通过。尤其留意第三个子测试，第一件工具已经执行，第二件工具和下一次模型调用都还没开始。
 
 ### 用 CLI 读回会话日志
 

@@ -15,7 +15,8 @@ import { createOpenAICompatModel } from "./openai-compat.js";
 
 export type ModelEndpoint = Pick<
   CompatModelOptions,
-  "baseUrl" | "authMode" | "apiKey" | "apiKeyEnv" | "extraHeaders" | "fetch" | "provider" | "rates"
+  "baseUrl" | "authMode" | "apiKey" | "apiKeyEnv" | "extraHeaders" | "fetch" | "provider" | "rates" |
+  "maxRetries" | "retryBaseDelayMs"
 > & (
   | { adapter: "openai-compat" | "anthropic-compat" }
   | {
@@ -77,6 +78,8 @@ function createRoute(registry: ModelRegistry, role: ModelRole, entry: ModelGroup
     apiKeyEnv: endpoint.apiKeyEnv,
     extraHeaders: endpoint.extraHeaders,
     fetch: endpoint.fetch,
+    maxRetries: endpoint.maxRetries,
+    retryBaseDelayMs: endpoint.retryBaseDelayMs,
     apiModel: model.apiModel,
     rates: model.rates ?? endpoint.rates,
     limits,

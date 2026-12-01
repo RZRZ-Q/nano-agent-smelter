@@ -61,7 +61,6 @@ test("AGENTS 和 Skill 索引进入静态前缀，身份与项目、历次工作
     put(join(userHome, "AGENTS.md"), "全局静态规则"),
     put(join(userHome, "SOUL.md"), "用户身份"),
     put(join(project.cwd, ".smelter/memory/topic.md"), "只按需读取的主题正文"),
-    put(join(project.cwd, ".nano/memory/MEMORY.md"), "兼容旧记忆"),
     put(join(userHome, "skills/example/SKILL.md"), skillText("测试 Skill")),
   ]);
   const { hooks, resources, tail } = await install(t, project, { loadIdentity: true });
@@ -71,7 +70,7 @@ test("AGENTS 和 Skill 索引进入静态前缀，身份与项目、历次工作
   const first = await tail();
   const initialTail = first.observations.map(({ text }) => text).join("\n");
   assert.match(initialTail, /用户身份[\s\S]*用户偏好初版[\s\S]*索引初版[\s\S]*历次工作摘要初版/);
-  assert.doesNotMatch(initialTail, /兼容旧记忆|只按需读取的主题正文/);
+  assert.doesNotMatch(initialTail, /只按需读取的主题正文/);
   assert.deepEqual(first.notes[0].data.sources.map(({ kind }) => kind), [
     "instructions", "instructions", "skill", "identity", "identity", "memory", "episode",
   ]);
@@ -86,12 +85,12 @@ test("AGENTS 和 Skill 索引进入静态前缀，身份与项目、历次工作
   assert.equal(resources.inspect().staticInstructions, initial.text);
 });
 
-test("记忆只读兼容旧索引，身份、记忆限额和资源总预算报告诊断", async (t) => {
+test("忽略旧记忆目录，身份、记忆限额和资源总预算报告诊断", async (t) => {
   const project = await tempProject(t);
   const userDir = join(project.home, ".smelter");
   await put(join(project.cwd, ".nano/memory/MEMORY.md"), "旧索引");
   const { resources, tail, check } = await install(t, project, { memory: "read", loadIdentity: true });
-  assert.match((await tail()).observations[0].text, /旧索引/);
+  assert.deepEqual((await tail()).observations, []);
   const identity = await put(join(userDir, "USER.md"), "界".repeat(6000));
   const memory = await put(join(project.cwd, ".smelter/memory/MEMORY.md"), "界".repeat(3000));
   await tail();
@@ -110,7 +109,7 @@ test("记忆只读兼容旧索引，身份、记忆限额和资源总预算报�
   assert.ok(limited.resources.inspect().diagnostics.some(({ message }) => /截断/.test(message)));
 
   assert.equal((await check("write", ".smelter/memory/topic.md")).decision, "deny");
-  assert.equal((await limited.check("edit", ".nano/memory/MEMORY.md")).decision, "deny");
+  assert.equal((await check("edit", ".nano/memory/MEMORY.md")).decision, "allow");
   const off = await install(t, project, { memory: "off" });
   assert.deepEqual((await off.tail()).observations, []);
   assert.equal((await off.check("write", ".smelter/memory/topic.md")).decision, "deny");
@@ -187,8 +186,8 @@ test("准入 JSONL 保留拟议、接受、冲突拒绝和替代记录，事件�
 test("Skill 同名覆盖记录来源及被遮蔽路径，正文哈希在读取后才填充", async (t) => {
   const project = await tempProject(t);
   const user = await put(join(project.home, ".smelter/skills/example/SKILL.md"), skillText("用户"));
-  const old = await put(join(project.cwd, ".nano/skills/old/SKILL.md"), skillText("旧项目").replaceAll("\n", "\r"));
-  const current = await put(join(project.cwd, ".smelter/skills/current/SKILL.md"), skillText("项目"));
+  await put(join(project.cwd, ".nano/skills/old/SKILL.md"), skillText("旧项目"));
+  const current = await put(join(project.cwd, ".smelter/skills/current/SKILL.md"), skillText("项目").replaceAll("\n", "\r"));
   const explicitText = skillText("显式");
   const explicit = await put(join(project.cwd, "override/SKILL.md"), explicitText);
   const { resources, signal } = await install(t, project, { skills: ["override"] });
@@ -197,7 +196,7 @@ test("Skill 同名覆盖记录来源及被遮蔽路径，正文哈希在读取�
   assert.equal(info.name, "example");
   assert.equal(info.source, "explicit");
   assert.equal(info.path, await realpath(explicit));
-  assert.deepEqual(info.shadowed, await Promise.all([user, old, current].map((path) => realpath(path))));
+  assert.deepEqual(info.shadowed, await Promise.all([user, current].map((path) => realpath(path))));
   assert.equal(info.bodyHash, undefined);
   assert.deepEqual(await resources.readOverride(explicit, signal), { text: explicitText, hash: digest(explicitText) });
   const updated = resources.inspect();
@@ -206,12 +205,12 @@ test("Skill 同名覆盖记录来源及被遮蔽路径，正文哈希在读取�
   assert.equal(updated.staticInstructions, initial.staticInstructions);
 });
 
-test("社区与旧版 Skill 路径按优先级覆盖，并保留静态索引的 JSON 哈希", async (t) => {
+test("社区与项目 Skill 路径按优先级覆盖，并保留静态索引的 JSON 哈希", async (t) => {
   const project = await tempProject(t);
   const layers = [
     [project.home, ".agents/skills"], [project.home, ".pi/agent/skills"], [project.home, ".smelter/skills"],
     [project.cwd, ".claude/skills"], [project.cwd, ".pi/skills"], [project.cwd, ".agents/skills"],
-    [project.cwd, ".nano/skills"], [project.cwd, ".smelter/skills"],
+    [project.cwd, ".smelter/skills"],
   ];
   const shadowed = await Promise.all(layers.map(([base, directory]) =>
     put(join(base, directory, "example", "SKILL.md"), skillText(directory)).then((path) => realpath(path)),

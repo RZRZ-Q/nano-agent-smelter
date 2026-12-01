@@ -1,6 +1,7 @@
 import type { CompactionRecord, ConversationMessage, SessionRecord, MessageRecord } from "./contracts.js";
 
-export function protectedUserMessages(records: readonly SessionRecord[]): { goal: number; supplements: number[] } {
+export function protectedUserMessages(records: readonly SessionRecord[], rejectedSupplementIds?: readonly string[]):
+  { goal: number; supplements: number[] } {
   const messages: MessageRecord[] = [];
   const pending = new Set<string>();
   let goal = -1;
@@ -15,6 +16,7 @@ export function protectedUserMessages(records: readonly SessionRecord[]): { goal
     }
   }
   const runId = messages[goal]?.runId;
+  for (const id of rejectedSupplementIds ?? []) pending.add(id);
   const supplements = messages.flatMap(({ runId: sourceRun, supplementId }, index) =>
     supplementId !== undefined && (sourceRun === runId || pending.has(supplementId)) ? [index] : []);
   return { goal, supplements };

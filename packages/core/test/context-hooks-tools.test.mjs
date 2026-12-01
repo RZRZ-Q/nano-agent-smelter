@@ -5,12 +5,23 @@ import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, tempProject } from "@smelter/test-kit";
 import {
   CommandsToken, ContextLimitError, ContextToken, HooksToken, SessionToken, ToolsToken,
-  commandsPlugin, contextMessages, contextPlugin, historyCutPoints, historyReadPlugin, hooksPlugin,
+  commandsPlugin, contextMessages, contextPlugin, estimateTokens, historyCutPoints, historyReadPlugin, hooksPlugin,
   memoryStorePlugin, sessionPlugin, toolsPlugin, validateToolArguments,
 } from "@smelter/core";
 
 const user = content => ({ role: "user", content, timestamp: 1 });
 const observation = (id, text) => ({ id, owner: id, source: "test", text, createdAt: 1 });
+
+test("上下文图片估算按张计费，与 Base64 大小无关", () => {
+  const image = { type: "image", mimeType: "image/png", data: "YQ==".repeat(256_000) };
+  const estimate = estimateTokens([user([{ type: "text", text: "查看截图" }, image, image])]);
+  assert.equal(estimate, estimateTokens([user([{ type: "text", text: "查看截图" },
+    { ...image, data: "" }, { ...image, data: "" }])]));
+  const metadata = { type: "image", mimeType: image.mimeType };
+  assert.equal(estimate, 4 + 4_000 + Math.ceil(Buffer.byteLength(JSON.stringify([
+    { type: "text", text: "查看截图" }, metadata, metadata,
+  ])) / 4));
+});
 
 async function setup(t, turns = []) {
   const { cwd } = await tempProject(t);
@@ -171,6 +182,27 @@ test("再次压缩时将解除保护的旧目标和已消费补充并入摘要",
   assert.deepEqual(compactInput.currentSupplements, [{ index: 2, content: pending.content }]);
   assert.equal(session.latestCompaction().fromMessage, firstCompaction.firstRetainedMessage);
   assert.deepEqual(second.committedMessages.slice(1), [pending, currentGoal, recent]);
+});
+
+test("摘要请求仅携带图片占位信息，历史与保留目标的原图不变", async t => {
+  const { scope, session, configuration, context, fake, requestCompact } =
+    await setup(t, [assistantReply({ text: "图片历史摘要" })]);
+  fake.service.limitsFor = role => role === "compact" ? fake.service.limits : { contextWindow: 8_000, maxOutputTokens: 450 };
+  const historicalImage = { type: "image", mimeType: "image/png", data: "YQ==".repeat(62_500) };
+  const goalImage = { type: "image", mimeType: "image/jpeg", data: "Yg==".repeat(62_500) };
+  const goal = [{ type: "text", text: "继续比较图片" }, goalImage];
+  await session.appendMessage(scope.runId, user([historicalImage]));
+  await session.appendMessage(scope.runId, assistantReply({ text: "已查看历史图片" }));
+  await session.appendMessage(scope.runId, user(goal));
+  const raw = session.snapshot();
+  const assembly = await context.prepare({ scope, configuration, force: true, reason: "auto", requestCompact });
+  const payload = JSON.parse(fake.calls[0].messages[1].content);
+  assert.deepEqual(payload.messages[0].content, [{ type: "image", mimeType: "image/png", base64Length: 250_000 }]);
+  assert.deepEqual(payload.currentGoal,
+    [goal[0], { type: "image", mimeType: "image/jpeg", base64Length: 250_000 }]);
+  assert.deepEqual(assembly.committedMessages.at(-1).content, goal);
+  assert.deepEqual(session.snapshot(), raw);
+  fake.assertExhausted();
 });
 
 test("不净缩减的摘要响应不会改变已提交历史或投影", async t => {

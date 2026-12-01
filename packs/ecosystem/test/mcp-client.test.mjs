@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { readFile, stat, writeFile } from "node:fs/promises";
-import { basename, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import test from "node:test";
 import { setTimeout as delay } from "node:timers/promises";
 import { ExecutorToken, HooksToken, ToolsToken, hooksPlugin, serialExecutorPlugin, toolsPlugin } from "@smelter/core";
@@ -12,7 +12,7 @@ const inputSchema = { type: "object", required: ["text"], additionalProperties: 
   properties: { text: { type: "string" } } };
 const methods = result => result.trim().split("\n").map(line => JSON.parse(line).method);
 
-async function nodeServer(project, echoName = "echo") {
+async function nodeServer(project, echoName = "echo", expectedEnv = {}) {
   const path = join(project.cwd, "server.mjs");
   await writeFile(path, `
 import assert from "node:assert/strict";
@@ -20,6 +20,9 @@ import { appendFileSync, writeFileSync } from "node:fs";
 import { createInterface } from "node:readline";
 assert.equal(process.env.HOME, ${JSON.stringify(project.home)});
 assert.equal(process.env.GIT_CONFIG_GLOBAL, "/dev/null");
+for (const [key, expected] of ${JSON.stringify(Object.entries(expectedEnv))}) {
+  assert.equal(process.env[key] ?? null, expected, key);
+}
 writeFileSync("server.pid", String(process.pid));
 const inputSchema = ${JSON.stringify(inputSchema)};
 const echoName = ${JSON.stringify(echoName)};
@@ -80,6 +83,35 @@ async function setupPlugin(t, project, options, environment = { kind: "test", ro
     return completed.at(-1);
   } };
 }
+
+test("MCP stdio 仅继承安全基础环境，并叠加显式配置的变量", async t => {
+  const project = await tempProject(t);
+  const PATH = dirname(process.execPath);
+  const inherited = {
+    ...project.env, PATH, OPENAI_API_KEY: "fixture", ANTHROPIC_API_KEY: "fixture",
+    NODE_V8_COVERAGE: join(project.scratchDir, "coverage"),
+  };
+  const previous = Object.fromEntries(Object.keys(inherited).map(key => [key, process.env[key]]));
+  Object.assign(process.env, inherited);
+  t.after(() => {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+  });
+
+  for (const env of [undefined, { CUSTOM_MCP_VAR: "configured" }]) {
+    const config = await nodeServer(project, "echo", {
+      PATH, OPENAI_API_KEY: null, ANTHROPIC_API_KEY: null, NODE_V8_COVERAGE: null, CUSTOM_MCP_VAR: env?.CUSTOM_MCP_VAR ?? null,
+    });
+    const connection = createMcpConnection({ ...config, command: basename(process.execPath), env });
+    try {
+      assert.deepEqual((await connection.listTools()).map(tool => tool.name), ["echo", "big"]);
+    } finally {
+      await connection.close();
+    }
+  }
+});
 
 test("MCP stdio eager 通过工具钩子调用，过滤清单并将超长输出保存为工件", async t => {
   const project = await tempProject(t);

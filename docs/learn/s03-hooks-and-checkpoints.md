@@ -37,7 +37,7 @@
 
 `policyGuardPlugin` 用 TypeScript 配置允许和禁止的工具、可写根目录、禁止的 `bash` 命令正则，以及需要审批的工具。拒绝规则先于审批分支生效。配置 `allowWriteRoots` 时，Host 和 Worktree 上的 `write`、`edit` 按宿主路径校验，Docker 中的这两个工具调用会被该规则拒绝。容器内命令的进程隔离由 Docker 执行环境提供。见[策略字段](../../packs/sandbox-security/src/policy-guard.ts#L7-L14)和[规则实现](../../packs/sandbox-security/src/policy-guard.ts#L48-L103)。
 
-CLI 的 `--approval checkpoint` 启用内置审批预设，对未声明为 `readOnly` 的工具调用挂起待批。参见 [CLI 审批预设](../../apps/cli/src/preset-review.ts#L4-L19)。
+CLI 的 `--approval checkpoint` 启用 `approvalPresetPlugin`，插件名为 `preset-approval`，对未声明为 `readOnly` 的工具调用挂起待批。 [CLI 审批预设](../../apps/cli/src/preset-approval.ts#L4-L22)
 
 `ApprovalCheckpoint` 保存 run、工具调用 ID、原参数、批次位置、策略哈希和请求审批的 Hook 所有者。审批结果同样进入会话日志。重开会话后，执行器能找到最初提交的助手消息和同一条工具调用。
 
@@ -65,11 +65,11 @@ CLI 的 `--approval checkpoint` 启用内置审批预设，对未声明为 `read
                 }
 ```
 
-循环接下来写入状态为 `suspended` 的运行结束记录。对应的代码在[断点回调](../../packages/core/src/loop.ts#L170-L177)和[运行收束](../../packages/core/src/loop.ts#L329-L337)。
+循环接下来写入状态为 `suspended` 的运行结束记录。 [断点回调](../../packages/core/src/loop.ts#L170-L177) · [运行收束](../../packages/core/src/loop.ts#L342-L350)
 
 ### 恢复时重新过现行 Hook
 
-执行器先核对批次位置、调用身份和原参数。下面这段只消费与当前 Hook 所有者、调用 ID 和策略哈希匹配的单次批准，后续的 Hook 仍会继续检查。
+执行器先核对批次位置、调用身份和原参数。下面这段只消费与当前 Hook 所有者、调用 ID 和策略哈希匹配的单次批准，后续的 Hook 仍会继续检查。 [核对原调用](../../packages/core/src/executor.ts#L44-L59)
 
 [`packages/core/src/hooks.ts`](../../packages/core/src/hooks.ts#L89-L102)
 
@@ -92,7 +92,7 @@ CLI 的 `--approval checkpoint` 启用内置审批预设，对未声明为 `read
 
 `policyGuardPlugin` 对去重、排序后的策略字段计算 `SHA-256`。规则变化后，之前记录的批准无法匹配新哈希，当前策略仍可拒绝或再次挂起。见[策略规范化](../../packs/sandbox-security/src/policy-guard.ts#L25-L42)。
 
-恢复时，循环先提交用户的批准或拒绝。批准会从待审批工具开始尝试继续。拒绝会记录该工具的拒绝结果，再从批次中的下一条工具开始。若进程在决议写入后、结果确认前中断，后续运行会为尚未确认的调用补中断结果。参见[恢复逻辑](../../packages/core/src/loop.ts#L187-L216)和[中断收束](../../packages/core/src/loop.ts#L219-L240)。
+恢复时，循环先提交用户的批准或拒绝。批准会从待审批工具开始尝试继续。拒绝会记录该工具的拒绝结果，再从批次中的下一条工具开始。若进程在决议写入后、结果确认前中断，后续运行会为尚未确认的调用补中断结果。 [恢复逻辑](../../packages/core/src/loop.ts#L187-L217) · [中断收束](../../packages/core/src/loop.ts#L224-L241)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

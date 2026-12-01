@@ -39,6 +39,8 @@ def _finite(value):
 
 
 def _json_integer(text):
+    if text == "-0":
+        return -0.0
     value = int(text)
     if abs(value) < 2 ** 53:
         return value
@@ -48,7 +50,20 @@ def _json_integer(text):
 
 def _json_number(text):
     value = _finite(float(text))
+    if value == 0 and math.copysign(1, value) < 0:
+        return value
     return int(value) if value.is_integer() else value
+
+
+def _same_json(left, right):
+    # JSON 数值已归一为 JavaScript Number，布尔值和负零各保留独立类型。
+    if type(left) is not type(right):
+        return False
+    if isinstance(left, dict):
+        return left.keys() == right.keys() and all(_same_json(value, right[key]) for key, value in left.items())
+    if isinstance(left, list):
+        return len(left) == len(right) and all(_same_json(a, b) for a, b in zip(left, right))
+    return left == right
 
 
 def _array_index(key):
@@ -100,6 +115,15 @@ def _parse(lines, source):
     records = []
     runs = {}
     blobs = {}
+    message_ids = set()
+    runs_with_messages = set()
+    batch_run_id = None
+    tool_calls = {}
+    pending_checkpoint = None
+    checkpoint_ids = set()
+    supplement_ids = set()
+    pending_supplements = {}
+    materialized_supplements = {}
     revision = 0
     for line_number, line in enumerate(lines, 1):
         try:
@@ -126,7 +150,9 @@ def _parse(lines, source):
                 _check(kind in RECORD_TYPES[version], f"未知记录类型 {kind!r}")
                 if kind == "configuration":
                     revision += 1
-                    _check(record["revision"] == revision, "configuration revision 必须连续递增")
+                    actual_revision = record["revision"]
+                    _check(actual_revision == revision and (version != 4 or type(actual_revision) is int),
+                           "configuration revision 必须连续递增")
                 elif kind == "blob":
                     digest = record["hash"]
                     payload = record["payload"]
@@ -152,8 +178,53 @@ def _parse(lines, source):
                             "configuration": revision, "requests": 0, "ended": False, "status": "open",
                         }
                     _check(run_id in runs, "message 引用了未知 run")
+                    if version == 4 and kind == "message":
+                        item = record["message"]
+                        ident = record.get("id")
+                        _check(isinstance(ident, str) and ident and ident not in message_ids,
+                               "message.id 必须非空且唯一")
+                        if role == "toolResult":
+                            call_id = item.get("toolCallId")
+                            _check(run_id == batch_run_id and pending_checkpoint is None and call_id in tool_calls
+                                   and item.get("toolName") == tool_calls[call_id][1]["name"],
+                                   "toolResult 必须匹配当前批次中未挂起且尚未提交结果的 toolCall")
+                            del tool_calls[call_id]
+                            if not tool_calls:
+                                batch_run_id = None
+                        else:
+                            _check(not tool_calls, "追加对话消息前必须补齐当前工具批次的 toolResult")
+                        if role == "assistant":
+                            for block in item["content"]:
+                                if block["type"] != "toolCall":
+                                    continue
+                                call_id = block.get("id")
+                                _check(isinstance(call_id, str) and call_id and call_id not in tool_calls,
+                                       "同一 assistant 的 toolCall.id 必须非空且唯一")
+                                _check(isinstance(block.get("name"), str) and block["name"], "toolCall.name 无效")
+                                tool_calls[call_id] = (len(tool_calls), block)
+                            batch_run_id = run_id if tool_calls else None
+                        if "supplementId" in record:
+                            supplement_id = record["supplementId"]
+                            _check(supplement_id in pending_supplements and supplement_id not in materialized_supplements
+                                   and run_id in runs_with_messages and role == "user" and _amount(item.get("timestamp"))
+                                   and item["content"] == pending_supplements[supplement_id],
+                                   "message.supplementId 必须在原始用户目标后物化尚未物化的补充原文")
+                            materialized_supplements[supplement_id] = item
+                        message_ids.add(ident)
+                        runs_with_messages.add(run_id)
+                elif version == 4 and kind == "supplement":
+                    run = runs[record["runId"]]
+                    ident, text = record.get("id"), record.get("text")
+                    _check(run["status"] == "open" and run["configuration"] == revision
+                           and isinstance(ident, str) and ident and ident not in supplement_ids
+                           and isinstance(text, str) and text.strip(JS_WHITESPACE) and _amount(record.get("timestamp")),
+                           "supplement 的 run、id、text 或 timestamp 无效")
+                    supplement_ids.add(ident)
+                    pending_supplements[ident] = text
                 elif kind == "request":
                     run = runs[record["runId"]]
+                    if version == 4:
+                        _check(not tool_calls, "发出模型请求前必须补齐当前工具批次的 toolResult")
                     if "messageHashes" in record:
                         _check(version == 4 and "messages" not in record
                                and isinstance(record["messageHashes"], list), "request 消息引用无效")
@@ -167,17 +238,67 @@ def _parse(lines, source):
                     _check(record["index"] == run["requests"] and record["configuration"] == run["configuration"],
                            "request index 或 configuration 无效")
                     if version == 4:
+                        _check(type(record["index"]) is int and type(record["configuration"]) is int,
+                               "request index 或 configuration 无效")
                         _check(record["role"] in ROLES and isinstance(record.get("callId"), str)
                                and record["callId"], "request role 或 callId 无效")
+                        if "supplementIds" in record:
+                            ids = record["supplementIds"]
+                            _check(record["role"] in PRIMARY_ROLES and isinstance(ids, list)
+                                   and all(isinstance(ident, str) and ident for ident in ids),
+                                   "仅 lead 或 subagent request 可以消费 supplementIds")
+                            pending = iter(pending_supplements)
+                            context = iter(messages[1:])
+                            for ident in ids:
+                                _check(ident == next(pending, None) and ident in materialized_supplements,
+                                       "request.supplementIds 必须按接收顺序引用已物化且未消费的补充")
+                                expected = materialized_supplements[ident]
+                                _check(any(actual["role"] == "user" and actual["content"] == expected["content"]
+                                           and _amount(actual.get("timestamp"))
+                                           and actual["timestamp"] == expected["timestamp"] for actual in context),
+                                       "request.messages 必须按顺序包含对应补充的用户原文")
+                            for ident in ids:
+                                del pending_supplements[ident]
+                                del materialized_supplements[ident]
                 elif kind == "checkpoint":
-                    run = runs[record["checkpoint"]["runId"]]
-                    run["status"] = "suspended" if record["action"] == "suspended" else "open"
+                    checkpoint = record["checkpoint"]
+                    run = runs[checkpoint["runId"]]
+                    action = record["action"]
+                    ident = checkpoint.get("id")
+                    _check(isinstance(ident, str) and ident and _token_count(checkpoint.get("batchIndex"))
+                           and _amount(checkpoint.get("createdAt")), "checkpoint 结构无效")
+                    _check(tool_calls and checkpoint["runId"] == batch_run_id,
+                           "checkpoint 缺少对应的未闭合工具批次")
+                    if action == "suspended":
+                        index, call = tool_calls[checkpoint["callId"]]
+                        _check(pending_checkpoint is None and ident not in checkpoint_ids
+                               and run["status"] == "open" and run["configuration"] == revision
+                               and index == checkpoint["batchIndex"] and call["name"] == checkpoint["toolName"]
+                               and _same_json(call["arguments"], checkpoint["args"]),
+                               "checkpoint 必须唯一且匹配已提交的工具调用")
+                        checkpoint_ids.add(ident)
+                        pending_checkpoint = checkpoint
+                    else:
+                        _check(action in ("approved", "rejected") and not run["ended"]
+                               and run["configuration"] == revision and _same_json(checkpoint, pending_checkpoint),
+                               "checkpoint 决议必须匹配当前尚未处理的审批")
+                        pending_checkpoint = None
+                        run["status"] = "open"
                 elif kind == "run-end":
                     result = record["result"]
                     run = runs[result["runId"]]
                     status = result["status"]
                     _check(status in ("completed", "cancelled", "limited", "failed", "suspended"),
                            "run-end status 无效")
+                    if version == 4:
+                        _check(run["status"] == "open" and run["configuration"] == revision,
+                               "run-end 的 run 已结束或挂起，或 configuration 已改变")
+                        checkpoint = pending_checkpoint if (pending_checkpoint is not None
+                            and pending_checkpoint["runId"] == result["runId"]) else None
+                        _check((status == "suspended" and checkpoint is not None
+                                and _same_json(result.get("checkpoint"), checkpoint))
+                               or (status != "suspended" and checkpoint is None and "checkpoint" not in result),
+                               "run-end 的 checkpoint 与挂起状态不匹配")
                     run.update(ended=status != "suspended", status=status)
             records.append(record)
         except UnicodeError as error:
@@ -188,6 +309,8 @@ def _parse(lines, source):
             raise ValueError(f"{source}:{line_number}: {error}") from error
     _check(records, f"{source}:1: 会话文件为空")
     _check(version == 4 or revision, f"{source}:{len(records)}: 缺少 configuration")
+    if pending_checkpoint is not None:
+        runs[pending_checkpoint["runId"]]["status"] = "suspended"
     return {"version": version, "header": records[0], "records": records,
             "runs": list(runs.values()), "isLegacy": version != 4}
 

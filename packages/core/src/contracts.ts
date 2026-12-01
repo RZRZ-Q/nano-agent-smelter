@@ -14,6 +14,8 @@ export interface TextBlock {
 export interface ThinkingBlock {
   type: "thinking";
   thinking: string;
+  signature?: string;
+  redactedData?: string;
 }
 
 export interface ToolCallBlock {
@@ -665,7 +667,9 @@ export interface ContextService {
     configuration: ConfigurationRecord;
     role?: ModelRole;
     force?: boolean;
+    reason?: CompactionRecord["reason"];
     instructions?: string;
+    rejectedSupplementIds?: readonly string[];
     requestCompact(
       messages: Message[],
       maxOutputTokens: number,

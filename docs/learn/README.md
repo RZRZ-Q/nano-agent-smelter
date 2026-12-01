@@ -58,15 +58,15 @@ L1  微内核        packages/kernel
 | [s01 · 微内核与持久化循环](s01-kernel-and-loop.md) | 插件平权、三次提交、中断恢复 | 先落盘，再前进一步。 |
 | [s02 · 标准工具与执行环境](s02-tools-and-environments.md) | 四个基础工具、Host／Git Worktree／Docker | 工具决定做什么，执行环境决定在哪做。 |
 | [s03 · Hooks、策略与审批断点](s03-hooks-and-checkpoints.md) | 工具门禁、策略即代码、重启续审 | 停在动作之前，凭原调用继续。 |
-| [s04 · KV Prefix Cache 与历史压缩](s04-kv-cache-and-compaction.md) | 静态前缀、已提交消息和尾部观察 | 前缀保持稳定，压缩保留原文。 |
+| [s04 · KV Prefix Cache 与历史压缩](s04-kv-cache-and-compaction.md) | 上下文三区、Anthropic 缓存断点、超窗压缩 | 前缀保持稳定，压缩保留原文。 |
 | [s05 · 技能与文件记忆](s05-skills-and-memory.md) | 目录发现、正文按需、四层文件记忆 | 让模型先看到目录，用到哪份再打开哪份。 |
-| [s06 · 模型角色与根任务预算](s06-models-and-budget.md) | 双协议 SSE、七种角色、并发预算预留 | 请求发出去之前，先给它在总预算里留位置。 |
-| [s07 · 并发与子 Agent](s07-concurrency-and-subagents.md) | 只读并发、级联取消、分支和交接 | 并发可以改变完成时间，提交仍遵守原来的顺序。 |
+| [s06 · 模型角色与根任务预算](s06-models-and-budget.md) | 双协议 SSE、七种角色、预算预留与 HTTP 重试 | 请求发出去之前，先给它在总预算里留位置。 |
+| [s07 · 并发与子 Agent](s07-concurrency-and-subagents.md) | CLI 默认只读并发、子 Agent 级联取消、分支和交接 | 并发可以改变完成时间，提交仍遵守原来的顺序。 |
 | [s08 · 结构化判断与模型路由](s08-judge-and-router.md) | HTTP Judge、固定路由选择、尾部观察 | 把候选写清楚，让判断只返回一个选项。 |
-| [s09 · MCP 渐进发现与 CaMeL 能力边界](s09-mcp-and-camel.md) | 外部工具发现、来源污点与能力门禁 | 目录按需查，工具按真名审。 |
+| [s09 · MCP 渐进发现与 CaMeL 能力边界](s09-mcp-and-camel.md) | 外部工具发现、stdio 环境白名单、按 run 隔离的控制流 | 目录按需查，工具按真名审。 |
 | [s10 · 个人网关与定时任务](s10-personal-gateway-and-cron.md) | 会话池、签名 Webhook、定时任务预筛 | 入口可以有多个，会话只有一个写入者。 |
 | [s11 · 有界演化与 RSI](s11-bounded-evolution-and-rsi.md) | 哈希 CAS、资产固定、双评估与退化 | 候选先验收，下一代才继承。 |
-| [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md) | 字节级前缀差异、逐 run 轨迹导出 | 缓存看字节，训练看轨迹。 |
+| [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md) | Inspect 请求校验、字节级前缀差异、逐 run 轨迹导出 | 缓存看字节，训练看轨迹。 |
 
 ## 两条动手路径
 

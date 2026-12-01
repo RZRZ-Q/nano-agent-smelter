@@ -3,16 +3,17 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
   CommandsToken, LoopToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
-  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog, serialExecutorPlugin,
+  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog,
   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
 } from "@smelter/core";
 import { boot, type App, type Plugin } from "@smelter/kernel";
 import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
+import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin } from "@smelter/pack-super-agent";
 import { resourcesPlugin } from "@smelter/resources";
 import { bashPlugin, editPlugin, hostEnvironmentPlugin, readPlugin, writePlugin } from "@smelter/tools";
 import { isProvider, loadExternalPlugins, resolveModelConfig, type CliConfig } from "./config.js";
-import { reviewPresetPlugin } from "./preset-review.js";
+import { approvalPresetPlugin } from "./preset-approval.js";
 
 export * from "./config.js";
 
@@ -138,6 +139,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const saved = previous?.metadata;
   const approval = config.approval
     ?? (saved?.approval === "deny" || saved?.approval === "checkpoint" ? saved.approval : undefined);
+  const approvalPreset = approval && approvalPresetPlugin({ mode: approval });
   const baseSystem = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
   const appendSystemPrompt = config.appendSystemPrompt ?? (config.system === undefined && Array.isArray(saved?.appendSystemPrompt)
     ? saved.appendSystemPrompt.filter((part): part is string => typeof part === "string") : undefined);
@@ -184,19 +186,25 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
       },
     });
   }
+  const executor = concurrentExecutorPlugin();
+  const workflowPlugins = [sessionBranchPlugin({ sessionsDir }), handoffPlugin()];
   const basePlugins = [
     store,
     sessionPlugin({ cwd, expectedRevision: previous?.revision }), hostEnvironmentPlugin({ root: cwd }),
     hooksPlugin(), toolsPlugin(),
     resourcesPlugin({ env, memory, skills, loadIdentity }),
     readPlugin({ withResources: true }), historyReadPlugin(), editPlugin(), writePlugin(), bashPlugin(),
-    serialExecutorPlugin(), commandsPlugin(), coreCommandsPlugin(),
+    executor, commandsPlugin(), coreCommandsPlugin(),
   ];
-  const targets = new Set([...basePlugins.map(({ name }) => name), "model-registry", "context", "loop",
-    ...(budget ? ["budget-ledger"] : []), ...(approval ? ["preset-review"] : [])]);
-  const replacements = new Map(config.replacements.map(({ target, spec }) => [target, spec]));
-  for (const target of replacements.keys()) {
-    if (!targets.has(target)) throw new Error(`替换目标不存在：${target}`);
+  const targets = new Set([...basePlugins, ...workflowPlugins].map(({ name }) => name).concat(
+    "model-registry", "context", "loop", ...(budget ? ["budget-ledger"] : []), ...(approvalPreset ? [approvalPreset.name] : []),
+  ));
+  const replacements = new Map<string, string>();
+  for (const { target, spec } of config.replacements) {
+    const slot = target === "executor" ? executor.name : target;
+    if (!targets.has(slot)) throw new Error(`替换目标不存在：${target}`);
+    if (replacements.has(slot)) throw new Error(`重复替换目标：${slot}`);
+    replacements.set(slot, spec);
   }
 
   const replacesModel = replacements.has("model-registry");
@@ -268,13 +276,17 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     else add(create());
   }
   for (const plugin of basePlugins) install(plugin.name, () => plugin);
+  const external = imported.slice(replacements.size).map((plugin, index) => ({ plugin, source: resolve(cwd, config.plugins[index]) }));
+  external.push(...(options.plugins ?? []).map((plugin) => ({ plugin, source: "injected" })));
+  for (const plugin of workflowPlugins) {
+    if (!overriding.has(plugin.name) && external.some(entry => entry.plugin.name === plugin.name)) continue;
+    install(plugin.name, () => plugin);
+  }
   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
   install("context", () => contextPlugin(activeLimits));
-  const external = imported.slice(replacements.size).map((plugin, index) => ({ plugin, source: resolve(cwd, config.plugins[index]) }));
-  external.push(...(options.plugins ?? []).map((plugin) => ({ plugin, source: "injected" })));
   for (const { plugin, source } of external) if (!plugin.requires.includes(LoopToken)) add(plugin, source);
-  if (approval) install("preset-review", () => reviewPresetPlugin({ mode: approval }));
+  if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
   if (toolNames !== undefined) add({
     name: "cli-tool-filter", requires: [ToolsToken],
     setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },

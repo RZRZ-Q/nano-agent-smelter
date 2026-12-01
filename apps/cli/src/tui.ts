@@ -66,7 +66,12 @@ function contentText(content: ConversationMessage["content"]): string {
 
 export async function runTui(
   interaction: CliInteraction,
-  { stdin, stdout, signal }: { stdin: NodeJS.ReadStream; stdout: NodeJS.WriteStream; signal: AbortSignal },
+  { stdin, stdout, signal, initialMessages = [] }: {
+    stdin: NodeJS.ReadStream;
+    stdout: NodeJS.WriteStream;
+    signal: AbortSignal;
+    initialMessages?: readonly ConversationMessage[];
+  },
 ): Promise<number> {
   if (signal.aborted) return 130;
   const terminal = stdin === process.stdin && stdout === process.stdout
@@ -223,6 +228,8 @@ export async function runTui(
   stdout.on("error", fail);
   let code: number;
   try {
+    const historyObserver = observer();
+    for (const message of initialMessages) historyObserver.message?.(message);
     screen.start();
     code = await exit;
     if (!failure) {

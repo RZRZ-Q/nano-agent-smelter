@@ -154,7 +154,35 @@ test("受保护汇点拒绝未获授权的引用，允许授权引用并将回�
   assert.deepEqual(events(saved, "allowed").at(-1).payload.value.label, mediaLabel);
 });
 
-test("恢复会话可重建缺失回执的标签，并批准原工具调用", async t => {
+test("控制流污点仅影响本次运行，显式值引用跨运行仍受保护", async t => {
+  const { open, executed } = await harness(t, { propagateControlFlow: "run" });
+  let ref;
+  const runtime = await open([
+    turn(tool("external", "browse"), tool("blocked", "bash")),
+    turn(tool("continuation", "bash")),
+    assistantReply(),
+    () => turn(tool("write", "write"), tool("command", "bash"), tool("stale", "bash", { valueRef: ref })),
+    assistantReply(),
+  ]);
+  assert.equal((await runtime.loop.run("读取外部来源后执行命令", observer)).status, "completed");
+  assert.deepEqual(executed.map(item => item.name), ["browse"]);
+  ref = events(runtime.session.records(), "external").at(-1).payload.value.ref;
+  assert.equal((await runtime.loop.run("独立写入与执行", observer)).status, "completed");
+  assert.deepEqual(executed.map(item => item.name), ["browse", "write", "bash"]);
+  assert.match(events(runtime.session.records(), "blocked").at(-1).payload.reason, /本次运行控制流/);
+  assert.match(events(runtime.session.records(), "continuation").at(-1).payload.reason, /本次运行控制流/);
+  assert.match(events(runtime.session.records(), "stale").at(-1).payload.reason, /未经授权的值引用/);
+  await runtime.app.close();
+
+  const restored = await open([
+    turn(tool("restored", "bash"), tool("restored-stale", "bash", { valueRef: ref })), assistantReply(),
+  ], true);
+  assert.equal((await restored.loop.run("重开会话后执行", observer)).status, "completed");
+  assert.deepEqual(executed.map(item => item.name), ["browse", "write", "bash", "bash"]);
+  assert.match(events(restored.session.records(), "restored-stale").at(-1).payload.reason, /未经授权的值引用/);
+});
+
+test("会话控制流污点跨 run 保留，重开后可重建标签并批准原工具调用", async t => {
   const { open, executed, path } = await harness(t, {
     propagateControlFlow: true,
     onViolation: "checkpoint",
@@ -169,9 +197,11 @@ test("恢复会话可重建缺失回执的标签，并批准原工具调用", as
       const ref = events(runtime.session.records(), "external").at(-1).payload.value.ref;
       return turn(tool("derive", "transform", { valueRef: ref }));
     },
+    assistantReply(),
     turn(tool("command", "bash", { command: "echo test" })),
   ]);
-  const suspended = await runtime.loop.run("先读取再执行", observer);
+  assert.equal((await runtime.loop.run("读取外部来源", observer)).status, "completed");
+  const suspended = await runtime.loop.run("执行命令", observer);
   assert.equal(suspended.status, "suspended");
   assert.equal(suspended.checkpoint.callId, "command");
   assert.match(suspended.checkpoint.reason, /会话控制流/);

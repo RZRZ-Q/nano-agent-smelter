@@ -58,7 +58,9 @@ The CLI defaults to `openai-compat`. The vLLM preset uses `http://127.0.0.1:8000
 
 Tool approval is off by default for new CLI sessions. With `--approval <deny|checkpoint>`, both modes allow read-only tools. `deny` blocks other tools and `checkpoint` pauses them for approval. `--max-requests <N>` caps model requests per run, including compaction. Load plugins with `-e/--extension` (or `--plugin`) and replace built-ins with `--replace model-registry=./model.mjs#factory`, for example.
 
-Put project skills in `.agents/skills` or `.smelter/skills`. The loader validates the `name` field and currently accepts a different parent directory name, while the Agent Skills specification requires a match. For older repositories, the loader also recognizes `.nano/skills` and `.nano/memory`. [Agent Skills specification](https://agentskills.io/specification)
+The CLI defaults to `concurrentExecutorPlugin`, which runs concurrency-safe, read-only tools in parallel and treats writes as serial barriers. Use `--replace executor=...` to swap it. Interactive sessions include `/fork` and `/handoff`. The TUI renders active-context history on resume. During generation in `--plain` interactive mode, one `Ctrl-C` cancels the current turn and returns to the prompt. [CLI composition](apps/cli/src/composition.ts) · [CLI interaction](apps/cli/src/cli.ts)
+
+Put project skills in `.agents/skills` or `.smelter/skills`. The loader validates the `name` field and currently accepts a different parent directory name, while the Agent Skills specification requires a match. [Agent Skills specification](https://agentskills.io/specification)
 
 ### Gateway and session inspector
 
@@ -71,7 +73,7 @@ node apps/inspect/dist/main.js benchmarks/01-prefix-cache-delivery/stable-prefix
 
 Gateway defaults to the loopback `vllm` preset and `checkpoint` approval. The gateway session ID is the route parameter and the log filename stem. The Session Log generates a separate UUID in `header.sessionId`.
 
-`smelter-inspect` accepts a Session Log file or directory. Pass `--json` with one file to print its analysis without starting a server.
+`smelter-inspect` accepts a Session Log file or directory. Pass `--json` with one file to print its analysis without starting a server. Binding to a non-loopback address requires `--allow-non-loopback` and an `--auth-token <token>` made up of visible ASCII characters. HTTP is unencrypted. Use an HTTPS reverse proxy or encrypted tunnel for access across a network. When configured, the token is required as `Authorization: Bearer <token>` on `/api` and `/api/*`. The server rejects `Sec-Fetch-Site: cross-site` and `same-site` requests. [Inspect server](apps/inspect/src/server.ts)
 
 ### Python reader and bridges
 

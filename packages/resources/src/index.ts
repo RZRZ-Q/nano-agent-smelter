@@ -8,7 +8,7 @@ import {
   type ResourceSource, type ResourceStatus, type SkillIndexEntry, type TailObservation,
 } from "@smelter/core";
 import { canonicalTarget, inside, missing, readResource, sameFileIdentity, scopedTarget, sha256, type TextResource } from "./files.js";
-import { ADMISSIONS, EPISODES, findProjectRoot, IDENTITY_LIMIT, LEGACY_MEMORY_DIR, MEMORY_DIR, readProjectMemory, type MemoryMode } from "./memory.js";
+import { ADMISSIONS, EPISODES, findProjectRoot, IDENTITY_LIMIT, MEMORY_DIR, readProjectMemory, type MemoryMode } from "./memory.js";
 import { loadSkills, readIndexedSkill } from "./skills.js";
 
 export { appendEpisode, findProjectRoot, readAdmissions, recordAdmission, type AdmissionEntry, type EpisodeEntry, type MemoryMode } from "./memory.js";
@@ -100,7 +100,8 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
       if (!["off", "read", "project"].includes(memory)) throw new Error(`未知记忆模式：${memory}`);
       if (!Number.isSafeInteger(maxBytes) || maxBytes <= 0) throw new Error("maxResourceBytes 必须是正整数");
 
-      const memoryDirs = [resolve(root, MEMORY_DIR), resolve(root, LEGACY_MEMORY_DIR)];
+      const memoryDir = resolve(root, MEMORY_DIR);
+      const readOnlyMemory = memory !== "project";
       const appendOnlyLogs = [ADMISSIONS, EPISODES].map((path) => resolve(root, path));
       const reserveLogCase = process.platform === "darwin" || process.platform === "win32";
       const logAt = (path: string) => appendOnlyLogs.find((log) =>
@@ -164,8 +165,7 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
       }
 
       async function checkMemoryPath(path: string) {
-        const directory = memoryDirs.find((dir) => inside(dir, path));
-        if (directory) await scopedTarget(await scopedTarget(root, directory), path);
+        if (inside(memoryDir, path)) await scopedTarget(await scopedTarget(root, memoryDir), path);
       }
 
       async function fixed(requestSignal: AbortSignal) {
@@ -371,11 +371,8 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
         const lexical = inSessionPath(resolve(cwd, args.path));
         const lexicalLog = logAt(lexical);
         if (lexicalLog) return denyLog(lexicalLog);
-        const protectedPaths = memory === "project" ? memoryDirs.slice(1) : memoryDirs;
-        for (const path of protectedPaths) {
-          if (inside(path, lexical)) {
-            return { allow: false, reason: `项目记忆目录只读：${path}（memory=${memory}）` };
-          }
+        if (readOnlyMemory && inside(memoryDir, lexical)) {
+          return { allow: false, reason: `项目记忆目录只读：${memoryDir}（memory=${memory}）` };
         }
         let target: string;
         try {
@@ -393,12 +390,12 @@ export function resourcesPlugin(options: ResourcesOptions = {}): Plugin {
             if (actual && (actual === target || (targetInfo?.isFile() && targetInfo.nlink > 1n &&
               sameFileIdentity(targetInfo, await lstat(actual, { bigint: true }))))) return denyLog(path);
           }
-          for (const path of protectedPaths) {
-            const actual = await realpath(path).catch((error: unknown) => {
+          if (readOnlyMemory) {
+            const actual = await realpath(memoryDir).catch((error: unknown) => {
               if (!missing(error)) throw error;
             });
             if (actual && inside(actual, target)) {
-              return { allow: false, reason: `项目记忆目录只读：${path}（memory=${memory}）` };
+              return { allow: false, reason: `项目记忆目录只读：${memoryDir}（memory=${memory}）` };
             }
           }
         } catch (error) {

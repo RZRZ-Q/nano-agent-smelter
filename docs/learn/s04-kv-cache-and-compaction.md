@@ -43,9 +43,13 @@ read_history ------------------------------------> original messages
 
 连续请求共享的稳定部分越长，端点越有机会复用 KV Prefix Cache。实际命中还取决于提供方、编码和缓存策略，需从用量里的缓存读取 token 核对。尾部 Hook 拿到历史和观察副本，返回内容只会被追加到尾部。见 [Hook 调用](../../packages/core/src/hooks.ts#L55-L72)。
 
-当静态前缀和已提交消息的当前投影超过估算输入预算时，运行时触发压缩。也可通过 `/compact` 主动触发。输入预算为模型窗口减最大输出，再减窗口的 5% 余量。尾部观察加入后再次检查整段输入；超限时会提示缩小输入或尾部观察。
+Anthropic 适配器在非空系统提示、最后一项工具声明，以及最后一条已提交消息的最后一个可标记块上设置 `cache_control: { type: "ephemeral" }`。最后一个断点跳过 `[尾部观察]` 消息和所选消息中的 `thinking`、`redacted_thinking` 块。相邻同角色消息合并前就已加标记，所以工具结果或普通用户消息与尾部观察合并时，标记仍留在已提交块上。如果所选消息没有可标记块，就省略消息断点。后续请求会回传带签名的 `thinking` 和 `redacted_thinking`，推理参数见 [s06](s06-models-and-budget.md)。 [Messages 编码](../../packages/models/src/anthropic-compat.ts#L19-L73)
 
-运行中补充先写入 `supplement` 记录，在下一次主模型请求前提交为用户消息，随后与其他已提交消息一起投影。[接收补充](../../packages/core/src/loop.ts#L393-L405) · [追加用户消息](../../packages/core/src/loop.ts#L115-L126) · [纳入主模型请求](../../packages/core/src/loop.ts#L263-L276)
+当静态前缀和已提交消息的当前投影超过估算输入预算时，运行时触发压缩。也可通过 `/compact` 主动触发。输入预算为模型窗口减最大输出，再减向上取整的 5% 窗口余量。尾部观察加入后再次检查整段输入，超限时会提示缩小输入或尾部观察。 [输入预算](../../packages/core/src/context.ts#L52-L59) · [尾部观察检查](../../packages/core/src/context.ts#L90-L103) · [自动与手动压缩触发](../../packages/core/src/context.ts#L121-L129)
+
+窗口估算对结构化图片按张加 2,000 token，只把图片类型和 MIME 类型计入序列化字节数。主模型请求保留完整图片，启用账本的协议适配器另按每张 5,000 token 做保守预留。估算通过后，上游仍可能以 HTTP 400 拒绝超窗请求。存在旧历史时，单次主循环执行最多尝试一次强制压缩。成功后将压缩记为 `auto`，用新的投影重试。再次超窗时会报告错误。 [图片估算](../../packages/core/src/context.ts#L22-L36) · [费用预留](s06-models-and-budget.md) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L263-L295)
+
+运行中补充先写入 `supplement` 记录，在下一次主模型请求前提交为用户消息，随后与其他已提交消息一起投影。[接收补充](../../packages/core/src/loop.ts#L411-L424) · [追加用户消息](../../packages/core/src/loop.ts#L115-L126) · [纳入主模型请求](../../packages/core/src/loop.ts#L266-L284)
 
 ## 源码拆解
 
@@ -53,7 +57,7 @@ read_history ------------------------------------> original messages
 
 静态区域在第一个元素，已提交消息的当前投影紧跟其后。存在尾部观察时，将其打包为最后一条消息。请求记录也会保留相关 Hook 所有者和尾部观察，便于事后检查实际投给模型的内容。
 
-[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L21-L33)
+[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L38-L50)
 
 ```ts
 export function contextMessages(assembly: ContextAssembly): Message[] {
@@ -73,9 +77,9 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 检查净缩减，再提交新的历史投影
 
-压缩只选旧历史中可截断的区间，切点会避开拆开工具调用与结果的位置。候选投影保留当前目标及受保护的运行中补充消息。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色。 [切点计算](../../packages/core/src/context-history.ts#L24-L34) · [保护目标与构造压缩请求](../../packages/core/src/context.ts#L113-L155)
+压缩只选旧历史中可截断的区间，切点会保留完整工具批次。候选投影保留当前目标及受保护的补充消息，包括本次被拒请求刚消费的旧 run 补充原文。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色，其中历史、目标和补充里的图片只携带类型、MIME 类型和 Base64 长度。 [切点计算](../../packages/core/src/context-history.ts#L25-L36) · [补充保护](../../packages/core/src/context-history.ts#L3-L23) · [图片占位](../../packages/core/src/context.ts#L17-L20) · [构造压缩请求](../../packages/core/src/context.ts#L154-L177)
 
-[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L167-L183)
+[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L185-L201)
 
 ```ts
           const preservedUserMessages = supplements.filter(index => index < firstRetainedMessage);
@@ -84,7 +88,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
             ...(previous ? { previousCallId: previous.callId } : {}), fromMessage, firstRetainedMessage,
             ...(goal >= 0 && goal < firstRetainedMessage ? { preservedUserMessage: goal } : {}),
             ...(preservedUserMessages.length ? { preservedUserMessages } : {}),
-            summary, reason: force ? "manual" : "auto", tokensBefore, tokensAfter: 0, timestamp: Date.now(),
+            summary, reason, tokensBefore, tokensAfter: 0, timestamp: Date.now(),
           };
           const projected = assemblyFor(configuration, projectContext(raw, candidate), projectionVersion + 1);
           candidate.tokensAfter = estimateTokens(contextMessages(projected));
@@ -101,7 +105,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 用 read_history 对照原话和原始工具输出
 
-投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。见[回读工具](../../packages/core/src/context.ts#L190-L230)。
+投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。[摘要提示](../../packages/core/src/context-history.ts#L58-L70) · [回读工具](../../packages/core/src/context.ts#L208-L251)
 
 例如摘要写了“旧测试有一条失败”，可以按原始消息下标回读那条 `toolResult` 并核对失败文本。原消息及其下标来自会话日志，项目当前文件可能已经变化。
 
