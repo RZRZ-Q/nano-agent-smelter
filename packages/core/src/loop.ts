@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Awaitable, Plugin } from "@smelter/kernel";
 import {
-  BudgetLedgerToken, ContextToken, DomainToken, ExecutorToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
+  BudgetLedgerToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
   type ApprovalCheckpoint, type ConfigurationRecord, type ContextAssembly, type ConversationMessage,
   type LoopRunOptions, type LoopService, type Message, type Observer, type RunLimits, type RunResult,
   type RunScope, type RunStartRecord, type ToolCallBlock,
@@ -29,7 +29,7 @@ function toolCalls(message: ConversationMessage) {
 function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...limits }: LoopLimits, singleStep: boolean): Plugin {
   return {
     name: singleStep ? "single-step-loop" : "loop",
-    requires: [SessionToken, ModelToken, ContextToken, HooksToken, ToolsToken, ExecutorToken, DomainToken,
+    requires: [SessionToken, ModelToken, ContextToken, HooksToken, ToolsToken, ExecutorToken, ExecutionEnvironmentToken,
       ...(bindBudgetLedger ? [BudgetLedgerToken] : [])],
     async setup(ctx) {
       const session = ctx.get(SessionToken);
@@ -38,7 +38,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
       const hooks = ctx.get(HooksToken);
       const tools = ctx.get(ToolsToken);
       const executor = ctx.get(ExecutorToken);
-      const domain = ctx.get(DomainToken);
+      const environment = ctx.get(ExecutionEnvironmentToken);
       const defaultLedger = bindBudgetLedger ? ctx.get(BudgetLedgerToken) : undefined;
       const { cwd, sessionId } = session.header;
       const previousConfiguration = session.latestConfiguration();
@@ -362,7 +362,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
         runningSignal = signal;
         const runId = checkpoint?.runId ?? randomUUID();
         const scope: RunScope = {
-          sessionId, runId, domain, signal, ledger,
+          sessionId, runId, environment, signal, ledger,
           rootTaskId: previous?.type === "run-start" ? previous.rootTaskId : options.rootTaskId ?? runId,
           parentRunId: previous?.type === "run-start" ? previous.parentRunId : options.parentRunId,
           deadlineAt: limits.timeoutMs === undefined ? undefined : Date.now() + limits.timeoutMs,

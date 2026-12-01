@@ -1,4 +1,7 @@
-"""Python 3.10+ 标准库本地 Judge 示例，可注入规则或本地模型。"""
+"""Python 3.10+ 标准库 local-http Judge 示例，在 loopback 的 /judge 提供服务。
+
+默认规则以低延迟为目标，接入本地模型后的延迟取决于实际推理。
+"""
 
 import argparse
 import json
@@ -93,7 +96,7 @@ def create_server(port: int = DEFAULT_PORT, judge: Callable[[dict], dict] = rule
 
 
 def main():
-    parser = argparse.ArgumentParser(description="启动仅在 loopback 上监听的示例 Judge")
+    parser = argparse.ArgumentParser(description="启动以低延迟为目标的 local-http Judge（仅监听 loopback 的 /judge）")
     parser.add_argument("--port", type=int, default=DEFAULT_PORT)
     args = parser.parse_args()
     with create_server(args.port) as server:

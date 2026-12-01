@@ -7,10 +7,10 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import test from "node:test";
-import { DomainToken } from "@smelter/core";
+import { ExecutionEnvironmentToken } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
-import { createGitWorktreeDomain, gitWorktreeDomainPlugin } from "../dist/worktree-domain.js";
+import { createGitWorktreeEnvironment, worktreeEnvironmentPlugin } from "../dist/worktree-environment.js";
 
 const run = promisify(execFile);
 
@@ -34,34 +34,34 @@ test("Worktree 基于提交隔离文件和 bash，并限制文件、工作目录
   await git("commit", "-qam", "second");
   await writeFile(join(cwd, "tracked.txt"), "主工作区未提交的内容\n");
   const worktreeDir = join(scratchDir, "worktree");
-  const domain = await createGitWorktreeDomain({ repoRoot: cwd, baseRef, worktreeDir, artifactsDir: "logs", env });
+  const environment = await createGitWorktreeEnvironment({ repoRoot: cwd, baseRef, worktreeDir, artifactsDir: "logs", env });
   try {
-    const { worktreePath } = domain;
+    const { worktreePath } = environment;
     const signal = new AbortController().signal;
     assert.equal(worktreePath, await realpath(worktreeDir));
     assert.match(await git("worktree", "list", "--porcelain"), /\ndetached\n/);
-    assert.equal((await domain.readBytes("tracked.txt", 64, signal)).toString(), "初始内容\n");
-    await domain.writeBytes("tracked.txt", Buffer.from("隔离修改\n"), signal);
-    const result = await domain.spawn({
+    assert.equal((await environment.readBytes("tracked.txt", 64, signal)).toString(), "初始内容\n");
+    await environment.writeBytes("tracked.txt", Buffer.from("隔离修改\n"), signal);
+    const result = await environment.spawn({
       command: "/bin/bash", args: ["--noprofile", "--norc", "-c", "cat tracked.txt; printf '新文件' > created.txt"],
     }, signal);
     assert.equal(result.code, 0);
     assert.equal(result.stdout, "隔离修改\n");
     assert.equal(await readFile(result.artifacts.stdout.ref, "utf8"), result.stdout);
-    assert.equal((await domain.readBytes("created.txt", 64, signal)).toString(), "新文件");
+    assert.equal((await environment.readBytes("created.txt", 64, signal)).toString(), "新文件");
     assert.equal(await readFile(join(cwd, "tracked.txt"), "utf8"), "主工作区未提交的内容\n");
     await assert.rejects(lstat(join(cwd, "created.txt")), { code: "ENOENT" });
 
     await symlink(join(scratchDir, "absent"), join(worktreePath, "dangling"));
-    await assert.rejects(domain.resolvePath("../outside"), /越出 Worktree/);
-    await assert.rejects(domain.readBytes(join(cwd, "tracked.txt"), 64, signal), /越出 Worktree/);
-    await assert.rejects(domain.writeBytes("out/new.txt", Buffer.from("越界"), signal), /越出 Worktree/);
-    await assert.rejects(domain.writeBytes("dangling", Buffer.from("越界"), signal), /悬空符号链接/);
-    await assert.rejects(domain.spawn({ command: "true", cwd: "out" }, signal), /越出 Worktree/);
-    await assert.rejects(domain.spawn({ command: "true", artifactsDir: "out/logs" }, signal), /越出 Worktree/);
+    await assert.rejects(environment.resolvePath("../outside"), /越出 Worktree/);
+    await assert.rejects(environment.readBytes(join(cwd, "tracked.txt"), 64, signal), /越出 Worktree/);
+    await assert.rejects(environment.writeBytes("out/new.txt", Buffer.from("越界"), signal), /越出 Worktree/);
+    await assert.rejects(environment.writeBytes("dangling", Buffer.from("越界"), signal), /悬空符号链接/);
+    await assert.rejects(environment.spawn({ command: "true", cwd: "out" }, signal), /越出 Worktree/);
+    await assert.rejects(environment.spawn({ command: "true", artifactsDir: "out/logs" }, signal), /越出 Worktree/);
     await assert.rejects(lstat(join(scratchDir, "new.txt")), { code: "ENOENT" });
   } finally {
-    await Promise.all([domain.dispose(), domain.dispose()]);
+    await Promise.all([environment.dispose(), environment.dispose()]);
   }
   await assert.rejects(lstat(worktreeDir), { code: "ENOENT" });
   assert.equal((await git("worktree", "list", "--porcelain")).split("worktree ").length - 1, 1);
@@ -69,12 +69,12 @@ test("Worktree 基于提交隔离文件和 bash，并限制文件、工作目录
 
 test("插件关闭先终止运行中的进程，再移除 Worktree 登记和目录", async (t) => {
   const { cwd, env, git } = await repository(t);
-  const app = await boot([gitWorktreeDomainPlugin({ repoRoot: cwd, env })]);
-  const domain = app.get(DomainToken);
-  const worktreeDir = domain.worktreePath;
+  const app = await boot([worktreeEnvironmentPlugin({ repoRoot: cwd, env })]);
+  const environment = app.get(ExecutionEnvironmentToken);
+  const worktreeDir = environment.worktreePath;
   const started = join(worktreeDir, "started");
   const signal = new AbortController().signal;
-  const running = domain.spawn({
+  const running = environment.spawn({
     command: "/bin/bash", args: ["-c", "printf '%s' \"$$\" > started; exec /bin/sleep 30"],
   }, signal);
   let pid;
@@ -92,15 +92,15 @@ test("插件关闭先终止运行中的进程，再移除 Worktree 登记和目�
   }
   assert.equal((await running).cancelled, true);
   assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
-  await assert.rejects(domain.spawn({ command: "true" }, signal), /已关闭/);
+  await assert.rejects(environment.spawn({ command: "true" }, signal), /已关闭/);
   await assert.rejects(lstat(worktreeDir), { code: "ENOENT" });
   assert.equal((await git("worktree", "list", "--porcelain")).split("worktree ").length - 1, 1);
 });
 
 test("Worktree 在读写前复核打开句柄的文件身份，拒绝后立即关闭", async (t) => {
   const { cwd, scratchDir, env } = await repository(t);
-  const domain = await createGitWorktreeDomain({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
-  const target = join(domain.worktreePath, "tracked.txt");
+  const environment = await createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
+  const target = join(environment.worktreePath, "tracked.txt");
   const other = join(scratchDir, "other.txt");
   const signal = new AbortController().signal;
   const handles = [];
@@ -116,16 +116,16 @@ test("Worktree 在读写前复核打开句柄的文件身份，拒绝后立即�
   syncBuiltinESMExports();
   try {
     await writeFile(other, "外部内容");
-    await assert.rejects(domain.readBytes(target, 64, signal), /打开期间发生变化/);
-    await assert.rejects(domain.writeBytes(target, Buffer.from("覆盖"), signal), /打开期间发生变化/);
-    const chunks = domain.readChunks(target, signal)[Symbol.asyncIterator]();
+    await assert.rejects(environment.readBytes(target, 64, signal), /打开期间发生变化/);
+    await assert.rejects(environment.writeBytes(target, Buffer.from("覆盖"), signal), /打开期间发生变化/);
+    const chunks = environment.readChunks(target, signal)[Symbol.asyncIterator]();
     await assert.rejects(chunks.next(), /打开期间发生变化/);
     assert.deepEqual(handles.map(file => file.fd), [-1, -1, -1]);
     assert.equal(await readFile(other, "utf8"), "外部内容");
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
-    await domain.dispose();
+    await environment.dispose();
   }
 });
 
@@ -133,8 +133,8 @@ test("Worktree 复核父目录变化，拒绝在越界目录覆盖或创建文�
   for (const exists of [true, false]) {
     await t.test(exists ? "已有文件" : "新文件", async (subtest) => {
       const { cwd, scratchDir, env } = await repository(subtest);
-      const domain = await createGitWorktreeDomain({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
-      const parent = join(domain.worktreePath, "files");
+      const environment = await createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
+      const parent = join(environment.worktreePath, "files");
       const moved = join(await realpath(scratchDir), "moved");
       const target = join(parent, "file.txt");
       const movedTarget = join(moved, "file.txt");
@@ -154,7 +154,7 @@ test("Worktree 复核父目录变化，拒绝在越界目录覆盖或创建文�
       });
       syncBuiltinESMExports();
       try {
-        await assert.rejects(domain.writeBytes(target, Buffer.from("覆盖"), new AbortController().signal), /父目录已变化或越界/);
+        await assert.rejects(environment.writeBytes(target, Buffer.from("覆盖"), new AbortController().signal), /父目录已变化或越界/);
         if (exists) {
           assert.equal(file.fd, -1);
           assert.equal(await readFile(movedTarget, "utf8"), "原内容");
@@ -164,7 +164,7 @@ test("Worktree 复核父目录变化，拒绝在越界目录覆盖或创建文�
       } finally {
         mocked.mock.restore();
         syncBuiltinESMExports();
-        await domain.dispose();
+        await environment.dispose();
       }
     });
   }
@@ -172,12 +172,12 @@ test("Worktree 复核父目录变化，拒绝在越界目录覆盖或创建文�
 
 test("Worktree dispose 主动关闭所有停在 yield 的读取句柄", async (t) => {
   const { cwd, scratchDir, env } = await repository(t);
-  const domain = await createGitWorktreeDomain({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
-  const target = join(domain.worktreePath, "large.txt");
+  const environment = await createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir: join(scratchDir, "worktree"), env });
+  const target = join(environment.worktreePath, "large.txt");
   const data = Buffer.alloc(128 * 1024, 1);
   const signal = new AbortController().signal;
   await writeFile(target, data);
-  assert.deepEqual(await domain.readBytes(target, 3, signal), data.subarray(0, 3));
+  assert.deepEqual(await environment.readBytes(target, 3, signal), data.subarray(0, 3));
   const handles = [];
   const open = fs.open;
   const mocked = t.mock.method(fs, "open", async (path, flags, mode) => {
@@ -187,28 +187,28 @@ test("Worktree dispose 主动关闭所有停在 yield 的读取句柄", async (t
   });
   syncBuiltinESMExports();
   try {
-    const readers = Array.from({ length: 2 }, () => domain.readChunks(target, signal)[Symbol.asyncIterator]());
+    const readers = Array.from({ length: 2 }, () => environment.readChunks(target, signal)[Symbol.asyncIterator]());
     for (const chunk of await Promise.all(readers.map(reader => reader.next()))) {
       assert.equal(chunk.done, false);
       assert.ok(chunk.value.byteLength < data.byteLength);
     }
     assert.equal(handles.length, 2);
     assert.ok(handles.every(file => file.fd >= 0));
-    await domain.dispose();
+    await environment.dispose();
     assert.deepEqual(handles.map(file => file.fd), [-1, -1]);
     for (const reader of readers) assert.equal((await reader.next()).done, true);
-    await assert.rejects(lstat(domain.worktreePath), { code: "ENOENT" });
+    await assert.rejects(lstat(environment.worktreePath), { code: "ENOENT" });
   } finally {
     mocked.mock.restore();
     syncBuiltinESMExports();
-    await domain.dispose();
+    await environment.dispose();
   }
 });
 
 test("初始化拒绝仓库内指向外部的工件链接并回滚登记和目录", async (t) => {
   const { cwd, scratchDir, env, git } = await repository(t);
   const worktreeDir = join(scratchDir, "failed-worktree");
-  await assert.rejects(createGitWorktreeDomain({ repoRoot: cwd, worktreeDir, artifactsDir: "out/logs", env }), /越出 Worktree/);
+  await assert.rejects(createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir, artifactsDir: "out/logs", env }), /越出 Worktree/);
   await assert.rejects(lstat(worktreeDir), { code: "ENOENT" });
   assert.equal((await git("worktree", "list", "--porcelain")).split("worktree ").length - 1, 1);
 });

@@ -11,7 +11,7 @@ async function harness(t, { maxConcurrency, execute, install = () => {} }) {
   const { cwd } = await tempProject(t);
   const events = [];
   const scope = { runId: "run", sessionId: "session", rootTaskId: "root", signal: new AbortController().signal,
-    domain: { kind: "test", root: cwd } };
+    environment: { kind: "test", root: cwd } };
   const app = await boot([toolsPlugin(), hooksPlugin(), {
     name: "register-test-tools",
     requires: [ToolsToken, HooksToken],

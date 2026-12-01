@@ -6,4 +6,4 @@
 
 要复用这类评测，先冻结两套独立检查及它们的输入。第一套从原始输入独立计算预期差异，并用程序校验结构化输出、退出码和 stderr。第二套独立检查报告语义与完整交付，其中合法的无差异表述应包含在验证用例里。两套检查的分歧进入复核，保留原成绩、修正结果及其对后续反馈的影响。
 
-[bounded-evolution.jsonl](bounded-evolution.jsonl) 是离线 Journal v4 样例。短策略、两代的评估结果及请求时间均为示意，展示父版本正文如何进入后续请求。历史继承字节数、评分和误判作为 `historical-*` 事件保存。历史口径来自 2026-10-23 的有界演化阶段报告。
+[bounded-evolution.jsonl](bounded-evolution.jsonl) 是离线 Session Log v4 样例。短策略、两代的评估结果及请求时间均为示意，展示父版本正文如何进入后续请求。历史继承字节数、评分和误判作为 `historical-*` 事件保存。历史口径来自 2026-10-23 的有界演化阶段报告。 [有界演化与 RSI](../../docs/learn/s11-bounded-evolution-and-rsi.md)

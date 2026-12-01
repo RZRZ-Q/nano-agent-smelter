@@ -2,10 +2,10 @@ import assert from "node:assert/strict";
 import { realpath } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
-import { DomainToken } from "@smelter/core";
+import { ExecutionEnvironmentToken } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
-import { createDockerDomain, DockerCleanupError, dockerDomainPlugin } from "../dist/docker-domain.js";
+import { createDockerEnvironment, DockerCleanupError, dockerEnvironmentPlugin } from "../dist/docker-environment.js";
 
 const containerId = "f".repeat(64);
 
@@ -84,9 +84,9 @@ async function fixture(t, behaviors = {}) {
   return { project, options, calls, state };
 }
 
-test("DockerDomain 插件启动独立核验隔离边界并在关闭时复核移除", async (t) => {
+test("DockerEnvironment 插件启动独立核验隔离边界并在关闭时复核移除", async (t) => {
   const { project, options, calls, state } = await fixture(t);
-  const plugin = dockerDomainPlugin(options);
+  const plugin = dockerEnvironmentPlugin(options);
   const app = await boot([{
     ...plugin,
     setup(ctx) {
@@ -99,9 +99,9 @@ test("DockerDomain 插件启动独立核验隔离边界并在关闭时复核移�
       });
     },
   }]);
-  const domain = app.get(DomainToken);
-  assert.equal(domain.kind, "docker");
-  assert.equal(domain.root, project.cwd);
+  const environment = app.get(ExecutionEnvironmentToken);
+  assert.equal(environment.kind, "docker");
+  assert.equal(environment.root, project.cwd);
   assert.deepEqual(calls.map(({ args }) => args[0]), ["create", "inspect", "start", "inspect", "exec"]);
   const create = calls[0].args;
   for (const arg of ["--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
@@ -115,7 +115,7 @@ test("DockerDomain 插件启动独立核验隔离边界并在关闭时复核移�
   assert.deepEqual(calls[4].args, ["exec", state.name, "cp", "-R", "-P", "--", "/source/.", "/workspace"]);
 
   await app.close();
-  await domain.terminateAll();
+  await environment.terminateAll();
   assert.deepEqual(calls.slice(5).map(({ args }) => args), [
     ["rm", "-f", "-v", containerId], ["inspect", "--type=container", containerId],
   ]);
@@ -124,13 +124,13 @@ test("DockerDomain 插件启动独立核验隔离边界并在关闭时复核移�
 
 test("网络仅由显式可信配置开启，非零用户和资源限制在启动前校验", async (t) => {
   const { options, calls } = await fixture(t, { options: { network: "bridge" } });
-  await assert.rejects(createDockerDomain({ ...options, network: "host" }), /仅支持 none/);
-  await assert.rejects(createDockerDomain({ ...options, user: "0:0" }), /非零 UID:GID/);
-  await assert.rejects(createDockerDomain({ ...options, pidsLimit: -1 }), /进程数上限/);
+  await assert.rejects(createDockerEnvironment({ ...options, network: "host" }), /仅支持 none/);
+  await assert.rejects(createDockerEnvironment({ ...options, user: "0:0" }), /非零 UID:GID/);
+  await assert.rejects(createDockerEnvironment({ ...options, pidsLimit: -1 }), /进程数上限/);
   assert.equal(calls.length, 0);
-  const domain = await createDockerDomain(options);
+  const environment = await createDockerEnvironment(options);
   assert.ok(calls[0].args.includes("--network=bridge"));
-  await domain.terminateAll();
+  await environment.terminateAll();
 });
 
 test("容器启动前后的隔离配置不匹配时强制移除且拒绝运行任务", async (t) => {
@@ -150,7 +150,7 @@ test("容器启动前后的隔离配置不匹配时强制移除且拒绝运行�
           if (current.running === running) mutate(container);
         },
       });
-      await assert.rejects(createDockerDomain(options), /隔离配置与预期不一致/);
+      await assert.rejects(createDockerEnvironment(options), /隔离配置与预期不一致/);
       assert.deepEqual(calls.map(({ args }) => args[0]), running
         ? ["create", "inspect", "start", "inspect", "rm", "inspect"]
         : ["create", "inspect", "rm", "inspect"]);
@@ -168,14 +168,14 @@ test("工作区命令及二进制读写映射容器路径，命令环境不离�
       return outcome({ code: 7, stdout: "output", stderr: "diagnostic" });
     },
   });
-  const domain = await createDockerDomain({ ...options, artifactsDir: project.scratchDir });
+  const environment = await createDockerEnvironment({ ...options, artifactsDir: project.scratchDir });
   const signal = new AbortController().signal;
   const cwd = join(project.cwd, "app");
-  const path = await domain.resolvePath("sample.bin", cwd);
+  const path = await environment.resolvePath("sample.bin", cwd);
   assert.equal(path, join(cwd, "sample.bin"));
-  assert.deepEqual(await domain.readBytes(path, 3, signal), data.subarray(0, 3));
-  await domain.writeBytes(path, data, signal);
-  const captured = await domain.spawn({
+  assert.deepEqual(await environment.readBytes(path, 3, signal), data.subarray(0, 3));
+  await environment.writeBytes(path, data, signal);
+  const captured = await environment.spawn({
     command: "echo", args: ["a; b"], cwd, env: { CUSTOM: "a b" },
     timeoutMs: 200, captureLimitBytes: 42, artifactsDir: project.scratchDir,
   }, signal);
@@ -189,11 +189,11 @@ test("工作区命令及二进制读写映射容器路径，命令环境不离�
   assert.equal(calls[7].timeoutMs, 200);
   assert.equal(calls[7].captureLimitBytes, 42);
   assert.equal(calls[7].artifactsDir, project.scratchDir);
-  await assert.rejects(domain.spawn({ command: "true", artifactsDir: project.cwd }, signal), /工件目录须与执行域配置/);
-  await assert.rejects(domain.resolvePath("../outside"), /超出 Docker 工作区/);
-  await assert.rejects(domain.spawn({ command: "false", cwd: project.root }, signal), /超出 Docker 工作区/);
+  await assert.rejects(environment.spawn({ command: "true", artifactsDir: project.cwd }, signal), /工件目录须与执行环境配置/);
+  await assert.rejects(environment.resolvePath("../outside"), /超出 Docker 工作区/);
+  await assert.rejects(environment.spawn({ command: "false", cwd: project.root }, signal), /超出 Docker 工作区/);
   assert.equal(calls.length, 8);
-  await domain.terminateAll();
+  await environment.terminateAll();
 });
 
 test("命令超时、取消及输出限额均移除仍在运行的容器", async (t) => {
@@ -209,9 +209,9 @@ test("命令超时、取消及输出限额均移除仍在运行的容器", async
           return new Promise((_resolve, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
         },
       });
-      const domain = await createDockerDomain(options);
+      const environment = await createDockerEnvironment(options);
       const controller = new AbortController();
-      const task = domain.spawn({ command: "sleep", args: ["100"], timeoutMs: interruption === "timedOut" ? 20 : 5_000 }, controller.signal);
+      const task = environment.spawn({ command: "sleep", args: ["100"], timeoutMs: interruption === "timedOut" ? 20 : 5_000 }, controller.signal);
       await entered.promise;
       if (interruption === "cancelled") controller.abort();
       const result = await task;
@@ -219,7 +219,7 @@ test("命令超时、取消及输出限额均移除仍在运行的容器", async
       assert.equal(state.active, false);
       assert.equal(state.exists, false);
       assert.deepEqual(calls.slice(-2).map(({ args }) => args[0]), ["rm", "inspect"]);
-      await assert.rejects(domain.spawn({ command: "true" }, new AbortController().signal), /执行域已关闭/);
+      await assert.rejects(environment.spawn({ command: "true" }, new AbortController().signal), /执行环境已关闭/);
     });
   }
 });
@@ -241,9 +241,9 @@ test("清理必须移除并独立验证目标容器不存在，失败可重试",
     await t.test(label, async (subtest) => {
       const behavior = { ...failure };
       const { options, calls, state } = await fixture(subtest, behavior);
-      const domain = await createDockerDomain(options);
+      const environment = await createDockerEnvironment(options);
       let cleanup;
-      await assert.rejects(domain.terminateAll(), (error) => {
+      await assert.rejects(environment.terminateAll(), (error) => {
         assert.ok(error instanceof DockerCleanupError);
         assert.equal(error.containerId, containerId);
         assert.match(error.message, expected);
@@ -253,7 +253,7 @@ test("清理必须移除并独立验证目标容器不存在，失败可重试",
       assert.deepEqual(calls.slice(-2).map(({ args }) => args[0]), ["rm", "inspect"]);
       delete behavior.removeFailure;
       delete behavior.inspectFailure;
-      await Promise.all([cleanup(), domain.terminateAll()]);
+      await Promise.all([cleanup(), environment.terminateAll()]);
       assert.equal(state.exists, false);
       assert.deepEqual(calls.slice(5).map(({ args }) => args[0]), ["rm", "inspect", "rm", "inspect"]);
     });
@@ -267,9 +267,9 @@ test("rm 瞬时失败但 inspect 已确认容器不存在时清理完成", async
       return outcome({ code: 1, stderr: "Docker daemon unavailable" });
     },
   });
-  const domain = await createDockerDomain(options);
-  await domain.terminateAll();
-  await domain.terminateAll();
+  const environment = await createDockerEnvironment(options);
+  await environment.terminateAll();
+  await environment.terminateAll();
   assert.equal(state.exists, false);
   assert.deepEqual(calls.slice(5).map(({ args }) => args[0]), ["rm", "inspect"]);
 });
@@ -288,7 +288,7 @@ test("启动失败且首次清理失败时，错误保留按 ID 或创建前登�
       const { calls, options, state } = await fixture(subtest, behavior);
       let cleanup;
       let target;
-      await assert.rejects(createDockerDomain(options), (error) => {
+      await assert.rejects(createDockerEnvironment(options), (error) => {
         assert.ok(error instanceof DockerCleanupError);
         assert.match(error.cause.message, causeMatch);
         target = startupFailure.create ? state.name : containerId;
@@ -317,7 +317,7 @@ test("插件启动和回滚都失败后，启动错误仍可重试清理", async
   };
   const { calls, options, state } = await fixture(t, behavior);
   let cleanup;
-  await assert.rejects(boot([dockerDomainPlugin(options)]), (error) => {
+  await assert.rejects(boot([dockerEnvironmentPlugin(options)]), (error) => {
     assert.ok(error.cause instanceof DockerCleanupError);
     assert.equal(error.cause.containerId, state.name);
     cleanup = error.cause.retryCleanup;
@@ -333,7 +333,7 @@ test("插件启动和回滚都失败后，启动错误仍可重试清理", async
 test("插件关闭失败后，可通过关闭错误重试清理原容器", async (t) => {
   const behavior = { removeFailure: () => outcome({ code: 1, stderr: "Docker daemon unavailable" }) };
   const { calls, options, state } = await fixture(t, behavior);
-  const app = await boot([dockerDomainPlugin(options)]);
+  const app = await boot([dockerEnvironmentPlugin(options)]);
   let cleanup;
   await assert.rejects(app.close(), (error) => {
     const [cleanupError] = error.errors;
@@ -342,7 +342,7 @@ test("插件关闭失败后，可通过关闭错误重试清理原容器", async
     cleanup = cleanupError.retryCleanup;
     return true;
   });
-  assert.equal(app.has(DomainToken), false);
+  assert.equal(app.has(ExecutionEnvironmentToken), false);
   assert.equal(state.exists, true);
   delete behavior.removeFailure;
   await cleanup();

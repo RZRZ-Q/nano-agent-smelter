@@ -2,9 +2,9 @@ import { execFile } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import { realpath } from "node:fs/promises";
 import { isAbsolute, relative, resolve, sep } from "node:path";
-import { DomainToken, type ExecutionDomain, type SpawnOutcome, type SpawnSpec } from "@smelter/core";
+import { ExecutionEnvironmentToken, type ExecutionEnvironment, type SpawnOutcome, type SpawnSpec } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
-import { createHostDomain } from "@smelter/tools";
+import { createHostEnvironment } from "@smelter/tools";
 
 export interface DockerExecOptions {
   signal: AbortSignal;
@@ -20,7 +20,7 @@ export type DockerExec = (
   args: string[], options: DockerExecOptions,
 ) => Promise<SpawnOutcome & { bytes?: Buffer }>;
 
-export interface DockerDomainOptions {
+export interface DockerEnvironmentOptions {
   root: string;
   /** 已在本地准备的可信 Linux 镜像，需含 /bin/sleep、/bin/sh、cp、realpath、head 和 cat。 */
   image: string;
@@ -126,11 +126,11 @@ function validateLimit(value: number, max: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new RangeError(`${label}须为 1 至 ${max} 的整数`);
 }
 
-async function openDockerDomain(
-  options: DockerDomainOptions,
+async function openDockerEnvironment(
+  options: DockerEnvironmentOptions,
   signal?: AbortSignal,
   defer?: (cleanup: () => Promise<void>) => void,
-): Promise<ExecutionDomain> {
+): Promise<ExecutionEnvironment> {
   signal?.throwIfAborted();
   const root = resolve(options.root);
   const image = options.image;
@@ -143,7 +143,7 @@ async function openDockerDomain(
   const timeoutMs = options.defaultTimeoutMs ?? 120_000;
   const captureLimitBytes = options.captureLimitBytes ?? 64 * 1024 * 1024;
   const artifactsDir = options.artifactsDir === undefined ? undefined : resolve(root, options.artifactsDir);
-  if (typeof image !== "string" || !image.trim()) throw new Error("Docker 执行域需要已准备好的镜像");
+  if (typeof image !== "string" || !image.trim()) throw new Error("Docker 执行环境需要已准备好的镜像");
   if (network !== "none" && network !== "bridge") throw new Error("Docker 网络仅支持 none 或显式配置 bridge");
   if (!/^[1-9]\d*:[1-9]\d*$/.test(user)) throw new Error("Docker 用户须为非零 UID:GID");
   validateLimit(pidsLimit, 2 ** 31 - 1, "Docker 进程数上限");
@@ -152,7 +152,7 @@ async function openDockerDomain(
   validateLimit(timeoutMs, 2 ** 31 - 1, "Docker 命令超时（毫秒）");
   validateLimit(captureLimitBytes, 64 * 1024 * 1024, "Docker 输出上限（字节）");
 
-  const host = createHostDomain({ root });
+  const host = createHostEnvironment({ root });
   const docker: DockerExec = options.dockerExec ?? ((args, call) =>
     call.input !== undefined || call.readLimitBytes !== undefined ? binaryExec(root, args, call)
       : host.spawn({
@@ -197,7 +197,7 @@ async function openDockerDomain(
       removal = undefined;
       throw error;
     });
-    stopped.abort(new Error("Docker 执行域已关闭"));
+    stopped.abort(new Error("Docker 执行环境已关闭"));
     return task;
   }
 
@@ -262,7 +262,7 @@ async function openDockerDomain(
     try {
       await stop();
     } catch (error) {
-      throw new DockerCleanupError([cause, error], `Docker 执行域启动失败且清理未通过：${String(cause)}；${String(error)}`,
+      throw new DockerCleanupError([cause, error], `Docker 执行环境启动失败且清理未通过：${String(cause)}；${String(error)}`,
         containerId, stop, { cause });
     }
     throw cause;
@@ -348,7 +348,7 @@ async function openDockerDomain(
       validateLimit(limit, 64 * 1024 * 1024, "Docker 输出上限（字节）");
       validateLimit(timeout, 2 ** 31 - 1, "Docker 命令超时（毫秒）");
       if (spec.artifactsDir !== undefined && resolve(cwd, spec.artifactsDir) !== artifactsDir) {
-        throw new Error("命令工件目录须与执行域配置的宿主目录一致");
+        throw new Error("命令工件目录须与执行环境配置的宿主目录一致");
       }
       return run(["exec", "--workdir", containerPath(cwd), ...env, name, ...command], signal, {
         timeoutMs: timeout, captureLimitBytes: limit, artifactsDir,
@@ -358,17 +358,17 @@ async function openDockerDomain(
   };
 }
 
-export function createDockerDomain(options: DockerDomainOptions, signal?: AbortSignal): Promise<ExecutionDomain> {
-  return openDockerDomain(options, signal);
+export function createDockerEnvironment(options: DockerEnvironmentOptions, signal?: AbortSignal): Promise<ExecutionEnvironment> {
+  return openDockerEnvironment(options, signal);
 }
 
-export function dockerDomainPlugin(options: DockerDomainOptions): Plugin {
+export function dockerEnvironmentPlugin(options: DockerEnvironmentOptions): Plugin {
   return {
-    name: "docker-domain",
+    name: "docker-environment",
     requires: [],
     async setup(ctx) {
-      const domain = await openDockerDomain(options, ctx.signal, (cleanup) => ctx.defer(cleanup));
-      ctx.provide(DomainToken, domain);
+      const environment = await openDockerEnvironment(options, ctx.signal, (cleanup) => ctx.defer(cleanup));
+      ctx.provide(ExecutionEnvironmentToken, environment);
     },
   };
 }

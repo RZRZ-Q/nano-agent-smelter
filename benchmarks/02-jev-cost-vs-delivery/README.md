@@ -1,4 +1,4 @@
-# Jev 窄决策与完整交付
+# Jev 结构化判断的成本与完整交付
 
 Jev 只替换浏览动作的 selector。相同运行条件下，主模型仍负责输入文字、核对工具返回的原文和交付最终答案。历史配对的完整任务费用变化约为 **−16% 至 −53%**，降幅随任务、对照模型和成功样本范围变化。
 
@@ -11,4 +11,4 @@ Jev 只替换浏览动作的 selector。相同运行条件下，主模型仍负�
 
 每个降幅的分母是同一行范围内的对照组完整任务费用，计入主模型、浏览判定、执行和恢复。MiMo 和 DeepSeek 的比较采用当时冻结的报价及 Jev 响应费用，Luna 对照使用上游实际报告费用。MiMo 超时请求的费用保留为未知，报告对它们单独保留预算上界。Luna 对照的一次 Jev 作答事实正确，但此次浏览缺少支持该事实的原文，按预定规则记为未交付。另一项独立验收中，`judge_items` 与冻结标签吻合 12／12，带正确引用的完整交付为 1／4。
 
-[jev-narrow-decision.jsonl](jev-narrow-decision.jsonl) 以 Journal v4 演示一次窄决策，`historical-browser-comparisons` 事件保留历史费用和完整交付分母。消息、请求标识和时间为离线示例，样例请求的单次计量标为未知。历史口径来自 2026-10-08 的浏览对照和独立工具验收报告。
+[jev-narrow-decision.jsonl](jev-narrow-decision.jsonl) 以 Session Log v4 演示如何记录一次浏览动作判断，`historical-browser-comparisons` 事件保留历史费用和完整交付分母。消息、请求标识和时间为离线示例，样例请求的单次计量标为未知。历史口径来自 2026-10-08 的浏览对照和独立工具验收报告。 [结构化判断与路由](../../docs/learn/s08-judge-and-router.md)

@@ -236,14 +236,16 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       recordEvent(event: SchedulerEvent) {
         const { status, job } = jobs.get(event.jobId)!;
         const attempt = attempts.get(job.sessionId);
-        if (event.type === "overlap-skipped" || (busy(status) && attempt !== status)) {
+        if (event.type === "job-deferred"
+            || (event.type === "job-skipped" && (event.reason === "job-active" || event.reason === "session-active"))
+            || (busy(status) && attempt !== status)) {
           publish({ type: "scheduler", ...status, jobId: job.id, reason: event.reason });
           return;
         }
         if (attempt === status) attempts.delete(job.sessionId);
         const reason = event.reason !== "pre-filter" ? event.reason
           : status.runs >= (job.maxRuns ?? Infinity) ? "max-runs" : attempt ? "pre-filter" : "cooldown";
-        update(status, event.type === "scheduled-failed" ? "failed" : "skipped", reason);
+        update(status, event.type === "job-failed" ? "failed" : "skipped", reason);
       },
     });
   }

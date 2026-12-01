@@ -1,6 +1,6 @@
-import type { CompactionRecord, ConversationMessage, JournalRecord, MessageRecord } from "./contracts.js";
+import type { CompactionRecord, ConversationMessage, SessionRecord, MessageRecord } from "./contracts.js";
 
-export function protectedUserMessages(records: readonly JournalRecord[]): { goal: number; supplements: number[] } {
+export function protectedUserMessages(records: readonly SessionRecord[]): { goal: number; supplements: number[] } {
   const messages: MessageRecord[] = [];
   const pending = new Set<string>();
   let goal = -1;

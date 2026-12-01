@@ -38,7 +38,7 @@ async function fixture(t, { maxRequests = 20, maxUsd = 0, rates = zeroRates } = 
   const controller = new AbortController();
   const scope = {
     rootTaskId: "root", sessionId: "session", runId: "run",
-    domain: { kind: "host", root: project.cwd }, signal: controller.signal, ledger,
+    environment: { kind: "host", root: project.cwd }, signal: controller.signal, ledger,
   };
   async function log() {
     const path = join(project.cwd, ".smelter/memory/episodes/events.jsonl");

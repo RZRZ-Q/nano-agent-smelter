@@ -125,7 +125,7 @@ export interface ContextAssembly {
   projectionVersion: number;
 }
 
-// === 3. ExecutionDomain（Host / Worktree / Docker 统一执行边界）===
+// === 3. ExecutionEnvironment（Host / Worktree / Docker 统一执行边界）===
 
 export interface SpawnSpec {
   command: string;
@@ -156,7 +156,7 @@ export interface SpawnOutcome {
   error?: string;
 }
 
-export interface ExecutionDomain {
+export interface ExecutionEnvironment {
   readonly kind: string;
   readonly root: string;
   readonly artifactsDir?: string;
@@ -179,7 +179,7 @@ export interface ToolExecutionContext {
   cwd: string;
   signal: AbortSignal;
   scope: RunScope;
-  domain: ExecutionDomain;
+  environment: ExecutionEnvironment;
 }
 
 export interface ToolResultOutput {
@@ -371,7 +371,7 @@ export interface RunScope {
   readonly parentRunId?: string;
   readonly signal: AbortSignal;
   readonly deadlineAt?: number;
-  readonly domain: ExecutionDomain;
+  readonly environment: ExecutionEnvironment;
   readonly ledger?: BudgetLedger;
 }
 
@@ -394,7 +394,7 @@ export interface ModelService {
   generate(messages: Message[], options: ModelGenerateOptions): Promise<AssistantMessage>;
 }
 
-// === 6. 统一事件流 Journal v4 ===
+// === 6. 会话日志 v4（统一事件流）===
 
 export interface SessionHeaderV4 {
   type: "session";
@@ -549,7 +549,7 @@ export interface RunEndRecord {
 
 export type BudgetRecord = BudgetReservationRecord | BudgetSettlementRecord;
 
-export type JournalRecord =
+export type SessionRecord =
   | SessionHeaderV4
   | ConfigurationRecord
   | BlobRecord
@@ -567,8 +567,8 @@ export type JournalRecord =
 // === 7. 核心运行时服务合同与 Tokens ===
 
 export interface Store {
-  load(): Promise<JournalRecord[]>;
-  append(record: JournalRecord, options?: { sync?: boolean }): Promise<void>;
+  load(): Promise<SessionRecord[]>;
+  append(record: SessionRecord, options?: { sync?: boolean }): Promise<void>;
   close(): Promise<void>;
 }
 
@@ -583,7 +583,7 @@ export interface Session {
   snapshot(): ConversationMessage[];
   activeContext(): ConversationMessage[];
   latestCompaction(): CompactionRecord | undefined;
-  records(): JournalRecord[];
+  records(): SessionRecord[];
   resolveRequestMessages(request: RequestRecord): Message[];
   startRun(input: Omit<RunStartRecord, "type" | "timestamp">): Promise<RunStartRecord>;
   appendSupplement(runId: string, text: string): Promise<SupplementRecord>;
@@ -777,7 +777,7 @@ export interface CliService {
 
 export const StoreToken = token<Store>("Store");
 export const SessionToken = token<Session>("Session");
-export const DomainToken = token<ExecutionDomain>("ExecutionDomain");
+export const ExecutionEnvironmentToken = token<ExecutionEnvironment>("ExecutionEnvironment");
 export const BudgetLedgerToken = token<BudgetLedger>("BudgetLedger");
 export const ModelToken = token<ModelService>("Model");
 export const ContextToken = token<ContextService>("Context");

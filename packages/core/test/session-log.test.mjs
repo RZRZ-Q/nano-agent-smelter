@@ -6,9 +6,9 @@ import test from "node:test";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
 import {
-  JournalValidator, SessionToken, StoreToken, continueSessionFile, inspectLock, jsonlStorePlugin,
-  listSessionFiles, memoryStorePlugin, newSessionFile, parseJournalV4, readAnyJournal,
-  readLegacyJournal, sessionPlugin,
+  SessionLogValidator, SessionToken, StoreToken, continueSessionFile, inspectLock, jsonlStorePlugin,
+  listSessionFiles, memoryStorePlugin, newSessionFile, parseSessionLogV4, readSessionLog,
+  parseLegacySessionLog, sessionPlugin,
 } from "@smelter/core";
 
 const config = { model: { provider: "test", id: "cpu" }, systemPrompt: "静态前缀", sources: [], tools: [], plugins: [] };
@@ -38,13 +38,13 @@ test("B1/B15 写入增量校验和完整回放接受同一记录，拒绝同一�
     assert.deepEqual(session.records(), records);
     assert.equal(session.writable, true);
 
-    const validator = new JournalValidator();
+    const validator = new SessionLogValidator();
     for (const record of records) validator.append(record);
     assert.deepEqual(validator.lastRequest, session.lastRequest());
-    assert.deepEqual(parseJournalV4(encode(records), "replay.jsonl"), records);
+    assert.deepEqual(parseSessionLogV4(encode(records), "replay.jsonl"), records);
     const bad = { ...records.at(-1), callId: invalid.callId, index: invalid.index };
     assert.throws(() => validator.append(bad), /request.index/);
-    assert.throws(() => parseJournalV4(encode([...records, bad]), "replay.jsonl"),
+    assert.throws(() => parseSessionLogV4(encode([...records, bad]), "replay.jsonl"),
       new RegExp(`replay\\.jsonl:${records.length + 1}:.*request\\.index`));
     await session.appendRequest({ ...request, callId: "call-257", index: 257 });
     assert.equal(session.lastRequest().index, 257);
@@ -74,11 +74,11 @@ test("v4 持久化去重 blob，保留原始字节和分支头，恢复只追加
     await session.appendRequest({ ...base, callId: "first", index: 1 });
     request = await session.appendRequest({ ...base, callId: "second", index: 2 });
     await session.endRun({ runId: "run", modelRequests: 2, status: "completed" });
-    const journal = await readAnyJournal(path);
-    assert.equal(journal.version, 4);
-    assert.equal(journal.isLegacy, false);
-    assert.equal(journal.runs[0].status, "completed");
-    const blobs = journal.records.filter((record) => record.type === "blob");
+    const sessionLog = await readSessionLog(path);
+    assert.equal(sessionLog.version, 4);
+    assert.equal(sessionLog.isLegacy, false);
+    assert.equal(sessionLog.runs[0].status, "completed");
+    const blobs = sessionLog.records.filter((record) => record.type === "blob");
     assert.deepEqual(blobs.map((record) => record.hash), request.messageHashes);
     for (const blob of blobs) {
       assert.equal(blob.hash, createHash("sha256").update(JSON.stringify(blob.payload)).digest("hex"));
@@ -96,9 +96,9 @@ test("v4 持久化去重 blob，保留原始字节和分支头，恢复只追加
     assert.deepEqual(await readFile(path), prefix);
     await session.configure({ ...config, systemPrompt: "第二次配置" });
     assert.deepEqual((await readFile(path)).subarray(0, prefix.length), prefix);
-    const journal = await readAnyJournal(path);
-    assert.equal(journal.records.filter((record) => record.type === "session").length, 1);
-    assert.equal(journal.records.at(-1).revision, 2);
+    const sessionLog = await readSessionLog(path);
+    assert.equal(sessionLog.records.filter((record) => record.type === "session").length, 1);
+    assert.equal(sessionLog.records.at(-1).revision, 2);
   } finally {
     await resumed.close();
   }
@@ -116,7 +116,7 @@ test("追加与回放拒绝孤立、错配、跨 run 和重复工具结果，接
   async function rejectBoth(message, runId = "run") {
     const prefix = session.records();
     await assert.rejects(session.appendMessage(runId, message), /toolResult.*当前批次/);
-    assert.throws(() => parseJournalV4(encode([...prefix, { type: "message", id: "bad", runId, message }])),
+    assert.throws(() => parseSessionLogV4(encode([...prefix, { type: "message", id: "bad", runId, message }])),
       /toolResult.*当前批次/);
     assert.deepEqual(session.records(), prefix);
   }
@@ -129,10 +129,10 @@ test("追加与回放拒绝孤立、错配、跨 run 和重复工具结果，接
   await rejectBoth(result, "other-run");
   await session.appendMessage("run", result);
   await rejectBoth(result);
-  assert.deepEqual(parseJournalV4(encode(session.records())), session.records());
+  assert.deepEqual(parseSessionLogV4(encode(session.records())), session.records());
   await session.appendMessage("run", { ...result, toolCallId: "second" });
   await rejectBoth({ ...result, toolCallId: "second" });
-  assert.deepEqual(parseJournalV4(encode(session.records())), session.records());
+  assert.deepEqual(parseSessionLogV4(encode(session.records())), session.records());
 });
 
 test("JSONL 部分写入后回滚并同步，当前句柄停止追加，重新打开可继续写入", async (t) => {
@@ -184,7 +184,7 @@ test("JSONL 部分写入后回滚并同步，当前句柄停止追加，重新�
     assert.deepEqual(await store.load(), initial);
     const next = { ...initial[1], revision: 2, systemPrompt: "恢复后的配置" };
     await store.append(next);
-    assert.deepEqual((await readAnyJournal(path)).records, [...initial, next]);
+    assert.deepEqual((await readSessionLog(path)).records, [...initial, next]);
   } finally {
     await resumed.close();
   }
@@ -253,7 +253,7 @@ test("写入拒绝有多个硬链接的会话，并清理启动时创建的锁",
   for (const candidate of [path, alias]) {
     await assert.rejects(boot([jsonlStorePlugin(candidate, true)]), /硬链接/);
     await assert.rejects(access(`${candidate}.lock`), { code: "ENOENT" });
-    assert.deepEqual((await readAnyJournal(candidate)).records, records);
+    assert.deepEqual((await readSessionLog(candidate)).records, records);
   }
   await unlink(alias);
   const app = await boot([jsonlStorePlugin(path, true)]);
@@ -274,8 +274,8 @@ test("v1/v2/v3 只读兼容，保留开放 run 并严格校验各版本", async 
     ];
     const text = encode(prefix);
     await writeFile(path, text);
-    const read = await readAnyJournal(path);
-    assert.deepEqual(read, readLegacyJournal(text, path));
+    const read = await readSessionLog(path);
+    assert.deepEqual(read, parseLegacySessionLog(text, path));
     assert.equal(read.version, version);
     assert.equal(read.isLegacy, true);
     assert.equal(read.runs[0].status, "open");
@@ -284,11 +284,11 @@ test("v1/v2/v3 只读兼容，保留开放 run 并严格校验各版本", async 
     await assert.rejects(boot([jsonlStorePlugin(path, true)]), /session|version/);
     assert.equal(await readFile(path, "utf8"), text);
     await assert.rejects(access(`${path}.lock`), { code: "ENOENT" });
-    assert.throws(() => readLegacyJournal(encode([...prefix, prefix.at(-1)]), path), /request.index/);
+    assert.throws(() => parseLegacySessionLog(encode([...prefix, prefix.at(-1)]), path), /request.index/);
   }
   const invalid = join(workspace.sessionsDir, "invalid-utf8.jsonl");
   await writeFile(invalid, Buffer.from([0xff, 0x0a]));
-  await assert.rejects(readAnyJournal(invalid), /非法 UTF-8/);
+  await assert.rejects(readSessionLog(invalid), /非法 UTF-8/);
 });
 
 test("会话发现按项目隔离，初始化和 busy 跳过，损坏文件保留诊断", async (t) => {

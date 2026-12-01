@@ -5,12 +5,12 @@ import { resolve } from "node:path";
 import { test } from "node:test";
 import {
   CommandsToken, HooksToken, ResourcesToken, SessionToken, commandsPlugin, hooksPlugin,
-  jsonlStorePlugin, memoryStorePlugin, parseJournalV4, sessionPlugin,
+  jsonlStorePlugin, memoryStorePlugin, parseSessionLogV4, sessionPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { resourcesPlugin } from "@smelter/resources";
 import { tempProject } from "@smelter/test-kit";
-import { ForgeToken, collectFeedbackContext, forgePlugin } from "../dist/forge.js";
+import { EvolutionToken, collectFeedbackContext, evolutionPlugin } from "../dist/evolution.js";
 import { createEvolutionStore, encodeEvolutionResponse } from "../dist/store.js";
 
 const digest = (bytes) => createHash("sha256").update(bytes).digest("hex");
@@ -20,16 +20,16 @@ const config = {
 const user = (content, timestamp = 0) => ({ role: "user", content, timestamp });
 const ref = ({ kind, name, versionId }) => ({ kind, name, versionId });
 
-async function install(t, project, options, journal = memoryStorePlugin()) {
+async function install(t, project, options, storePlugin = memoryStorePlugin()) {
   const app = await boot([
-    journal, sessionPlugin({ cwd: project.cwd }), hooksPlugin(),
-    resourcesPlugin({ memory: "off", userDir: project.env.SMELTER_HOME }), commandsPlugin(), forgePlugin(options),
+    storePlugin, sessionPlugin({ cwd: project.cwd }), hooksPlugin(),
+    resourcesPlugin({ memory: "off", userDir: project.env.SMELTER_HOME }), commandsPlugin(), evolutionPlugin(options),
   ]);
   t.after(() => app.close());
   const session = app.get(SessionToken);
   const commands = app.get(CommandsToken);
   return {
-    session, resources: app.get(ResourcesToken), hooks: app.get(HooksToken), forge: app.get(ForgeToken), close: () => app.close(),
+    session, resources: app.get(ResourcesToken), hooks: app.get(HooksToken), evolution: app.get(EvolutionToken), close: () => app.close(),
     async command(name, args = "") {
       const output = [];
       await commands.get(name).run({ args, session, write: (text) => output.push(text) });
@@ -44,21 +44,21 @@ function proposal(kind, name, files, sourceSessionId = "fixture", sourceRunId = 
   return { kind, name, files, responseBytes, provenance: { sourceSessionId, sourceRunId, responseHash: digest(responseBytes) } };
 }
 
-async function accept(store, forge, version) {
+async function accept(store, evolution, version) {
   await store.check(ref(version));
-  return await forge.accept({ ...ref(version), baseSelection: version.baseSelection });
+  return await evolution.accept({ ...ref(version), baseSelection: version.baseSelection });
 }
 
-test("/feedback 保留初始目标和 L2 补充，先记录反馈再生成提案", async (t) => {
+test("/feedback 保留初始目标和运行中补充，先记录反馈再生成提案", async (t) => {
   const project = await tempProject(t);
   const store = await createEvolutionStore({ root: project.cwd });
   const draft = proposal("prompt", "review", { "PROMPT.md": "先核对证据" }, "生成会话", "生成任务");
   let received;
-  const { forge, session, command } = await install(t, project, {
+  const { evolution, session, command } = await install(t, project, {
     store,
     proposeFromFeedback(context, signal) {
       signal.throwIfAborted();
-      assert.equal(session.records().at(-1).eventType, "forge-feedback");
+      assert.equal(session.records().at(-1).eventType, "evolution-feedback");
       received = context;
       return draft;
     },
@@ -97,15 +97,15 @@ test("/feedback 保留初始目标和 L2 补充，先记录反馈再生成提案
   const [version] = await store.list();
   assert.deepEqual(version.provenance, draft.provenance);
   assert.equal(await store.selection(ref(version)), undefined);
-  assert.match(await command("forge"), new RegExp(`待接受提案\\n- prompt/review ${version.versionId}`));
-  await accept(store, forge, version);
-  assert.match(await command("forge"), /待接受提案\n- 无$/);
+  assert.match(await command("evolution"), new RegExp(`待接受提案\\n- prompt/review ${version.versionId}`));
+  await accept(store, evolution, version);
+  assert.match(await command("evolution"), /待接受提案\n- 无$/);
 
   const records = session.records();
-  assert.deepEqual(parseJournalV4(records.map((entry) => JSON.stringify(entry) + "\n").join("")), records);
-  const events = records.filter(({ type, eventType }) => type === "plugin-event" && eventType !== "forge-pins");
+  assert.deepEqual(parseSessionLogV4(records.map((entry) => JSON.stringify(entry) + "\n").join("")), records);
+  const events = records.filter(({ type, eventType }) => type === "plugin-event" && eventType !== "evolution-pins");
   assert.deepEqual(events.map(({ owner, eventType }) => [owner, eventType]), [
-    ["forge", "forge-feedback"], ["forge", "forge-feedback"], ["forge", "evolution-proposed"], ["forge", "evolution-accepted"],
+    ["evolution", "evolution-feedback"], ["evolution", "evolution-feedback"], ["evolution", "evolution-proposed"], ["evolution", "evolution-accepted"],
   ]);
   assert.equal(events[1].runId, "task");
   assert.deepEqual(events[1].payload.inputIds, inputs.map(({ id }) => id));
@@ -113,7 +113,7 @@ test("/feedback 保留初始目标和 L2 补充，先记录反馈再生成提案
   assert.equal(events[2].payload.versionId, version.versionId);
 });
 
-test("Forge 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当前会话前缀", async (t) => {
+test("Evolution 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当前会话前缀", async (t) => {
   const project = await tempProject(t);
   const store = await createEvolutionStore({ root: project.cwd });
   const signal = new AbortController().signal;
@@ -126,8 +126,8 @@ test("Forge 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当�
   const tailPrompt = await store.propose(proposal("prompt", "notes", { "PROMPT.md": tailText }));
   await accept(store, store, tailPrompt);
   const starting = await install(t, project, { store });
-  const second = await starting.forge.propose(proposal("prompt", "review", { "PROMPT.md": "第二版工作指引" }));
-  const secondSelection = await accept(store, starting.forge, second);
+  const second = await starting.evolution.propose(proposal("prompt", "review", { "PROMPT.md": "第二版工作指引" }));
+  const secondSelection = await accept(store, starting.evolution, second);
   const current = await install(t, project, { store });
   const historical = await install(t, project, { store, pins: [ref(first), ref(skillVersion)] });
   const unaccepted = await store.propose(proposal("prompt", "review", { "PROMPT.md": "未接受提案" }));
@@ -156,10 +156,10 @@ test("Forge 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当�
     assert.ok(snapshot.sources.some((source) => source.kind === "fixed" && source.path === path && source.hash === digest(text)));
   }
   const tail = {
-    id: `prompt:notes:${tailPrompt.versionId}`, owner: "forge", source: tailPath,
+    id: `prompt:notes:${tailPrompt.versionId}`, owner: "evolution", source: tailPath,
     text: "附加的工作指引", createdAt: tailPrompt.createdAt, stable: true,
   };
-  const scope = { sessionId: current.session.header.sessionId, rootTaskId: "run", runId: "run", signal, domain: { root: project.cwd } };
+  const scope = { sessionId: current.session.header.sessionId, rootTaskId: "run", runId: "run", signal, environment: { root: project.cwd } };
   const prepareTail = (hooks) => hooks.prepareTail({
     cwd: project.cwd, scope, signal, committedMessages: [], tailObservations: [],
   });
@@ -167,7 +167,7 @@ test("Forge 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当�
   assert.deepEqual((await prepareTail(historical.hooks)).observations, []);
   assert.equal(await historical.resources.readOverride(promptPath, signal), undefined);
 
-  await assert.rejects(current.forge.rollback({ kind: "prompt", name: "review", baseSelection: firstSelection.selectionHash }));
+  await assert.rejects(current.evolution.rollback({ kind: "prompt", name: "review", baseSelection: firstSelection.selectionHash }));
   assert.equal((await store.selection(ref(first))).versionId, second.versionId);
   await assert.rejects(current.command("rollback", "prompt review extra"), /用法/);
   assert.match(await current.command("rollback", "prompt review"), new RegExp(`已回滚 prompt/review 至 ${first.versionId}`));
@@ -176,17 +176,17 @@ test("Forge 固定已接受的 Skill 与 Prompt，回滚使用 CAS 且不改当�
   assert.deepEqual(await current.hooks.collectStaticPrefixes(), [prefix]);
   assert.deepEqual((await prepareTail(current.hooks)).observations, [tail]);
   assert.equal((await current.resources.readOverride(promptPath, signal)).text, "第二版工作指引");
-  const events = current.session.records().filter(({ type, eventType }) => type === "plugin-event" && eventType !== "forge-pins");
+  const events = current.session.records().filter(({ type, eventType }) => type === "plugin-event" && eventType !== "evolution-pins");
   assert.equal(events.length, 1);
   assert.equal(events[0].eventType, "evolution-rolled-back");
   assert.equal(events[0].payload.baseSelection, secondSelection.selectionHash);
   assert.equal(events[0].payload.selectionHash, rolledBack.selectionHash);
 });
 
-test("Forge 重开 JSONL 会话恢复首次固定的版本，拒绝同 UUID 下重写的资源", async t => {
+test("Evolution 重开 JSONL 会话恢复首次固定的版本，拒绝同 UUID 下重写的资源", async t => {
   const project = await tempProject(t);
   const store = createEvolutionStore({ root: project.cwd });
-  const path = resolve(project.sessionsDir, "forge.jsonl");
+  const path = resolve(project.sessionsDir, "evolution.jsonl");
   const addPrompt = async (text) => {
     const version = await store.propose(proposal("prompt", "review", { "PROMPT.md": text }));
     await accept(store, store, version);
@@ -196,9 +196,10 @@ test("Forge 重开 JSONL 会话恢复首次固定的版本，拒绝同 UUID 下�
   const initial = await install(t, project, { store }, jsonlStorePlugin(path));
   const prefix = await initial.hooks.collectStaticPrefixes();
   assert.match(prefix[0].text, /第一版固定提示/);
-  const pinEvents = (session) => session.records().filter(({ eventType }) => eventType === "forge-pins");
+  const pinEvents = (session) => session.records().filter(({ eventType }) => eventType === "evolution-pins");
   const [saved] = pinEvents(initial.session);
   assert.equal(saved.type, "plugin-event");
+  assert.equal(saved.owner, "evolution");
   assert.deepEqual(saved.payload.pins, [{ ...ref(first), versionHash: first.versionHash }]);
   await initial.close();
 
@@ -213,6 +214,16 @@ test("Forge 重开 JSONL 会话恢复首次固定的版本，拒绝同 UUID 下�
   assert.deepEqual(pinEvents(resumed.session), [saved]);
   assert.deepEqual(await resumed.hooks.collectStaticPrefixes(), prefix);
   await resumed.close();
+
+  await t.test("从旧 forge-pins 记录恢复首次固定的资源", async t => {
+    const legacyPin = { ...saved, owner: "forge", eventType: "forge-pins" };
+    const legacyRecords = resumed.session.records().map(record => record.type === "plugin-event" &&
+      record.owner === saved.owner && record.eventType === saved.eventType ? legacyPin : record);
+    await writeFile(path, legacyRecords.map(record => JSON.stringify(record) + "\n").join(""));
+    const legacyResumed = await install(t, project, { store }, jsonlStorePlugin(path, true));
+    assert.deepEqual(await legacyResumed.hooks.collectStaticPrefixes(), prefix);
+    assert.deepEqual(legacyResumed.session.records(), legacyRecords);
+  });
 
   const { versionHash, ...metadata } = first;
   const { directory } = await store.readVersion(first);

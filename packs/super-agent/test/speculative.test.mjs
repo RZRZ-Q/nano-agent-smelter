@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 import {
-  DomainToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hashPayload, hooksPlugin,
+  ExecutionEnvironmentToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hashPayload, hooksPlugin,
   loopPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -23,7 +23,7 @@ async function harness(t, { generate, decide = () => ({ allow: true }), execute,
   ]);
   const app = await boot([
     memoryStorePlugin(), sessionPlugin({ cwd }), {
-      name: "test-domain", requires: [], setup(ctx) { ctx.provide(DomainToken, { kind: "test", root: cwd }); },
+      name: "test-environment", requires: [], setup(ctx) { ctx.provide(ExecutionEnvironmentToken, { kind: "test", root: cwd }); },
     }, fake.plugin, hooksPlugin(), toolsPlugin(), {
       name: "register-test-previews", requires: [ToolsToken, HooksToken],
       setup(ctx) {

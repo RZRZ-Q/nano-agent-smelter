@@ -28,7 +28,7 @@ async function install(t, project, options, cwd = project.cwd) {
   const resources = app.get(ResourcesToken);
   const hooks = app.get(HooksToken);
   const signal = new AbortController().signal;
-  const scope = { sessionId: "test", rootTaskId: "test", runId: "test", signal, domain: { root: await realpath(project.cwd) } };
+  const scope = { sessionId: "test", rootTaskId: "test", runId: "test", signal, environment: { root: await realpath(project.cwd) } };
   return {
     resources, hooks, signal,
     tail: () => hooks.prepareTail({ cwd, scope, signal, committedMessages: [], tailObservations: [] }),
@@ -257,12 +257,12 @@ test("Skill 用户目录隔离同时检查 HOME 和用户目录的真实路径",
   await assert.rejects(install(t, project, { env: { HOME: isolatedHome }, userDir: undefined }), /超出允许范围/);
 });
 
-test("B18：显式 Skill 缺失、无效和超大 frontmatter 均阻止启动", async (t) => {
+test("显式 Skill 缺失、无效和超大 frontmatter 均阻止启动", async (t) => {
   const project = await tempProject(t);
   await put(join(project.cwd, "malformed/SKILL.md"), "---\nname: BAD_NAME\ndescription: hello\n---\n");
   await put(join(project.cwd, "oversize/SKILL.md"), `---\nname: example\ndescription: ${"a".repeat(65536)}\n---\n`);
   for (const path of ["missing", "malformed", "oversize"]) {
-    await assert.rejects(install(t, project, { skills: [path] }), new RegExp(`B18.+${path}`));
+    await assert.rejects(install(t, project, { skills: [path] }), new RegExp(`显式 Skill 加载失败：.+${path}。原因：`));
   }
 });
 

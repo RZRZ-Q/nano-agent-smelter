@@ -1,6 +1,6 @@
 # s09 · MCP 渐进发现与 CaMeL 能力边界
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | **[ s09 ]** › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | **[ s09 ]** › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -41,15 +41,15 @@
                                                               |
   ValueRefs -> sources / tags union -> allowed sinks intersection
                                                               |
-                                            allow -> execute -> Journal
+                                            allow -> execute -> Session Log
 ```
 
-- **传输**。零 SDK 客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的会话头。两条路都先握手、再列工具、再执行调用。 [stdio 传输](../../packs/ecosystem/src/mcp-client.ts#L132) · [Streamable HTTP](../../packs/ecosystem/src/mcp-client.ts#L301)
-- **发现**。`eager` 启动时枚举并注册工具。`deferred` 启动时只注册 `mcp_list_tools` 和 `mcp_call`。列表可以分页，指定工具原名才展开它的 `inputSchema`，远端工具的 Schema 不会因此写入静态工具集。 [工具注册](../../packs/ecosystem/src/mcp-client.ts#L572)
-- **派发**。延迟模式把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`。目标有自己的 Hook 调用标识，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标派发](../../packs/ecosystem/src/mcp-client.ts#L461)
-- **来源**。CaMeL 在宿主账本中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类和回执](../../packs/sandbox-security/src/camel.ts#L142)
+- **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L132-L135) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L196-L247) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L301-L349) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L254-L299) · [握手](../../packs/ecosystem/src/mcp-client.ts#L401-L416)
+- **发现**。`eager` 启动时枚举并注册工具。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L601-L633) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L671-L682)
+- **派发**。延迟模式把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`。目标有自己的 Hook 调用标识，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标派发](../../packs/ecosystem/src/mcp-client.ts#L634-L665) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L461-L476)
+- **来源**。CaMeL 在宿主账本中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类](../../packs/sandbox-security/src/camel.ts#L169-L186)
 
-`McpClientToken` 和 `CaMeLToken` 从各自 pack 提供。用公开的 Tools、Hooks 和 Session 合同就可以接入这条链路。
+`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L582-L591) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [服务发布](../../packs/sandbox-security/src/camel.ts#L231-L238)
 
 ## 源码拆解
 
@@ -82,9 +82,9 @@
 
 ### 合并标签时保留限制
 
-`sources` 和 `taintTags` 分别取并集。可信级别按 `untrusted`、`derived`、`trusted` 的顺序取更保守的一档。已有明确汇点约束时逐个取交集。CaMeL 在合并之前会给未显式许可的带污点标签补上空列表，避免另一份输入意外放行它。
+`sources` 和 `taintTags` 分别取并集。可信级别按 `untrusted`、`derived`、`trusted` 的顺序取更保守的一档。已有明确汇点约束时逐个取交集。CaMeL 在合并之前会给未显式许可的带污点标签补上空列表，避免另一份输入意外放行它。 [`mergeCapabilities`](../../packs/sandbox-security/src/camel.ts#L135-L140)
 
-[`packs/sandbox-security/src/camel.ts`](../../packs/sandbox-security/src/camel.ts#L16-L31) · [`mergeCapabilities`](../../packs/sandbox-security/src/camel.ts#L135-L140)
+[`packs/sandbox-security/src/camel.ts`](../../packs/sandbox-security/src/camel.ts#L16-L31)
 
 ```ts
 export function mergeLabels(labels: readonly SourceLabel[]): SourceLabel {
@@ -105,7 +105,7 @@ export function mergeLabels(labels: readonly SourceLabel[]): SourceLabel {
 }
 ```
 
-参数扫描识别嵌套在结构里的 `valueRef`，也识别字符串中的 `camel:…` 引用。复制成一段不含引用的普通字符串时，显式数据流无法识别原始来源。需要约束这种用法时，可用 `propagateControlFlow` 将污点纳入后续受保护调用的审查。检查结果可以从 Journal 的 `camel-intent`、`camel-denied` 和 `camel-receipt` 核对。 [汇点审查与回执](../../packs/sandbox-security/src/camel.ts#L233)
+参数扫描识别嵌套在结构里的 `valueRef`，也识别字符串中的 `camel:…` 引用。复制成一段不含引用的普通字符串时，显式数据流无法识别原始来源。需要约束这种用法时，可用 `propagateControlFlow` 将污点纳入后续受保护调用的审查。检查结果可以从会话日志的 `camel-intent`、`camel-denied` 和 `camel-receipt` 核对。 [汇点审查与回执](../../packs/sandbox-security/src/camel.ts#L237-L303)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
@@ -148,15 +148,15 @@ export default mcpClientPlugin({
 export const camel = camelGuardPlugin();
 ```
 
-按[总纲的真实模型配置](README.md#接真实模型生成一份自己的-journal)选好一个端点，再运行下面的命令。它沿用刚才的环境变量。自定义云端鉴权时，可另传 `--api-key-env <变量名>`。
+按[总纲的真实模型配置](README.md#接真实模型生成一份自己的会话日志)选好一个端点，再运行下面的命令。它沿用刚才的环境变量。自定义云端鉴权时，可另传 `--api-key-env <变量名>`。
 
 ```sh
 node apps/cli/dist/main.js --plain \
-  --session tmp/learn-s09/session.jsonl --max-turns 6 \
-  --plugin tmp/learn-s09/mcp.mjs --plugin 'tmp/learn-s09/mcp.mjs#camel' \
+  --session tmp/learn-s09/session.jsonl --max-requests 6 \
+  --extension tmp/learn-s09/mcp.mjs --extension 'tmp/learn-s09/mcp.mjs#camel' \
   --prompt '先用 mcp_list_tools 查询 stats 服务的 stats_summary 参数声明，再调用它计算 1、2、3、4 的平均值。'
 ```
 
-成功时，模型报告平均值 `2.5`。用 [s12](s12-microscope-and-verl.md) 的 Inspect 打开 `tmp/learn-s09/session.jsonl`，可检查 `mcp_list_tools`、`mcp_call` 的调用顺序和汇点 `mcp__stats__stats_summary` 的 CaMeL 回执。重复创建新会话时使用一个新的 `--session` 文件名。
+成功时，模型报告平均值 `2.5`。用 [s12](s12-inspector-and-trajectories.md) 的会话检查器（Inspector）打开 `tmp/learn-s09/session.jsonl`，可检查 `mcp_list_tools`、`mcp_call` 的调用顺序和汇点 `mcp__stats__stats_summary` 的 CaMeL 回执。重复创建新会话时使用一个新的 `--session` 文件名。
 
-[上一章 · 窄 Judge 与 Router](s08-narrow-judge-and-router.md) · [下一章 · 个人网关与定时任务](s10-personal-gateway-and-cron.md)
+[上一章 · 结构化判断与模型路由](s08-judge-and-router.md) · [下一章 · 个人网关与定时任务](s10-personal-gateway-and-cron.md)

@@ -6,7 +6,7 @@ import { setTimeout as delay } from "node:timers/promises";
 import { ExecutorToken, HooksToken, ToolsToken, hooksPlugin, serialExecutorPlugin, toolsPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { createMockFetch, tempProject } from "@smelter/test-kit";
-import { createMcpConnection, McpClientToken, mcpClientPlugin } from "../dist/mcp-client.js";
+import { createMcpConnection, McpServerNamesToken, mcpClientPlugin } from "../dist/mcp-client.js";
 
 const inputSchema = { type: "object", required: ["text"], additionalProperties: false,
   properties: { text: { type: "string" } } };
@@ -62,7 +62,7 @@ for await (const line of createInterface({ input: process.stdin })) {
     cwd: project.cwd, env: project.env, timeoutMs: 5000, allowTools: [echoName, "big", "blocked"], denyTools: ["blocked"] };
 }
 
-async function setupPlugin(t, project, options, domain = { kind: "test", root: project.cwd, artifactsDir: project.scratchDir }) {
+async function setupPlugin(t, project, options, environment = { kind: "test", root: project.cwd, artifactsDir: project.scratchDir }) {
   const app = await boot([toolsPlugin(), hooksPlugin(), serialExecutorPlugin(), mcpClientPlugin(options)]);
   t.after(() => app.close());
   const tools = app.get(ToolsToken);
@@ -71,7 +71,7 @@ async function setupPlugin(t, project, options, domain = { kind: "test", root: p
   const executor = app.get(ExecutorToken);
   const completed = [];
   const scope = { runId: "test-run", rootTaskId: "test-root", sessionId: "test-session",
-    signal: new AbortController().signal, domain };
+    signal: new AbortController().signal, environment };
   return { app, tools, hooks, completed, async invoke(name, args) {
     const result = await executor.executeBatch([{ name, arguments: args, id: `call-${completed.length}` }], {
       cwd: project.cwd, scope, notice() {}, async commit(message) { completed.push(message); },
@@ -85,7 +85,7 @@ test("MCP stdio eager 通过工具钩子调用，过滤清单并将超长输出�
   const project = await tempProject(t);
   const trace = join(project.cwd, "trace.jsonl");
   const { app, tools, hooks, completed, invoke } = await setupPlugin(t, project, { servers: [await nodeServer(project)] });
-  assert.deepEqual(app.get(McpClientToken).servers, ["local"]);
+  assert.deepEqual(app.get(McpServerNamesToken).servers, ["local"]);
   assert.deepEqual(tools.definitions().map(tool => tool.name), ["mcp__local__echo", "mcp__local__big"]);
   assert.deepEqual(tools.get("mcp__local__echo").effects, { readOnly: true });
   assert.deepEqual(tools.get("mcp__local__big").effects, { readOnly: false });
@@ -193,13 +193,13 @@ test("MCP stdio deferred 保持静态声明精简，并由通用端点通过工�
   await app.close();
 });
 
-test("MCP 超长响应通过执行域写入显式配置的相对工件目录", async t => {
+test("MCP 超长响应通过执行环境写入显式配置的相对工件目录", async t => {
   const project = await tempProject(t);
-  const domain = {
+  const environment = {
     kind: "test", root: project.cwd,
     async resolvePath(path) { return resolve(project.cwd, path); },
     async writeBytes(ref, bytes, signal) {
-      assert.equal(join(ref, ".."), join(project.cwd, "domain-artifacts"));
+      assert.equal(join(ref, ".."), join(project.cwd, "environment-artifacts"));
       await writeFile(join(project.scratchDir, basename(ref)), bytes, { signal });
     },
     async readBytes(ref, maxBytes, signal) {
@@ -207,13 +207,13 @@ test("MCP 超长响应通过执行域写入显式配置的相对工件目录", a
     },
   };
   const { invoke } = await setupPlugin(t, project, {
-    servers: [await nodeServer(project)], discovery: "deferred", workspaceArtifactsDir: "domain-artifacts",
-  }, domain);
+    servers: [await nodeServer(project)], discovery: "deferred", workspaceArtifactsDir: "environment-artifacts",
+  }, environment);
   const output = await invoke("mcp_call", { server: "local", tool: "big", arguments: { text: "正常" } });
   assert.equal(output.isError, false);
   const { ref, bytes } = output.details.artifact;
   await assert.rejects(readFile(ref), { code: "ENOENT" });
-  const full = await domain.readBytes(ref, bytes + 1, new AbortController().signal);
+  const full = await environment.readBytes(ref, bytes + 1, new AbortController().signal);
   assert.equal(full.length, bytes);
   assert.equal(JSON.parse(full.toString("utf8")).content[0].text, "完整开头🙂" + "🙂".repeat(12_000) + "完整结尾🙂");
   const preview = output.content[0].text;

@@ -284,7 +284,7 @@ function runScope(signal, ledger) {
     runId: "run",
     signal,
     ledger,
-    domain: { kind: "host", root: project.cwd },
+    environment: { kind: "host", root: project.cwd },
   };
 }
 

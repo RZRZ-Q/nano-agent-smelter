@@ -19,7 +19,7 @@ export function bashPlugin(options: { toolTimeoutMs?: number; captureLimitBytes?
       ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
         schema: {
           name: "bash",
-          description: "在执行域的工作目录运行 bash 命令，返回退出状态、输出预览与可用的工件引用。",
+          description: "在执行环境的工作目录运行 bash 命令，返回退出状态、输出预览与可用的工件引用。",
           parameters: {
             type: "object", required: ["command"], additionalProperties: false,
             properties: {
@@ -30,7 +30,7 @@ export function bashPlugin(options: { toolTimeoutMs?: number; captureLimitBytes?
           },
         },
         effects: { readOnly: false, concurrencySafe: false },
-        async execute(args, { cwd, domain, signal }) {
+        async execute(args, { cwd, environment, signal }) {
           const { command, timeout, timeout_ms } = args as { command: string; timeout?: number; timeout_ms?: number };
           if (typeof command !== "string" || !command) throw new Error("bash 需要非空 command");
           if (timeout_ms !== undefined && (!Number.isSafeInteger(timeout_ms) || timeout_ms < 1 || timeout_ms > maxTimeoutMs)) {
@@ -45,7 +45,7 @@ export function bashPlugin(options: { toolTimeoutMs?: number; captureLimitBytes?
           signal.throwIfAborted();
           const requestedTimeoutMs = timeout === undefined ? timeout_ms : Math.max(1, Math.round(timeout * 1000));
           const timeoutMs = toolTimeoutMs === undefined ? requestedTimeoutMs : Math.min(requestedTimeoutMs ?? toolTimeoutMs, toolTimeoutMs);
-          const { stdout, stderr, ...details } = await domain.spawn({
+          const { stdout, stderr, ...details } = await environment.spawn({
             command: "/bin/bash", args: ["--noprofile", "--norc", "-c", command], cwd,
             timeoutMs, captureLimitBytes,
           }, signal);

@@ -1,6 +1,6 @@
 # s06 · 模型角色与根任务预算
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › **[ s06 ]** › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › **[ s06 ]** › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -50,17 +50,17 @@ rootTaskId ----> [BudgetLedger queue] <----- check + reserve
 | `judge` | 在受限候选中作判断 |
 | `evolution` | 生成或改进候选资产 |
 
-能力包也可直接调用专用端点。比如 [s08](s08-narrow-judge-and-router.md) 的 HTTP Judge 用自己的协议，绑定到根预算时仍以相同的账本登记。
+能力包也可直接调用专用端点。比如 [s08](s08-judge-and-router.md) 的 HTTP Judge 用自己的协议，绑定到根预算时仍以相同的账本登记。
 
 ### 原子预留与诚实计量
 
-账本按 `rootTaskId` 隔离。每笔预留在同一队列里读余额、检查请求数和预估费用、持久化记录，再登记占用。网络请求在队列之外发出，所以同一任务的多个调用可以并行在途。结算也经过队列。发出前取消，可以释放预留。请求发出后遇到失败或缺少有效计量，账本保留未结算占用，同一根任务后续调用会被拦下。
+账本按 `rootTaskId` 隔离。每笔预留在同一队列里读余额、检查请求数和预估费用、持久化记录，再登记占用。网络请求在队列之外发出，所以同一任务的多个调用可以并行在途。结算也经过队列。发出前取消，可以释放预留。请求发出后遇到失败或缺少有效计量，账本保留未结算占用，冻结对应的根任务预算。
 
 token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate`、`explicit-zero`、`unknown` 四种。一个本地端点的费率明确为零时，费用可以已知，同时 token 仍可能因为响应遗漏而未知。有费率的端点优先按 `endpointRef:modelRef` 匹配，换端点后要重新确认费率。
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。打开会话持久化时，`persist` 会把预算记录送进 Journal。
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。见[预算插件装配](../../apps/cli/src/composition.ts#L277-L280)和[账本持久化接口](../../packages/models/src/budget.ts#L296-L307)。
 
 [packages/models/src/budget.ts](../../packages/models/src/budget.ts#L244-L274)
 
@@ -88,7 +88,7 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
         try {
           await options.persist?.(record);
         } catch (error) {
-          // 写入失败时，无法确定预留是否已经进入 Journal。
+          // 写入失败时，无法确定预留是否已经进入会话日志。
           root.reservationWriteFailed = true;
           throw error;
         }
@@ -98,7 +98,7 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
     },
 ```
 
-比如预算还剩一个请求槽。A 登记后，B 读到的请求数已经包含 A，即使 A 的 SSE 流刚开始。若写入失败，账本冻结该根任务，避免在状态不确定时继续发网。用同一本 Journal 续接时，已有预留和结算也会被重放。
+比如预算还剩一次请求。A 登记后，B 读到的请求数已经包含 A，即使 A 的 SSE 流刚开始。预留写入失败时，账本冻结该根任务。用同一份会话日志续接时，已有预留和结算也会被重放。
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
@@ -124,9 +124,9 @@ lab=$(mktemp -d "$PWD/tmp/learn-s06.XXXXXX")
 node apps/cli/dist/main.js --provider vllm --base-url http://127.0.0.1:8000/v1 \
   --model "$SMELTER_MODEL" --session "$lab/session.jsonl" \
   --budget maxUsd=0,maxRequests=1 --prompt '只回复 OK，不调用工具。'
-python3 bridges/python/nano_journal.py "$lab/session.jsonl" --usage
+python3 bridges/python/session_log.py "$lab/session.jsonl" --usage
 ```
 
-支持实报用量的服务会留下 `budget-reservation` 和 `budget-settlement`，用量按 `lead` 汇总。端点没有提供业务费用而使用该预设时，费用来源为 `explicit-zero`。若缺失 token 用量，检查计量里的 `unknown` 与 Journal 中没有配成对的预留记录。
+支持实报用量的服务会留下 `budget-reservation` 和 `budget-settlement`，用量按 `lead` 汇总。端点没有提供业务费用而使用该预设时，费用来源为 `explicit-zero`。若缺失 token 用量，检查 `unknownUsage` 和会话日志中没有配成对的预留记录。
 
 下一章用并发工具和子 Agent 扩大同一根任务的执行面，见 [s07 · 并发与子 Agent](s07-concurrency-and-subagents.md)。

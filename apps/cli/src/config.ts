@@ -43,10 +43,12 @@ export interface CliConfig {
   skills: string[];
   loadIdentity: boolean;
   budget?: BudgetPolicy | BudgetLimits;
+  approval?: "deny" | "checkpoint";
   review?: "deny" | "checkpoint";
   plain: boolean;
   print?: boolean;
   prompt?: string;
+  maxRequests?: number;
   maxTurns?: number;
   maxContextTokens?: number;
   maxOutputTokens?: number;
@@ -78,10 +80,12 @@ const options = {
   skill: { type: "string", multiple: true },
   "load-identity": { type: "boolean" },
   budget: { type: "string" },
+  approval: { type: "string" },
   review: { type: "string" },
   plain: { type: "boolean" },
   print: { type: "boolean", short: "p" },
   prompt: { type: "string" },
+  "max-requests": { type: "string" },
   "max-turns": { type: "string" },
   "max-context-tokens": { type: "string" },
   "max-output-tokens": { type: "string" },
@@ -168,6 +172,15 @@ export function parseArgs(argv: readonly string[]): CliConfig {
   if (values.prompt !== undefined && positionals.length) {
     throw new Error("--prompt 与位置参数提示词只能使用一种");
   }
+  if (values.approval !== undefined && values.review !== undefined) {
+    throw new Error("--approval 与 --review 只能使用一个");
+  }
+  if (values["max-requests"] !== undefined && values["max-turns"] !== undefined) {
+    throw new Error("--max-requests 与 --max-turns 只能使用一个");
+  }
+  const approval = values.approval ?? values.review;
+  const approvalOption = values.approval !== undefined ? "--approval" : "--review";
+  const requestsOption = values["max-requests"] !== undefined ? "max-requests" : "max-turns";
 
   let provider = values.provider === undefined ? undefined : readChoice(values.provider, providers, "--provider");
   let model = values.model;
@@ -207,7 +220,7 @@ export function parseArgs(argv: readonly string[]): CliConfig {
       const boundary = value.indexOf("=");
       const target = value.slice(0, boundary);
       const spec = value.slice(boundary + 1);
-      if (boundary < 1 || !target.trim() || !spec.trim()) throw new Error("--replace 使用 目标=插件路径");
+      if (boundary < 1 || !target.trim() || !spec.trim()) throw new Error("--replace 使用 内置插件名=路径[#导出名]");
       return { target, spec };
     }),
     system,
@@ -217,11 +230,11 @@ export function parseArgs(argv: readonly string[]): CliConfig {
     skills: values.skill ?? [],
     loadIdentity: values["load-identity"] ?? false,
     budget: readBudget(values.budget),
-    review: values.review === undefined ? undefined : readChoice(values.review, ["deny", "checkpoint"] as const, "--review"),
+    approval: approval === undefined ? undefined : readChoice(approval, ["deny", "checkpoint"] as const, approvalOption),
     plain: values.plain ?? false,
     ...(values.print ? { print: true } : {}),
     prompt: values.prompt ?? (positionals.length ? positionals.join(" ") : undefined),
-    maxTurns: readPositiveInt(values["max-turns"], "--max-turns"),
+    maxRequests: readPositiveInt(values[requestsOption], `--${requestsOption}`),
     maxContextTokens: readPositiveInt(values["max-context-tokens"], "--max-context-tokens"),
     maxOutputTokens: readPositiveInt(values["max-output-tokens"], "--max-output-tokens"),
     help: values.help ?? false,
@@ -335,15 +348,15 @@ export async function loadExternalPlugins(specs: readonly string[], baseDir: str
 export const cliHelp = `用法：smelter [选项] [提示词…]
 
 会话
-  --session <路径>             创建指定路径的会话
-  -r, --resume <路径>          续接指定会话
-  -c, --continue               续接当前工作目录最近的会话
+  --session <路径>             独占新建指定路径的会话
+  -r, --resume <路径>          续接指定 v4 会话
+  -c, --continue               续接当前目录最近的 v4 会话
   --list-sessions              列出当前工作目录的会话
   --no-session                 仅在内存中保存本次会话
   --cwd <目录>                 指定工作目录
 
 模型
-  --provider <名称>            ${providers.join(" | ")}
+  --provider <名称>            ${providers.join(" | ")}，默认 openai-compat
   --base-url <URL>              覆盖模型端点
   -m, --model <名称>           指定模型，支持 预设名称/模型名称
   --api-key-env <环境变量名>    从指定环境变量读取 API Key
@@ -355,11 +368,13 @@ export const cliHelp = `用法：smelter [选项] [提示词…]
   --plain                      使用纯文本前端
   -p, --print                  执行一条提示词后退出，省略提示词时读取管道输入
   --prompt <文本|->            提交一条提示词，使用 - 读取标准输入
-  --max-turns <N>              单次运行最多请求模型的次数
+  --max-requests <N>           单次运行最多请求模型的次数，含压缩，兼容 --max-turns
   --budget <配置>              maxUsd=0.5,maxRequests=20 或完整预算 JSON
-  --review [deny|checkpoint]   处理需要审批的工具调用，默认 deny
-  -e, --extension <路径[#导出名]>  加载插件，可重复，等同于 --plugin
-  --replace <目标=路径>         替换内置插件，可重复
+  --approval <deny|checkpoint> 工具审批，默认不启用，兼容 --review
+                               deny 仅允许只读工具，checkpoint 对其他工具调用挂起待批
+  -e, --extension <路径[#导出名]>  加载插件，可重复，兼容 --plugin
+  --replace <内置插件名=路径[#导出名]>  替换内置插件，可重复
+                               例如 model-registry=./model.mjs#factory
   --system-prompt <文本>       指定静态系统提示词，等同于 --system
   --append-system-prompt <文本>  追加静态系统提示词，可重复
   -t, --tools <名称,名称>      仅启用指定工具

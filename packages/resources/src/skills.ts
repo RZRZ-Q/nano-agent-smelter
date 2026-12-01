@@ -119,7 +119,7 @@ export async function loadSkills(options: {
       await add(scope, path, "explicit");
     } catch (cause) {
       signal.throwIfAborted();
-      throw new Error(`B18 显式 Skill 加载失败：${requested}。原因：${(cause as Error).message}`, { cause });
+      throw new Error(`显式 Skill 加载失败：${requested}。原因：${(cause as Error).message}`, { cause });
     }
   }
   signal.throwIfAborted();

@@ -4,11 +4,11 @@ import { join } from "node:path";
 import { test } from "node:test";
 import {
   CommandsToken, LoopToken, SessionToken, commandsPlugin, contextPlugin, hooksPlugin, jsonlStorePlugin,
-  listSessionFiles, loopPlugin, readAnyJournal, serialExecutorPlugin, sessionPlugin, toolsPlugin,
+  listSessionFiles, loopPlugin, readSessionLog, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, tempProject } from "@smelter/test-kit";
-import { hostDomainPlugin } from "@smelter/tools";
+import { hostEnvironmentPlugin } from "@smelter/tools";
 import { forkSession, sessionBranchPlugin } from "../dist/branching.js";
 
 const observer = { text() {}, notice() {} };
@@ -17,7 +17,7 @@ async function runtime(project, path, resume, replies) {
   const cwd = await realpath(project.cwd);
   const model = createFakeModel(replies);
   const app = await boot([
-    jsonlStorePlugin(path, resume), sessionPlugin({ cwd }), hostDomainPlugin({ root: cwd }),
+    jsonlStorePlugin(path, resume), sessionPlugin({ cwd }), hostEnvironmentPlugin({ root: cwd }),
     commandsPlugin(), sessionBranchPlugin({ sessionsDir: project.sessionsDir }),
     hooksPlugin(), toolsPlugin(), model.plugin, contextPlugin(), serialExecutorPlugin(),
     loopPlugin({ systemPrompt: "固定前缀", sources: [], plugins: [] }),
@@ -45,7 +45,7 @@ test("活跃源会话在游标处分支，保留原字节并通过已有 blob �
     assert.equal(fork.header.parentSessionId, source.session.header.sessionId);
     assert.equal(fork.header.forkAtCursor, atCursor);
     assert.equal(fork.header.branch, "alternate");
-    const saved = await readAnyJournal(targetPath);
+    const saved = await readSessionLog(targetPath);
     assert.deepEqual(saved.records, [fork.header, ...source.session.records().slice(1, atCursor)]);
     await assert.rejects(forkSession(sourcePath, targetPath), { code: "EEXIST" });
     await assert.rejects(forkSession(sourcePath, sourcePath), { code: "EEXIST" });
@@ -83,12 +83,12 @@ test("零游标只保留分支头，默认游标止于最后一个完整行", as
     const headerOnly = await forkSession(sourcePath, join(project.sessionsDir, "empty.jsonl"), { atCursor: 0 });
     assert.equal(headerOnly.header.forkAtCursor, 0);
     assert.equal(headerOnly.header.parentSessionId, source.session.header.sessionId);
-    assert.deepEqual((await readAnyJournal(headerOnly.path)).records, [headerOnly.header]);
+    assert.deepEqual((await readSessionLog(headerOnly.path)).records, [headerOnly.header]);
 
     await appendFile(sourcePath, Buffer.from([0x7b, 0xe4, 0xb8]));
     const bytes = await readFile(sourcePath);
     const fork = await forkSession(sourcePath, join(project.sessionsDir, "prefix.jsonl"));
-    assert.deepEqual((await readAnyJournal(fork.path)).records, [fork.header, ...source.session.records().slice(1)]);
+    assert.deepEqual((await readSessionLog(fork.path)).records, [fork.header, ...source.session.records().slice(1)]);
     assert.deepEqual(await readFile(sourcePath), bytes);
   } finally {
     await source.app.close();

@@ -1,12 +1,12 @@
 import assert from "node:assert/strict";
 import { EventEmitter, once } from "node:events";
-import { mkdir, readFile, stat } from "node:fs/promises";
+import { mkdir, readFile, stat, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import {
   ExecutorToken, HooksToken, ModelToken, SessionToken, ToolsToken, hooksPlugin, jsonlStorePlugin,
-  parseJournalV4, resolveRequestMessages, serialExecutorPlugin, sessionPlugin, toolsPlugin,
+  parseSessionLogV4, resolveRequestMessages, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { createBudgetLedger, createOpenAICompatModel, summarizeUsage } from "@smelter/models";
@@ -62,11 +62,11 @@ function fakeChrome(run, onLaunch = () => {}) {
 
 async function setup(t, chrome, options = {}, model, budget) {
   const project = await tempProject(undefined, "smelter-browser-");
-  const journal = join(project.sessionsDir, "browser-test.jsonl");
+  const sessionLogPath = join(project.sessionsDir, "browser-test.jsonl");
   let app;
   t.after(async () => { try { await app?.close(); } finally { await project.cleanup(); } });
   const open = resume => boot([
-    jsonlStorePlugin(journal, resume), sessionPlugin({ cwd: project.cwd }), toolsPlugin(), hooksPlugin(), serialExecutorPlugin(),
+    jsonlStorePlugin(sessionLogPath, resume), sessionPlugin({ cwd: project.cwd }), toolsPlugin(), hooksPlugin(), serialExecutorPlugin(),
     ...(model ? [{ name: "browse-model-fixture", requires: [], setup(ctx) { ctx.provide(ModelToken, model); } }] : []),
     browserPlugin({ runtime: chrome.runtime, onStep: step => chrome.steps.push(step), ...options }),
   ]);
@@ -80,10 +80,10 @@ async function setup(t, chrome, options = {}, model, budget) {
   await session.appendMessage("run", user);
   await session.appendRequest({ runId: "run", callId: "main-request", index: 1, configuration: 1, role: "lead",
     contextHooks: [], messages: [{ role: "system", content: "测试", timestamp: 1 }, user] });
-  const domain = { kind: "host", root: project.cwd };
+  const environment = { kind: "host", root: project.cwd };
   const ledger = budget && createBudgetLedger({ policy: budget, persist: record => session.appendBudget(record) });
   const controller = new AbortController();
-  const scope = { domain, sessionId: session.header.sessionId, rootTaskId: "root", runId: "run", signal: controller.signal, ledger };
+  const scope = { environment, sessionId: session.header.sessionId, rootTaskId: "root", runId: "run", signal: controller.signal, ledger };
   async function execute(url = startUrl, commit = message => session.appendMessage(scope.runId, message)) {
     const call = { type: "toolCall", id: "browse-call", name: "browse", arguments: { goal, startUrl: url } };
     await session.appendMessage("run", assistantReply({ content: [call], stopReason: "toolUse" }));
@@ -92,13 +92,14 @@ async function setup(t, chrome, options = {}, model, budget) {
       async commit(message) { result = message; await commit(message); } });
     return result;
   }
-  const records = () => parseJournalV4(session.records().map(record => JSON.stringify(record)).join("\n") + "\n");
-  async function restart() {
+  const records = () => parseSessionLogV4(session.records().map(record => JSON.stringify(record)).join("\n") + "\n");
+  async function restart(beforeOpen) {
     await app.close();
+    await beforeOpen?.();
     app = await open(true);
     return app;
   }
-  return { app, session, journal, ledger, scope, records, execute, controller, restart };
+  return { app, session, sessionLogPath, ledger, scope, records, execute, controller, restart };
 }
 
 function modelFixture(fake, vision = true) {
@@ -130,6 +131,24 @@ test("browse 拒绝私网，先校验 Bounds 再分配 Chrome profile", async t 
   assert.equal(chrome.profiles.length, 0);
   assert.equal(harness.app.get(BrowserJudgeToken).id, "llm:browser-model");
 });
+
+for (const { setting, executable } of [
+  { setting: "MU_CHROME" }, { setting: "KYRN_CHROME" }, { setting: "MU_CHROME", executable: "/fixture/chrome" },
+]) {
+  test(`Chrome 启动报错提到 ${setting}，${executable ? "保留显式路径的错误" : "提示配置插件路径"}`, async t => {
+    const chrome = fakeChrome(() => assert.fail("不应执行浏览任务"));
+    const original = `Chrome 启动失败，请检查 ${setting}`;
+    chrome.runtime.launchChrome = async options => {
+      assert.equal(options.executable, executable);
+      throw new Error(original);
+    };
+    const harness = await setup(t, chrome, { executable, async complete() { assert.fail("不应调用模型"); } });
+    const result = await harness.execute();
+    assert.equal(result.isError, true);
+    assert.equal(result.content[0].text, executable ? original
+      : `${original}\n也可通过 browserPlugin({ executable }) 指定 Chrome 可执行文件。`);
+  });
+}
 
 test("真实 Mu 步骤在注入浏览器完成，选择器通过 ModelToken 使用 vision", async t => {
   const fake = createMockFetch([{ method: "POST", url: "https://model.invalid/v1/chat/completions",
@@ -267,7 +286,7 @@ test("外部取消先回收 Chrome，随后保存宽限期内的模型实报用�
     releaseWriter.resolve();
   }
   await assert.rejects(task, /用户取消浏览/);
-  let records = parseJournalV4(await readFile(harness.journal, "utf8"));
+  let records = parseSessionLogV4(await readFile(harness.sessionLogPath, "utf8"));
   const diagnostic = records.find(record => record.type === "plugin-event" && record.eventType === "browser-diagnostic");
   assert.equal(diagnostic.payload.usage.records[0].record.response.metering.totalCost, 0.004);
   assert.equal(records.filter(record => record.type === "budget-settlement").length, 1);
@@ -276,15 +295,18 @@ test("外部取消先回收 Chrome，随后保存宽限期内的模型实报用�
   await harness.session.appendMessage("run", { role: "toolResult", toolCallId: "browse-call", toolName: "browse",
     isError: true, content: [{ type: "text", text: "恢复时补记取消结果" }], timestamp: Date.now() });
   const hooks = harness.app.get(HooksToken);
-  await hooks.prepareTail({ cwd: harness.scope.domain.root, signal: new AbortController().signal, scope: harness.scope,
+  await hooks.prepareTail({ cwd: harness.scope.environment.root, signal: new AbortController().signal, scope: harness.scope,
     committedMessages: [], tailObservations: [] });
   records = harness.records();
   assert.equal(summarizeUsage(records).roles.vision.apiUsd, 0.004);
 });
 
-for (const advanceRevision of [false, true]) {
-  test(advanceRevision ? "重启升 revision 后，已部分投影的旧子 run 安全收尾"
-    : "重启后按子 run 已绑定 revision 幂等续写部分投影", async t => {
+for (const { name, advanceRevision, legacy } of [
+  { name: "重启后按子 run 已绑定 revision 幂等续写部分投影" },
+  { name: "重启升 revision 后，已部分投影的旧子 run 安全收尾", advanceRevision: true },
+  { name: "重启后继续投影旧 browser-journal 事件", legacy: true },
+]) {
+  test(name, async t => {
     const chrome = fakeChrome(async ({ writeText }) => {
       for (let i = 0; i < 3; i++) await writeText(field);
       return fin;
@@ -297,7 +319,7 @@ for (const advanceRevision of [false, true]) {
       throw new Error("父工具结果尚未落盘");
     }), /父工具结果尚未落盘/);
     const entries = harness.records().filter(record => record.type === "plugin-event" &&
-      record.eventType === "browser-journal").map(record => record.payload.record);
+      record.eventType === "browser-session-record").map(record => record.payload.record);
     const start = entries.find(record => record.type === "run-start");
     const requests = entries.filter(record => record.type === "request");
     const responses = entries.filter(record => record.type === "aux-response");
@@ -311,16 +333,21 @@ for (const advanceRevision of [false, true]) {
     }
     await session.appendAuxResponse(responses[0]);
 
-    let app = await harness.restart();
+    let app = await harness.restart(legacy ? async () => {
+      const records = parseSessionLogV4(await readFile(harness.sessionLogPath, "utf8"));
+      const lines = records.map(record => JSON.stringify(record.type === "plugin-event" &&
+        record.eventType === "browser-session-record" ? { ...record, eventType: "browser-journal" } : record));
+      await writeFile(harness.sessionLogPath, lines.join("\n") + "\n");
+    } : undefined);
     const resumed = app.get(SessionToken);
     if (advanceRevision) {
       await resumed.configure({ ...resumed.latestConfiguration(), systemPrompt: "下一版配置" });
     }
     const publish = () => app.get(HooksToken).prepareTail({
-      cwd: scope.domain.root, signal: scope.signal, scope, committedMessages: [], tailObservations: [],
+      cwd: scope.environment.root, signal: scope.signal, scope, committedMessages: [], tailObservations: [],
     });
     await publish();
-    const after = parseJournalV4(await readFile(harness.journal, "utf8"));
+    const after = parseSessionLogV4(await readFile(harness.sessionLogPath, "utf8"));
     assert.equal(after.filter(record => record.type === "run-start" && record.runId === start.runId).length, 1);
     const child = after.filter(record => record.runId === start.runId);
     const projectedRequests = child.filter(record => record.type === "request");
@@ -490,7 +517,7 @@ for (const closeApp of [false, true]) {
       const call = { type: "toolCall", id: "browse-call", name: "browse", arguments: { goal, startUrl } };
       await session.appendMessage(scope.runId, assistantReply({ content: [call], stopReason: "toolUse" }));
       task = app.get(ToolsToken).get(call.name).execute(call.arguments, {
-        cwd: scope.domain.root, domain: scope.domain, signal: scope.signal, scope,
+        cwd: scope.environment.root, environment: scope.environment, signal: scope.signal, scope,
       });
     } else {
       task = harness.execute();
@@ -503,10 +530,10 @@ for (const closeApp of [false, true]) {
       assert.match(result.content[0].text, closeApp ? /浏览插件已关闭/ : /超时/);
       assert.equal(chrome.child.signalCode, "SIGTERM");
       await assert.rejects(stat(chrome.profiles[0]), { code: "ENOENT" });
-      const persisted = await readFile(harness.journal, "utf8");
-      const records = parseJournalV4(persisted);
+      const persisted = await readFile(harness.sessionLogPath, "utf8");
+      const records = parseSessionLogV4(persisted);
       const responses = (closeApp ? records.filter(record => record.type === "plugin-event" &&
-        record.eventType === "browser-journal").map(record => record.payload.record) : records)
+        record.eventType === "browser-session-record").map(record => record.payload.record) : records)
         .filter(record => record.type === "aux-response");
       assert.equal(responses.length, 1);
       assert.deepEqual(responses[0].response.metering, { tokens: "unknown", cost: "unknown" });
@@ -519,7 +546,7 @@ for (const closeApp of [false, true]) {
         metering: { tokens: "reported", cost: "api-reported", totalCost: 0.004 } });
       await finished.promise;
       await nextTurn();
-      assert.equal(await readFile(harness.journal, "utf8"), persisted);
+      assert.equal(await readFile(harness.sessionLogPath, "utf8"), persisted);
     } finally {
       release.resolve();
     }

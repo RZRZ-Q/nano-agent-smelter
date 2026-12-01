@@ -20,14 +20,31 @@ test("解析位置提示词、打印选项与 stdin 标记", async t => {
 test("会话短选项和无持久会话互斥", async t => {
   await tempProject(t);
   assert.equal(parseArgs(["-c"]).continue, true);
-  assert.equal(parseArgs(["-r", "journal.jsonl"]).resume, "journal.jsonl");
+  assert.equal(parseArgs(["-r", "session.jsonl"]).resume, "session.jsonl");
   assert.equal(parseArgs(["-h"]).help, true);
   assert.equal(parseArgs(["-v"]).version, true);
   assert.equal(parseArgs(["--version"]).version, true);
   assert.equal(parseArgs(["--no-session"]).noSession, true);
-  for (const args of [["--session", "journal.jsonl"], ["-r", "journal.jsonl"], ["-c"], ["--list-sessions"]]) {
+  for (const args of [["--session", "session.jsonl"], ["-r", "session.jsonl"], ["-c"], ["--list-sessions"]]) {
     assert.throws(() => parseArgs([...args, "--no-session"]), /--no-session.*只能使用一个/);
   }
+});
+
+test("审批和模型请求上限的新旧选项解析到同一配置字段", async t => {
+  await tempProject(t);
+  const config = parseArgs(["--approval", "checkpoint", "--max-requests", "3"]);
+  assert.equal(config.approval, "checkpoint");
+  assert.equal(config.maxRequests, 3);
+  assert.equal(parseArgs([]).approval, undefined);
+  assert.equal(parseArgs(["--review", "checkpoint"]).approval, "checkpoint");
+  assert.equal(parseArgs(["--review"]).approval, "deny");
+  assert.equal(parseArgs(["--review", "--plain"]).approval, "deny");
+  assert.equal(parseArgs(["--max-turns", "4"]).maxRequests, 4);
+  assert.throws(() => parseArgs(["--approval"]), /--approval/);
+  assert.throws(() => parseArgs(["--approval", "other"]), /--approval/);
+  assert.throws(() => parseArgs(["--max-requests", "0"]), /--max-requests/);
+  assert.throws(() => parseArgs(["--approval", "checkpoint", "--review"]), /--approval.*--review/);
+  assert.throws(() => parseArgs(["--max-turns", "4", "--max-requests", "3"]), /--max-requests.*--max-turns/);
 });
 
 test("模型参数只在没有显式 provider 时解析已知预设前缀", async t => {

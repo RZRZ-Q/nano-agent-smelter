@@ -128,7 +128,7 @@ for (const file of files) {
 }
 
 if (errors.length > 0) {
-  console.error("G0 边界门禁失败：\n" + errors.map((e) => `  - ${e}`).join("\n"));
+  console.error("边界检查失败：\n" + errors.map((e) => `  - ${e}`).join("\n"));
   process.exit(1);
 }
-console.log(`G0 边界门禁通过（扫描 ${files.length} 个文件，0 违规）`);
+console.log(`边界检查通过（扫描 ${files.length} 个文件，0 违规）`);

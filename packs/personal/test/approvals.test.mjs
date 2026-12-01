@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  DomainToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin,
+  ExecutionEnvironmentToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin,
   jsonlStorePlugin, loopPlugin, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -52,7 +52,7 @@ async function openRuntime(project, turns, resume) {
       name: "approval-test-tools",
       requires: [ToolsToken, HooksToken],
       setup(ctx) {
-        ctx.provide(DomainToken, { kind: "test", root: project.cwd });
+        ctx.provide(ExecutionEnvironmentToken, { kind: "test", root: project.cwd });
         ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
           schema: { name: "change-note", description: "修改笔记", parameters: { type: "object" } },
           async execute(args) {

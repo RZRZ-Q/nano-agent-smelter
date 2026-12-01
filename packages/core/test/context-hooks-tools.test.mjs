@@ -22,8 +22,8 @@ async function setup(t, turns = []) {
   const configuration = await session.configure({ model: fake.service.selection, systemPrompt: "固定前缀",
     sources: [], tools: app.get(ToolsToken).definitions(), plugins: [] });
   const signal = new AbortController().signal;
-  const domain = { kind: "test", root: cwd };
-  const scope = { runId: "task", rootTaskId: "root", sessionId: session.header.sessionId, signal, domain };
+  const environment = { kind: "test", root: cwd };
+  const scope = { runId: "task", rootTaskId: "root", sessionId: session.header.sessionId, signal, environment };
   await session.startRun({ runId: scope.runId, rootTaskId: scope.rootTaskId, kind: "task" });
   const context = app.get(ContextToken);
   const requestCompact = async (messages, maxOutputTokens) => {
@@ -114,7 +114,7 @@ test("自动与手动压缩净缩减，保留当前目标与完整工具批次�
     const reader = app.get(ToolsToken).get("read_history");
     const expected = JSON.stringify({ index: 2, message: raw[2] });
     const bom = expected.indexOf("\uFEFF");
-    const toolContext = { cwd, scope, signal: scope.signal, domain: scope.domain };
+    const toolContext = { cwd, scope, signal: scope.signal, environment: scope.environment };
     const pageBody = result => result.content[0].text.slice(result.content[0].text.indexOf("\n") + 1);
     const first = await reader.execute({ start_message: 2, max_messages: 1, max_characters: bom }, toolContext);
     assert.equal(first.details.next_offset, bom);

@@ -347,7 +347,7 @@ export function httpJudgePlugin(options: HttpJudgeOptions): Plugin {
           const policyRates = lookupBudgetRates(policy, protocol, model);
           const rates = policyRates ?? (explicitZero ? zeroRates : undefined);
           const rateSource = policyRates ? policy?.rateSource : explicitZero ? "本地 Judge 配置" : undefined;
-          // Journal 在工具批次中禁止 request；前置路由也可能尚无 configuration。
+          // 会话日志在工具批次中禁止 request，前置路由也可能尚无 configuration。
           const configuration = session && !session.interruptedToolBatch() && !session.pendingCheckpoints().length
             ? latestConfiguration : undefined;
           const runId = configuration ? randomUUID() : undefined;

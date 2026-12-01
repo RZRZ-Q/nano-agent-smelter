@@ -1,6 +1,6 @@
-# s12 · 显微镜与 verl 训练轨迹
+# s12 · 会话检查器与训练轨迹
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › **[ s12 ]**
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › **[ s12 ]**
 
 [课程总纲](README.md)
 
@@ -14,12 +14,14 @@
 只看缓存命中率，无法指出从哪条消息开始分歧。只看界面里渲染的对话，又可能看不到请求真正带上的系统消息和临时观察。
 
 同一份日志还要交给训练管线。若把整个对话转成一段文本，模型发起的工具调用和工具返回之间的引用就会丢失。
-把辅助评估插进主轨迹则会混淆角色和计量。复盘工具与训练读者都需要还原 Journal，但关注的记录各有侧重。
+把辅助评估插进主轨迹则会混淆角色和计量。会话检查器（Inspector）和训练导出都从会话日志读取已提交的记录。
 
 ## 解决方案
 
+会话日志（Session Log）采用只追加、先写入再执行的方式，发起模型调用前提交 `request`，执行工具前提交助手消息，继续运行前逐条提交工具结果。Session 服务提供运行时的提交与读取接口。Transcript 是从已提交消息投影出的对话，训练轨迹按 run 整理这些消息、工具调用与用量。
+
 ```text
-                Journal v4
+                Session Log v4
             +------------------+
             | request -> blobs |
             | message / usage  |
@@ -29,7 +31,7 @@
            +----------+------------+
            |                       |
            v                       v
-       apps/inspect            nano_journal.py
+       apps/inspect            session_log.py
            |                       |
     request messages         per-run projection
            |                       |
@@ -41,11 +43,13 @@
     browser / JSON             verl preprocessing
 ```
 
-1. **恢复请求**。v4 Journal 的 `request` 按顺序引用消息 Blob。Inspect 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256，并支持旧的 v1、v2 `source-report-v1` 和 v3 记录。 [Inspect 解引用](../../apps/inspect/src/analyzer.ts#L295) · [Python 解析](../../bridges/python/nano_journal.py#L99)
-2. **定位分歧**。Inspect 把请求里的消息逐条作稳定 JSON 编码，对相邻请求求 UTF-8 共同前缀。它同时展示分歧字节位置、消息索引和可读片段。按角色核对比较的两条请求，可以区分主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L118)
-3. **保留工具对应关系**。Python 为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。默认导出面向主轨迹。 [训练轨迹导出](../../bridges/python/nano_journal.py#L526)
+1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256，并支持旧的 v1、v2 `source-report-v1` 和 v3 记录。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L295-L309) · [Python 版本识别](../../bridges/python/session_log.py#L115-L126) · [Python Blob 校验](../../bridges/python/session_log.py#L130-L140)
+2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对相邻请求求 UTF-8 共同前缀。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L118-L131) · [字节差异](../../apps/inspect/src/analyzer.ts#L144-L163) · [相邻请求对照](../../apps/inspect/src/analyzer.ts#L307-L309)
+3. **保留工具对应关系**。`export_trajectories` 基于会话日志为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。默认导出主轨迹，Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。 [ChatML 消息](../../bridges/python/session_log.py#L526-L552) · [训练轨迹组装](../../bridges/python/session_log.py#L582-L634) · [辅助调用](../../bridges/python/session_log.py#L635-L649)
 
-`prefixReuseRatio` 的分母是上一请求的编码字节数。API 命中率的分母是已知的未缓存输入、缓存读取、缓存写入 token 之和。两者可并排看，前者定位本地记录的分歧，后者度量后端报告的读取命中。 [缓存曲线口径](../../apps/inspect/src/analyzer.ts#L227)
+`prefixReuseRatio` 的分母是上一请求的编码字节数。API 命中率的分母是已知的未缓存输入、缓存读取、缓存写入 token 之和。两者可并排看，前者定位本地记录的分歧，后者度量后端报告的读取命中。 [前缀复用率](../../apps/inspect/src/analyzer.ts#L144-L163) · [命中率公式](../../apps/inspect/src/analyzer.ts#L227-L230) · [曲线数据](../../apps/inspect/src/analyzer.ts#L274-L282)
+
+模型运行时也能按需读取旧记录。`packs/ecosystem/src/long-context.ts` 的 `contextSearchPlugin` 注册只读的 `search_context`，以关键词、正则或分段读会话日志和文本工件。工具限制每页扫描项数、返回字节数和分段深度，会话翻页沿用 `snapshot_end`。论文中的 Recursive Language Models（RLM）让模型在外部环境中检查上下文并递归调用语言模型。本仓库的检索接口提供有界读取。 [检索定义](../../packs/ecosystem/src/long-context.ts#L275-L304) · [分页实现](../../packs/ecosystem/src/long-context.ts#L331-L360)
 
 ## 源码拆解
 
@@ -85,11 +89,11 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
 结果同时带有 `status`、`outcome`、用量和工具调用清单。辅助调用根据选项单独挂在 `auxiliary`，里面可看到角色、请求消息、响应或错误。
 下游预处理可以按 run 状态与任务验收结果筛选，也可以依据 `tool_call_id` 检查一轮工具结果是否齐全。
 
-[`bridges/python/nano_journal.py`](../../bridges/python/nano_journal.py#L625-L648)
+[`bridges/python/session_log.py`](../../bridges/python/session_log.py#L628-L651)
 
 ```python
         trajectory = {
-            "session_id": journal["header"]["sessionId"], "run_id": run_id,
+            "session_id": session_log["header"]["sessionId"], "run_id": run_id,
             "status": run["status"], "messages": messages,
             "tool_calls": [call for message in messages for call in message.get("tool_calls", [])],
             "usage": usage, "kv_cache_hit_ratio": totals["cache_read"] / input_total if input_total else None,
@@ -114,17 +118,17 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
     return trajectories
 ```
 
-`--verl` 输出的是 JSON 数组。接入训练前，由下游负责数据筛选、脱敏和目标 trainer 的数据格式转换。一个已结束的 run 可以包含失败的工具结果或未达成的任务目标。
+`--trajectories` 输出 JSON 数组，从每个 run 首个主请求的系统消息与已提交消息重建 ChatML 风格轨迹，适合离线分析或 SFT 预处理。它不包含逐请求尾部观察、工具声明或原始 rollout token ID；若要构建 verl 的 token-in/token-out `AgentLoopOutput`，需在 rollout 侧保留原始 token ID 与请求输入，不能仅靠对导出 JSON 重新分词还原。一个已结束的 run 仍可能含失败的工具结果或未达成的任务目标。旧选项 `--verl` 和 Python 函数名 `export_verl_trajectory` 作为兼容别名保留。 [导出参数](../../bridges/python/session_log.py#L654-L677)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
 | 机制 | Pi 本体 | Claude Code | nano-agent-smelter |
 | --- | --- | --- | --- |
-| 会话回看 | `id`、`parentId` 组成 JSONL 会话树，可沿分支回看 | 交互式 transcript viewer 可回看消息、工具与补充 | Inspect 从提交记录和 Blob 恢复请求，显示治理与预算等事件 |
+| 会话回看 | `id`、`parentId` 组成 JSONL 会话树，可沿分支回看 | 交互式 transcript viewer 可回看消息、工具与补充 | Inspector 从提交记录和 Blob 恢复请求，显示治理与预算等事件 |
 | 缓存与用量 | 会话记录保留助手消息的 token 与费用用量 | `/statusline` 提供缓存读写 token、命中与最近未命中原因 | 同一报告给出 API cache tokens、相邻请求首个字节分歧和片段 |
-| 输出形态 | `/export` 导出 HTML 或 JSONL | `/export` 导出当前会话的可读文本 | `nano_journal.py --verl` 为每个 run 导出带工具关联的结构化轨迹 |
+| 输出形态 | `/export` 导出 HTML 或 JSONL | `/export` 导出当前会话的可读文本 | `session_log.py --trajectories` 为每个 run 导出带工具关联的结构化轨迹 |
 
-会话树适合分支回看，状态栏适合实时检查计量。要追问某次请求从哪条消息起改变，可以沿 Journal 回到那一对请求，再把合适的 run 交给训练预处理。 [Pi 会话格式](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/session-format.md) · [Pi 斜杠命令](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/slash-commands.md) · [Claude Code 交互模式](https://code.claude.com/docs/en/interactive-mode) · [Claude Code 状态栏](https://code.claude.com/docs/en/statusline)
+会话树适合分支回看，状态栏适合实时检查计量。要追问某次请求从哪条消息起改变，可以沿会话日志回到那一对请求，再把合适的 run 交给训练预处理。 [Pi 会话格式](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/session-format.md) · [Pi 斜杠命令](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/slash-commands.md) · [Claude Code 交互模式](https://code.claude.com/docs/en/interactive-mode) · [Claude Code 状态栏](https://code.claude.com/docs/en/statusline)
 
 ## 动手试一试
 
@@ -134,7 +138,7 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
 node --test --test-name-pattern 'v3 比较追加|v4 前缀依据实际消息' apps/inspect/test/inspect.test.mjs
 ```
 
-用实际 Inspect CLI 检查仓库自带的两份离线日志。可用 `--json` 读报告，也可在启动时去掉 `--json`，将打印的回环地址粘贴到浏览器。
+用实际 Inspector CLI 检查仓库自带的两份离线日志。可用 `--json` 读报告，也可在启动时去掉 `--json`，将打印的回环地址粘贴到浏览器。
 
 ```sh
 node apps/inspect/dist/main.js benchmarks/01-prefix-cache-delivery/broken-prefix.jsonl --json
@@ -147,12 +151,12 @@ node apps/inspect/dist/main.js benchmarks/01-prefix-cache-delivery/stable-prefix
 
 ```sh
 mkdir -p tmp/learn-s12
-python3 bridges/python/nano_journal.py \
-  benchmarks/01-prefix-cache-delivery/stable-prefix.jsonl --verl > tmp/learn-s12/trajectory.json
+python3 bridges/python/session_log.py \
+  benchmarks/01-prefix-cache-delivery/stable-prefix.jsonl --trajectories > tmp/learn-s12/trajectory.json
 ```
 
 JSON 数组里有一个 `stable-prefix-run`，状态为 `completed`，包含一轮工具调用。核对 `messages` 里的工具调用 ID 与工具结果对应，再查看 `usage.totals`。其中 `cache_read` 为 `38656`，`kv_cache_hit_ratio` 约为 `0.7511`。整个练习只读公开样例。
 
-如已按[总纲接入真实模型](README.md#接真实模型生成一份自己的-journal)，把上述日志路径换成自己创建的 Journal。同一日志有两条请求时就能查看一组实际前缀差异。生成过工具调用的 run 也可用相同的 Python 命令导出。
+如已按[总纲接入真实模型](README.md#接真实模型生成一份自己的会话日志)，把上述日志路径换成自己创建的会话日志。同一日志有两条请求时就能查看一组实际前缀差异。生成过工具调用的 run 也可用相同的 Python 命令导出。
 
 [上一章 · 有界演化与 RSI](s11-bounded-evolution-and-rsi.md) · [返回课程总纲](README.md)

@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { join } from "node:path";
 import test from "node:test";
-import { DomainToken, LoopToken, SessionToken, ToolsToken, hooksPlugin, jsonlStorePlugin, loopPlugin,
+import { ExecutionEnvironmentToken, LoopToken, SessionToken, ToolsToken, hooksPlugin, jsonlStorePlugin, loopPlugin,
   serialExecutorPlugin, sessionPlugin, toolsPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, tempProject } from "@smelter/test-kit";
@@ -24,10 +24,10 @@ async function isolatedProject(t) {
 
 async function setup({ project, turns, plugin, name, output, resume = false, judge, limits }) {
   const fake = createFakeModel(turns, { limits });
-  const domain = { kind: "test", root: project.cwd };
+  const environment = { kind: "test", root: project.cwd };
   const app = await boot([
     jsonlStorePlugin(join(project.sessionsDir, "context.jsonl"), resume), sessionPlugin({ cwd: project.cwd }),
-    { name: "test-domain", requires: [], setup(ctx) { ctx.provide(DomainToken, domain); } },
+    { name: "test-environment", requires: [], setup(ctx) { ctx.provide(ExecutionEnvironmentToken, environment); } },
     fake.plugin, hooksPlugin(), toolsPlugin(), serialExecutorPlugin(), projectedContextPlugin(),
     ...(judge ? [{ name: "test-judge", requires: [], setup(ctx) { ctx.provide(JudgeToken, { judge }); } }] : []),
     recallToolResultPlugin(), plugin,
@@ -40,7 +40,7 @@ async function setup({ project, turns, plugin, name, output, resume = false, jud
     loopPlugin({ systemPrompt: "固定前缀", sources: [], plugins: [] }),
   ]);
   project.apps.push(app);
-  return { ...app, fake, domain, session: app.get(SessionToken), loop: app.get(LoopToken) };
+  return { ...app, fake, environment, session: app.get(SessionToken), loop: app.get(LoopToken) };
 }
 
 function result(messages, id) {
@@ -81,7 +81,7 @@ test("首次精简在模型调用前记录，并在重新打开会话后保留�
   assert.deepEqual(resumed.fake.calls[0].messages.slice(0, first.fake.calls[1].messages.length), first.fake.calls[1].messages);
   const recall = resumed.get(ToolsToken).get("recall_tool_result");
   assert.deepEqual(recall.effects, { readOnly: true, concurrencySafe: true });
-  const ctx = { cwd: project.cwd, signal: new AbortController().signal, domain: resumed.domain };
+  const ctx = { cwd: project.cwd, signal: new AbortController().signal, environment: resumed.environment };
   const recalled = await recall.execute({ toolCallId: id, startLine: 1, endLine: 4 }, ctx);
   assert.deepEqual(recalled.content, [output.content[0], { ...output.content[1], text: lines.slice(0, 3).join("") }]);
   assert.deepEqual(recalled.details, output.details);
@@ -129,7 +129,7 @@ test("冻结链接在重开会话与复用工具调用 ID 后仍能召回原文�
   assert.equal(page.content[0].provenance.taint, "external");
 
   const recall = resumed.get(ToolsToken).get("recall_tool_result");
-  const ctx = { cwd: project.cwd, signal: new AbortController().signal, domain: resumed.domain };
+  const ctx = { cwd: project.cwd, signal: new AbortController().signal, environment: resumed.environment };
   const tail = await recall.execute({ ...originalLink, char_offset: offset }, ctx);
   assert.deepEqual({ content: tail.content, details: tail.details }, output(firstText.slice(offset)));
   assert.deepEqual((await recall.execute(secondLink, ctx)).content, output(secondText).content);
@@ -150,7 +150,7 @@ test("测试日志中省略通过明细，保留套件结构、失败、摘要�
   const evidence = "✔ parser (4ms)\r\nℹ tests 26\r\nℹ pass 25\r\nℹ fail 1\r\nstderr:\r\n✔ 原始标准错误数据 (1ms)\r\n";
   const output = { content: [{ type: "text", text: prefix + cases + evidence }], isError: true,
     details: { code: 1, signal: null, taint: ["tool-output"] } };
-  const { fake, loop, session, get, domain } = await setup({ project, name: "bash", output,
+  const { fake, loop, session, get, environment } = await setup({ project, name: "bash", output,
     plugin: testLogContextPlugin({ minBytes: 1 }), turns: [toolCall("bash", id), assistantReply()] });
   assert.equal((await loop.run("运行测试并说明结果", observe)).status, "completed");
   const raw = result(session.snapshot(), id);
@@ -163,7 +163,7 @@ test("测试日志中省略通过明细，保留套件结构、失败、摘要�
   assert.equal(projected.isError, true);
   const recall = get(ToolsToken).get("recall_tool_result");
   const recalled = await recall.execute({ toolCallId: id, startLine: 3, endLine: 29 },
-    { cwd: project.cwd, signal: new AbortController().signal, domain });
+    { cwd: project.cwd, signal: new AbortController().signal, environment });
   assert.equal(recalled.content[0].text, cases);
   assert.equal(recalled.isError, true);
 });

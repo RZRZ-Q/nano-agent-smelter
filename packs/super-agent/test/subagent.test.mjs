@@ -5,14 +5,14 @@ import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
 import {
-  BudgetLedgerToken, DomainToken, HooksToken, LoopToken, SessionToken, ToolsToken,
-  contextPlugin, hooksPlugin, loopPlugin, memoryStorePlugin, readAnyJournal,
+  BudgetLedgerToken, ExecutionEnvironmentToken, HooksToken, LoopToken, SessionToken, ToolsToken,
+  contextPlugin, hooksPlugin, loopPlugin, memoryStorePlugin, readSessionLog,
   serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { budgetLedgerPlugin, modelRegistryPlugin } from "@smelter/models";
 import { assistantReply, createFakeModel, createMockFetch, tempProject } from "@smelter/test-kit";
-import { createHostDomain, hostDomainPlugin } from "@smelter/tools";
+import { createHostEnvironment, hostEnvironmentPlugin } from "@smelter/tools";
 import { SubagentToken, subagentPlugin } from "../dist/subagent.js";
 
 const observer = { text() {}, notice() {} };
@@ -26,7 +26,7 @@ const events = session => session.records().filter(record => record.type === "pl
 
 async function harness(t, project, model, { options, install, maxRequests = 20 } = {}) {
   const app = await boot([
-    memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hostDomainPlugin({ root: project.cwd }),
+    memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hostEnvironmentPlugin({ root: project.cwd }),
     budgetLedgerPlugin({
       maxRequests, maxOutputTokens: limits.maxOutputTokens, maxUsd: 0,
       rateSource: "离线测试", verifiedAt: "2025-01-01", ratesByModel: { "offline:lead": rates, "offline:child": rates },
@@ -37,15 +37,15 @@ async function harness(t, project, model, { options, install, maxRequests = 20 }
   ]);
   t.after(() => app.close());
   return {
-    close: app.close, session: app.get(SessionToken), ledger: app.get(BudgetLedgerToken), domain: app.get(DomainToken),
+    close: app.close, session: app.get(SessionToken), ledger: app.get(BudgetLedgerToken), environment: app.get(ExecutionEnvironmentToken),
     loop: app.get(LoopToken), subagent: app.get(SubagentToken), tool: app.get(ToolsToken).get("spawn_subagent"),
   };
 }
 
 async function parentScope(runtime, signal = new AbortController().signal) {
-  const { session, ledger, domain } = runtime;
+  const { session, ledger, environment } = runtime;
   const { runId, rootTaskId } = await session.startRun({ runId: "parent-run", rootTaskId: "shared-root", kind: "task" });
-  return { sessionId: session.header.sessionId, runId, rootTaskId, signal, domain, ledger };
+  return { sessionId: session.header.sessionId, runId, rootTaskId, signal, environment, ledger };
 }
 
 function checkChild(messages, options, prompt, expectedTools) {
@@ -55,9 +55,9 @@ function checkChild(messages, options, prompt, expectedTools) {
   assert.doesNotMatch(messages[0].content, /父任务私有前缀/);
 }
 
-test("子任务角色限制工具并使用独立上下文、模型路由和 Journal", async t => {
+test("子任务角色限制工具并使用独立上下文、模型路由和会话日志", async t => {
   const project = await tempProject(t);
-  const worker = createHostDomain({ root: project.scratchDir });
+  const worker = createHostEnvironment({ root: project.scratchDir });
   const cleanup = [];
   const terminate = worker.terminateAll;
   worker.terminateAll = async function () {
@@ -69,7 +69,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
     assert.equal(this, worker);
     cleanup.push("dispose");
   };
-  const journalPath = role => join(project.sessionsDir, `${role}.jsonl`);
+  const sessionPath = role => join(project.sessionsDir, `${role}.jsonl`);
   const tool = (name, readOnly, execute) => ({
     schema: { name, description: "离线验证工具", parameters: { type: "object", additionalProperties: false } },
     effects: { readOnly }, execute,
@@ -93,7 +93,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
     },
     (messages, options) => {
       checkChild(messages, options, "实现任务", "write,worker_evidence");
-      assert.equal(options.scope.domain.root, project.scratchDir);
+      assert.equal(options.scope.environment.root, project.scratchDir);
       return toolTurn(
         toolCall("worker-write", "write", { path: "result.txt", content: "结果" }),
         toolCall("denied-write", "write", { path: "denied.txt", content: "待审批" }),
@@ -124,12 +124,12 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
   fake.service.group = { subagent: { provider: "fake", id: "child", role: "subagent" } };
   const runtime = await harness(t, project, fake.plugin, {
     options: {
-      journalPath: ({ role }) => journalPath(role),
+      sessionPath: ({ role }) => sessionPath(role),
       workerTools: ["write", tool("worker_evidence", false, async () => ({ content: [] }))],
-      workerDomain: () => worker,
-      verificationTools: [tool("verify_evidence", true, async (_, { domain, signal }) => {
-        await assert.rejects(domain.writeBytes("forbidden.txt", Buffer.from("禁止"), signal), /只读/);
-        await assert.rejects(domain.spawn({ command: "不存在的命令" }, signal), /只读/);
+      workerEnvironment: () => worker,
+      verificationTools: [tool("verify_evidence", true, async (_, { environment, signal }) => {
+        await assert.rejects(environment.writeBytes("forbidden.txt", Buffer.from("禁止"), signal), /只读/);
+        await assert.rejects(environment.spawn({ command: "不存在的命令" }, signal), /只读/);
         return { content: [] };
       })],
     },
@@ -141,7 +141,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
         ctx.defer(hooks.beforeTool(ctx.name, async ({ name, args, scope, callId, cwd }) => {
           if (name !== "write") return { allow: true };
           assert.equal(scope.sessionId, parent.header.sessionId);
-          assert.equal(scope.domain.root, project.scratchDir);
+          assert.equal(scope.environment.root, project.scratchDir);
           assert.equal(cwd, project.scratchDir);
           await parent.appendPluginEvent({
             owner: ctx.name, schemaVersion: "1", eventType: "write-intent", runId: scope.runId, payload: { callId },
@@ -176,7 +176,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
   assert.equal(decisions[1].payload.callId, `${audit[2].payload.childRunId}:worker-write`);
   for (const [index, role] of ["explorer", "worker", "verifier"].entries()) {
     const [start, end] = audit.slice(index * 2, index * 2 + 2);
-    const child = await readAnyJournal(journalPath(role));
+    const child = await readSessionLog(sessionPath(role));
     const childRun = child.records.find(record => record.type === "run-start");
     assert.equal(child.header.parentSessionId, runtime.session.header.sessionId);
     assert.notEqual(child.header.sessionId, runtime.session.header.sessionId);
@@ -195,7 +195,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和 Jour
     assert.equal(end.payload.turns, 2);
     assert.equal(end.payload.summary, ["探索结果", "实现结果", "验证结果"][index]);
     assert.doesNotMatch(JSON.stringify(child.records), /父任务私有目标|父任务私有前缀/);
-    await assert.rejects(readFile(`${journalPath(role)}.lock`), { code: "ENOENT" });
+    await assert.rejects(readFile(`${sessionPath(role)}.lock`), { code: "ENOENT" });
   }
 });
 
@@ -238,7 +238,7 @@ test("父任务与并行子任务共用模型预算预留与超额冻结", { tim
     await routes.get("offline-lead").entered.promise;
     const { runId } = runtime.session.records().findLast(record => record.type === "run-start");
     const scope = {
-      sessionId: runtime.session.header.sessionId, runId, rootTaskId, signal, domain: runtime.domain, ledger: runtime.ledger,
+      sessionId: runtime.session.header.sessionId, runId, rootTaskId, signal, environment: runtime.environment, ledger: runtime.ledger,
     };
     run = prompt => runtime.subagent.run({ role: "explorer", prompt }, scope);
     child = run("并行子模型请求");
@@ -273,7 +273,7 @@ test("父任务与并行子任务共用模型预算预留与超额冻结", { tim
   mock.assertExhausted();
 });
 
-test("父任务取消会等待子任务结束和独占执行域释放", { timeout: 5_000 }, async t => {
+test("父任务取消会等待子任务结束和独占执行环境释放", { timeout: 5_000 }, async t => {
   const project = await tempProject(t);
   const controller = new AbortController();
   const active = Promise.withResolvers();
@@ -287,21 +287,21 @@ test("父任务取消会等待子任务结束和独占执行域释放", { timeou
   }]);
   const runtime = await harness(t, project, fake.plugin, {
     options: {
-      workerDomain() {
-        const domain = createHostDomain({ root: project.scratchDir });
-        const terminate = domain.terminateAll;
-        domain.terminateAll = async function () {
-          assert.equal(this, domain);
+      workerEnvironment() {
+        const environment = createHostEnvironment({ root: project.scratchDir });
+        const terminate = environment.terminateAll;
+        environment.terminateAll = async function () {
+          assert.equal(this, environment);
           await terminate.call(this);
           cleanup.push("terminateAll");
         };
-        domain.dispose = async function () {
-          assert.equal(this, domain);
+        environment.dispose = async function () {
+          assert.equal(this, environment);
           disposeStarted.resolve();
           await dispose.promise;
           cleanup.push("dispose");
         };
-        return domain;
+        return environment;
       },
     },
   });
@@ -343,8 +343,8 @@ test("子任务超时独立停止并记录 time_limit", { timeout: 2_000 }, asyn
   const runtime = await harness(t, project, fake.plugin, {
     options: {
       timeoutMs: 100,
-      workerDomain: () => ({
-        ...createHostDomain({ root: project.scratchDir }),
+      workerEnvironment: () => ({
+        ...createHostEnvironment({ root: project.scratchDir }),
         async terminateAll() { cleanup.push("terminateAll"); },
         async dispose() { cleanup.push("dispose"); },
       }),
@@ -360,15 +360,15 @@ test("子任务超时独立停止并记录 time_limit", { timeout: 2_000 }, asyn
   assert.deepEqual(cleanup, ["terminateAll", "dispose"]);
 });
 
-test("子应用启动失败时回滚独占执行域", async t => {
+test("子应用启动失败时回滚独占执行环境", async t => {
   const project = await tempProject(t);
   const cleanup = [];
-  const domain = {
-    ...createHostDomain({ root: project.scratchDir }),
+  const environment = {
+    ...createHostEnvironment({ root: project.scratchDir }),
     async terminateAll() { cleanup.push("terminateAll"); },
   };
   const owned = {
-    domain,
+    environment,
     async dispose() {
       assert.equal(this, owned);
       cleanup.push("dispose");
@@ -376,7 +376,7 @@ test("子应用启动失败时回滚独占执行域", async t => {
   };
   const fake = createFakeModel([]);
   const runtime = await harness(t, project, fake.plugin, {
-    options: { workerDomain: async () => owned, workerTools: ["read", "read"] },
+    options: { workerEnvironment: async () => owned, workerTools: ["read", "read"] },
   });
   const scope = await parentScope(runtime);
   const result = await runtime.subagent.run({ role: "worker", prompt: "重复安装工具" }, scope);
@@ -387,7 +387,7 @@ test("子应用启动失败时回滚独占执行域", async t => {
   assert.deepEqual(events(runtime.session).map(record => record.eventType), ["subagent-start", "subagent-end"]);
 });
 
-test("关闭父应用会取消所有直接子任务并等待父 Journal 写完", { timeout: 5_000 }, async t => {
+test("关闭父应用会取消所有直接子任务并等待父会话日志写完", { timeout: 5_000 }, async t => {
   const project = await tempProject(t);
   const ready = Promise.withResolvers();
   const signals = [];
@@ -398,7 +398,7 @@ test("关闭父应用会取消所有直接子任务并等待父 Journal 写完",
     signal.throwIfAborted();
   };
   const runtime = await harness(t, project, createFakeModel([waiting, waiting]).plugin);
-  const terminateParent = t.mock.method(runtime.domain, "terminateAll");
+  const terminateParent = t.mock.method(runtime.environment, "terminateAll");
   const pending = { worker: Promise.withResolvers(), verifier: Promise.withResolvers() };
   const ending = Promise.withResolvers();
   const append = runtime.session.appendPluginEvent;
@@ -412,7 +412,7 @@ test("关闭父应用会取消所有直接子任务并等待父 Journal 写完",
   });
   const caller = new AbortController();
   const scope = await parentScope(runtime, caller.signal);
-  const worker = runtime.subagent.run({ role: "worker", prompt: "使用共享执行域" }, scope);
+  const worker = runtime.subagent.run({ role: "worker", prompt: "使用共享执行环境" }, scope);
   const verifier = runtime.subagent.run({ role: "verifier", prompt: "独立验证" }, scope);
   let closed;
   try {

@@ -3,7 +3,7 @@ import { homedir, hostname } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { composeApp, parseArgs, resolveModelConfig, type CliConfig, type CommandContext } from "@smelter/cli";
 import {
-  CommandsToken, LoopToken, SessionToken, inspectLock, listSessionFiles, managedSessionDirectory, readAnyJournal,
+  CommandsToken, LoopToken, SessionToken, inspectLock, listSessionFiles, managedSessionDirectory, readSessionLog,
   type ApprovalCheckpoint, type ConversationMessage, type LockDiagnostic, type LoopRunOptions,
   type Observer, type RunResult, type SessionHeaderV4, type SupplementRecord,
 } from "@smelter/core";
@@ -22,8 +22,8 @@ export type SessionEvent =
   | { type: "supplement"; supplement: SupplementRecord };
 
 export type SessionConfig = Partial<Pick<CliConfig,
-  "cwd" | "provider" | "baseUrl" | "model" | "apiKeyEnv" | "thinking" | "budget" | "review" |
-  "system" | "memory" | "skills" | "loadIdentity" | "maxTurns" | "maxContextTokens" | "maxOutputTokens"
+  "cwd" | "provider" | "baseUrl" | "model" | "apiKeyEnv" | "thinking" | "budget" | "approval" | "review" |
+  "system" | "memory" | "skills" | "loadIdentity" | "maxRequests" | "maxTurns" | "maxContextTokens" | "maxOutputTokens"
 >>;
 
 export interface SessionPoolOptions {
@@ -32,7 +32,7 @@ export interface SessionPoolOptions {
   config?: SessionConfig;
   env?: NodeJS.ProcessEnv;
   idleTimeoutMs?: number;
-  /** 用传入的日志路径装配 Store。新会话提交配置后，Store 通过已打开的文件继续写入。 */
+  /** 用传入的会话日志路径装配 Store。新会话提交配置后，Store 通过已打开的文件继续写入。 */
   createSessionApp?(sessionId: string, sessionFile: string, signal: AbortSignal): Awaitable<App>;
   onEvent?(sessionId: string, event: SessionEvent): Awaitable<void>;
 }
@@ -51,6 +51,7 @@ export type SessionMessageResult =
 export type SessionApprovalResult = ApprovalResolution & { text: string };
 
 export interface GatewaySessionSnapshot {
+  /** Gateway 路由使用的会话 ID，对应 .jsonl 文件名。header.sessionId 由会话日志单独生成。 */
   sessionId: string;
   active: boolean;
   running: boolean;
@@ -98,8 +99,8 @@ interface ManagedSession {
 }
 
 const sessionIdPattern = /^[A-Za-z0-9_.-]{1,128}$/;
-const journalSuffix = ".jsonl";
-const lockSuffix = `${journalSuffix}.lock`;
+const sessionSuffix = ".jsonl";
+const lockSuffix = `${sessionSuffix}.lock`;
 const errorCode = (error: unknown) => (error as NodeJS.ErrnoException).code;
 
 export function validateSessionId(sessionId: string): string {
@@ -126,7 +127,7 @@ function approvalText(result: ApprovalResolution): string {
   }
 }
 
-async function journalExists(path: string): Promise<boolean> {
+async function sessionLogExists(path: string): Promise<boolean> {
   const info = await lstat(path).catch((error: unknown) => {
     if (errorCode(error) !== "ENOENT") throw error;
   });
@@ -141,7 +142,7 @@ function rejectLocked(lock: LockDiagnostic): never {
   throw new SessionPoolError("locked", 409, lock.stale ? "会话留有过期写锁" : "会话已加锁");
 }
 
-async function createJournalApp(path: string, launch: (stagingPath: string) => Promise<App>): Promise<App> {
+async function createSessionLogApp(path: string, launch: (stagingPath: string) => Promise<App>): Promise<App> {
   const lockPath = `${path}.lock`;
   const lock = await open(lockPath, "wx", 0o600);
   let directory: string | undefined;
@@ -162,12 +163,12 @@ async function createJournalApp(path: string, launch: (stagingPath: string) => P
 
   try {
     await lock.writeFile(`${JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: new Date().toISOString() })}\n`);
-    if (await journalExists(path)) throw new SessionPoolError("busy", 409, "会话已创建，请重试");
+    if (await sessionLogExists(path)) throw new SessionPoolError("busy", 409, "会话已创建，请重试");
     directory = await mkdtemp(join(dirname(path), ".gateway-"));
     const stagingPath = join(directory, basename(path));
     const publish = async () => {
       // 持有正式日志的写锁，独占发布已提交文件。原 Store 继续向同一个已打开的文件追加。
-      if (!await journalExists(stagingPath)) throw new Error("会话启动后缺少暂存日志");
+      if (!await sessionLogExists(stagingPath)) throw new Error("会话启动后缺少暂存日志");
       await link(stagingPath, path);
       preserveStaging = false;
       await unlink(stagingPath);
@@ -185,9 +186,9 @@ async function createJournalApp(path: string, launch: (stagingPath: string) => P
           if (errorCode(cause) !== "ENOENT") throw cause;
         });
         if (info && !info.isFile()) throw new Error("暂存会话日志必须是普通文件");
-        const journal = info?.size ? await readAnyJournal(stagingPath) : undefined;
-        if (journal?.records.some(({ type }) => type === "configuration")) await publish();
-        else if (!journal || journal.records.length === 1) preserveStaging = false;
+        const sessionLog = info?.size ? await readSessionLog(stagingPath) : undefined;
+        if (sessionLog?.records.some(({ type }) => type === "configuration")) await publish();
+        else if (!sessionLog || sessionLog.records.length === 1) preserveStaging = false;
       } catch (cause) {
         throw new AggregateError([error, cause], "会话启动失败，检查或发布暂存日志也失败", { cause: error });
       }
@@ -322,19 +323,19 @@ export class SessionPool {
     const location = await this.sessionDirectory();
     if (!location) throw new SessionPoolError("not-found", 404, "未找到会话");
     const { cwd, directory } = location;
-    const path = resolve(directory, `${sessionId}${journalSuffix}`);
+    const path = resolve(directory, `${sessionId}${sessionSuffix}`);
     const lock = await inspectLock(path);
     if (lock && !lock.stale) rejectLocked(lock);
-    if (!await journalExists(path)) {
+    if (!await sessionLogExists(path)) {
       if (lock) rejectLocked(lock);
       throw new SessionPoolError("not-found", 404, "未找到会话");
     }
     try {
-      const journal = await readAnyJournal(path);
-      if (journal.isLegacy || journal.header.cwd !== cwd || !journal.records.some(({ type }) => type === "configuration")) {
+      const sessionLog = await readSessionLog(path);
+      if (sessionLog.isLegacy || sessionLog.header.cwd !== cwd || !sessionLog.records.some(({ type }) => type === "configuration")) {
         throw new Error("会话版本、工作目录或配置不匹配");
       }
-      const { header, records } = journal;
+      const { header, records } = sessionLog;
       return {
         sessionId, active: false, running: false, header,
         messages: records.flatMap((record) => record.type === "message" ? [record.message] : []),
@@ -361,7 +362,7 @@ export class SessionPool {
       return { active: live !== undefined, running: live?.running !== undefined };
     };
     const corrupt = async (path: string, message: string) => {
-      const sessionId = basename(path, journalSuffix);
+      const sessionId = basename(path, sessionSuffix);
       try {
         const lock = await inspectLock(path);
         items.set(sessionId, { sessionId, path, message, status: "corrupt", ...liveState(sessionId), lock });
@@ -371,7 +372,7 @@ export class SessionPool {
       }
     };
     for (const entry of entries) {
-      const sessionId = basename(entry.path, journalSuffix);
+      const sessionId = basename(entry.path, sessionSuffix);
       const common = { sessionId, path: entry.path, ...liveState(sessionId) };
       if (entry.status === "ready") {
         items.set(sessionId, { ...common, status: common.active ? "active" : "history" });
@@ -388,7 +389,7 @@ export class SessionPool {
     for (const name of names.filter((name) => name.endsWith(lockSuffix))) {
       const sessionId = basename(name, lockSuffix);
       if (items.has(sessionId)) continue;
-      const path = resolve(directory, `${sessionId}${journalSuffix}`);
+      const path = resolve(directory, `${sessionId}${sessionSuffix}`);
       try {
         const lock = await inspectLock(path);
         if (lock) items.set(sessionId, { sessionId, path, status: lock.stale ? "stale" : "initializing", ...liveState(sessionId), lock });
@@ -399,7 +400,7 @@ export class SessionPool {
     for (const [sessionId, live] of this.entries) {
       if (items.has(sessionId)) continue;
       items.set(sessionId, {
-        sessionId, path: resolve(directory, `${sessionId}${journalSuffix}`), ...liveState(sessionId),
+        sessionId, path: resolve(directory, `${sessionId}${sessionSuffix}`), ...liveState(sessionId),
         status: live.app ? "active" : "initializing",
       });
     }
@@ -509,10 +510,10 @@ export class SessionPool {
     const location = await this.sessionDirectory() ?? (entry.allowCreate ? await this.sessionDirectory(true) : undefined);
     if (!location) throw new SessionPoolError("not-found", 404, "未找到会话");
     const { cwd, directory } = location;
-    const path = resolve(directory, `${sessionId}${journalSuffix}`);
+    const path = resolve(directory, `${sessionId}${sessionSuffix}`);
     const lock = await inspectLock(path);
     if (lock) rejectLocked(lock);
-    const resume = await journalExists(path);
+    const resume = await sessionLogExists(path);
     if (!resume && !entry.allowCreate) throw new SessionPoolError("not-found", 404, "未找到会话");
     const { signal } = this.shutdown;
     signal.throwIfAborted();
@@ -523,11 +524,12 @@ export class SessionPool {
           signal.throwIfAborted();
           return factory.call(this.options, sessionId, file, signal);
         };
-        return resume ? await launch(path) : await createJournalApp(path, launch);
+        return resume ? await launch(path) : await createSessionLogApp(path, launch);
       }
       const env = this.options.env ?? process.env;
       const config: CliConfig = {
-        ...parseArgs([]), review: "checkpoint", ...this.options.config, cwd,
+        ...parseArgs([]), ...this.options.config, cwd,
+        approval: this.options.config?.approval ?? this.options.config?.review ?? "checkpoint",
         continue: false, plugins: [], replacements: [],
         resume: resume ? path : undefined,
         provider: this.options.config?.provider ?? (env.SMELTER_PROVIDER === undefined ? "vllm" : undefined),
@@ -545,7 +547,7 @@ export class SessionPool {
       const launch = (session?: string) => composeApp({ ...config, session }, {
         env, signal, plugins: [approvalWorkflowPlugin(), memoryHygienePlugin()],
       });
-      return resume ? await launch() : await createJournalApp(path, launch);
+      return resume ? await launch() : await createSessionLogApp(path, launch);
     } catch (error) {
       const competingLock = await inspectLock(path);
       if (competingLock) rejectLocked(competingLock);

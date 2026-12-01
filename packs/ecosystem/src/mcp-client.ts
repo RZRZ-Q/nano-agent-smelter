@@ -32,7 +32,7 @@ export interface McpClientOptions {
   servers: readonly McpServerConfig[];
   discovery?: "eager" | "deferred";
   artifactsDir?: string;
-  /** 通过执行域写入已有的工作区相对目录。 */
+  /** 通过执行环境写入已有的工作区相对目录。 */
   workspaceArtifactsDir?: string;
 }
 
@@ -49,7 +49,7 @@ export interface McpConnection {
   close(): Promise<void>;
 }
 
-export const McpClientToken = token<{ readonly servers: readonly string[] }>("McpClient");
+export const McpServerNamesToken = token<{ readonly servers: readonly string[] }>("McpServerNames");
 
 const protocol = "2025-11-25";
 const protocols = new Set([protocol, "2025-06-18", "2025-03-26", "2024-11-05"]);
@@ -524,12 +524,12 @@ async function toolOutput(result: JsonObject, content: ContentBlock[], context: 
   context.signal.throwIfAborted();
   const filename = `mcp-${randomUUID()}.json`;
   let ref: string;
-  if (workspaceArtifactsDir !== undefined && typeof context.domain.writeBytes === "function") {
-    ref = await context.domain.resolvePath(join(workspaceArtifactsDir, filename));
-    await context.domain.writeBytes(ref, bytes, context.signal);
+  if (workspaceArtifactsDir !== undefined && typeof context.environment.writeBytes === "function") {
+    ref = await context.environment.resolvePath(join(workspaceArtifactsDir, filename));
+    await context.environment.writeBytes(ref, bytes, context.signal);
     context.signal.throwIfAborted();
   } else {
-    let directory = artifactsDir === undefined ? context.domain.artifactsDir : resolve(context.cwd, artifactsDir);
+    let directory = artifactsDir === undefined ? context.environment.artifactsDir : resolve(context.cwd, artifactsDir);
     if (directory === undefined) {
       const sessionDirectory = await managedSessionDirectory(context.cwd);
       directory = join(sessionDirectory.directory, "artifacts", createHash("sha256").update(context.scope.sessionId).digest("hex"));
@@ -587,7 +587,7 @@ export function mcpClientPlugin(options: McpClientOptions): Plugin {
         connections.set(server.name, connection);
         ctx.defer(() => connection.close());
       }
-      ctx.provide(McpClientToken, { servers: Object.freeze([...connections.keys()]) });
+      ctx.provide(McpServerNamesToken, { servers: Object.freeze([...connections.keys()]) });
       const registry = ctx.get(ToolsToken);
       const connectionFor = (name: string) => {
         const connection = connections.get(name);

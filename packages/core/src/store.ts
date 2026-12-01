@@ -3,11 +3,11 @@ import { open, realpath, unlink, type FileHandle } from "node:fs/promises";
 import { hostname } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { Plugin } from "@smelter/kernel";
-import { StoreToken, type JournalRecord, type Store } from "./contracts.js";
-import { parseJournalV4 } from "./journal.js";
-import { decodeJournal } from "./legacy-reader.js";
+import { StoreToken, type SessionRecord, type Store } from "./contracts.js";
+import { parseSessionLogV4 } from "./session-log.js";
+import { decodeSessionLog } from "./session-log-reader.js";
 
-export function memoryStorePlugin(initial: readonly JournalRecord[] = []): Plugin {
+export function memoryStorePlugin(initial: readonly SessionRecord[] = []): Plugin {
   return {
     name: "store-memory",
     requires: [],
@@ -66,7 +66,7 @@ export async function inspectLock(filePath: string): Promise<LockDiagnostic | un
     const bytes = await lock.readFile();
     let metadata: unknown;
     try {
-      metadata = JSON.parse(decodeJournal(bytes, path));
+      metadata = JSON.parse(decodeSessionLog(bytes, path));
     } catch {
       // 创建独占锁和写入锁元数据之间，其他进程可见一个空文件。
       return diagnostic;
@@ -132,7 +132,7 @@ export function jsonlStorePlugin(path: string, resume = false, options: JsonlSto
         if (info.nlink > 1) throw new Error("会话存在多个硬链接，无法保证写锁唯一");
         // 即使回滚失败，load 也只读取最后一次成功提交的字节前缀。
         let committedBytes = info.size;
-        async function readCommitted(): Promise<JournalRecord[]> {
+        async function readCommitted(): Promise<SessionRecord[]> {
           if (committedBytes === 0 && !resume) return [];
           const bytes = Buffer.allocUnsafe(committedBytes);
           let offset = 0;
@@ -141,7 +141,7 @@ export function jsonlStorePlugin(path: string, resume = false, options: JsonlSto
             if (bytesRead === 0) throw new Error(`会话 ${filePath} 的已提交内容被截断`);
             offset += bytesRead;
           }
-          return parseJournalV4(decodeJournal(bytes, filePath), filePath);
+          return parseSessionLogV4(decodeSessionLog(bytes, filePath), filePath);
         }
         if (resume) await readCommitted();
 

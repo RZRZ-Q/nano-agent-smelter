@@ -1,4 +1,4 @@
-import type { AssistantMessage, BudgetLedgerState, BudgetPolicy, JournalRecord, ModelRole, RequestRecord } from "@smelter/core";
+import type { AssistantMessage, BudgetLedgerState, BudgetPolicy, SessionRecord, ModelRole, RequestRecord } from "@smelter/core";
 import { replayBudgetState } from "./budget.js";
 
 const tokenKeys = ["input", "output", "cacheRead", "cacheWrite"] as const;
@@ -50,7 +50,7 @@ function requestId(runId: string, callId: string): string {
   return JSON.stringify([runId, callId]);
 }
 
-export function summarizeUsage(records: readonly JournalRecord[]): UsageSummary {
+export function summarizeUsage(records: readonly SessionRecord[]): UsageSummary {
   const roles = {
     lead: emptyRoleUsage(),
     subagent: emptyRoleUsage(),

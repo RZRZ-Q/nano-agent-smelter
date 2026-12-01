@@ -4,11 +4,11 @@ import { lstat, mkdir, mkdtemp, open, realpath, rmdir } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "node:path";
 import { promisify } from "node:util";
-import { DomainToken, type ExecutionDomain } from "@smelter/core";
+import { ExecutionEnvironmentToken, type ExecutionEnvironment } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
-import { createHostDomain } from "@smelter/tools";
+import { createHostEnvironment } from "@smelter/tools";
 
-export interface GitWorktreeDomainOptions {
+export interface GitWorktreeEnvironmentOptions {
   repoRoot: string;
   baseRef?: string;
   /** 相对于 repoRoot，目标目录须尚未创建。 */
@@ -20,7 +20,7 @@ export interface GitWorktreeDomainOptions {
   env?: Record<string, string>;
 }
 
-export interface GitWorktreeDomain extends ExecutionDomain {
+export interface GitWorktreeEnvironment extends ExecutionEnvironment {
   readonly worktreePath: string;
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
   dispose(): Promise<void>;
@@ -37,7 +37,7 @@ function missing(error: unknown): boolean {
   return (error as NodeJS.ErrnoException).code === "ENOENT";
 }
 
-export async function createGitWorktreeDomain(options: GitWorktreeDomainOptions): Promise<GitWorktreeDomain> {
+export async function createGitWorktreeEnvironment(options: GitWorktreeEnvironmentOptions): Promise<GitWorktreeEnvironment> {
   const repoRoot = await realpath(options.repoRoot);
   const env = Object.fromEntries(Object.entries(options.env ?? process.env)
     .filter((entry): entry is [string, string] => entry[1] !== undefined));
@@ -109,7 +109,7 @@ export async function createGitWorktreeDomain(options: GitWorktreeDomainOptions)
   let disposeTask: Promise<void> | undefined;
   try {
     const artifactsPath = options.artifactsDir === undefined ? undefined : lexicalPath(options.artifactsDir);
-    const host = createHostDomain({
+    const host = createHostEnvironment({
       root: worktreePath, defaultTimeoutMs: options.defaultTimeoutMs, captureLimitBytes: options.captureLimitBytes,
     });
     await git("worktree", "add", "--detach", "--", worktreePath, commit);
@@ -245,13 +245,13 @@ export async function createGitWorktreeDomain(options: GitWorktreeDomainOptions)
       },
       terminateAll: host.terminateAll,
       dispose() {
-        closing.abort(new Error("Worktree 执行域正在关闭或已关闭"));
+        closing.abort(new Error("Worktree 执行环境正在关闭或已关闭"));
         return (disposeTask ??= (async () => {
           // 停在 yield 的迭代器不会自行观察中止，调用 return 以立即回收其句柄。
           const closed = await Promise.allSettled([host.terminateAll(), ...[...activeReads].map(chunks => chunks.return())]);
           await Promise.allSettled(pendingFiles);
           const failures = closed.flatMap(result => result.status === "rejected" ? [result.reason] : []);
-          if (failures.length) throw new AggregateError(failures, "Worktree 执行域关闭失败");
+          if (failures.length) throw new AggregateError(failures, "Worktree 执行环境关闭失败");
           await removeWorktree();
         })().catch((error: unknown) => {
           disposeTask = undefined;
@@ -269,14 +269,14 @@ export async function createGitWorktreeDomain(options: GitWorktreeDomainOptions)
   }
 }
 
-export function gitWorktreeDomainPlugin(options: GitWorktreeDomainOptions): Plugin {
+export function worktreeEnvironmentPlugin(options: GitWorktreeEnvironmentOptions): Plugin {
   return {
-    name: "git-worktree-domain",
+    name: "worktree-environment",
     requires: [],
     async setup(ctx) {
-      const domain = await createGitWorktreeDomain(options);
-      ctx.defer(domain.dispose);
-      ctx.provide(DomainToken, domain);
+      const environment = await createGitWorktreeEnvironment(options);
+      ctx.defer(environment.dispose);
+      ctx.provide(ExecutionEnvironmentToken, environment);
     },
   };
 }

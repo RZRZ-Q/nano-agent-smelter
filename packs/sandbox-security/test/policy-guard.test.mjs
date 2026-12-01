@@ -5,17 +5,17 @@ import { test } from "node:test";
 import { ExecutorToken, HooksToken, hooksPlugin, serialExecutorPlugin, toolsPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
-import { createHostDomain, writePlugin } from "@smelter/tools";
+import { createHostEnvironment, writePlugin } from "@smelter/tools";
 import { policyGuardPlugin } from "../dist/policy-guard.js";
 
-function runScope(domain) {
-  return { domain, signal: new AbortController().signal, rootTaskId: "task", sessionId: "session", runId: "run" };
+function runScope(environment) {
+  return { environment, signal: new AbortController().signal, rootTaskId: "task", sessionId: "session", runId: "run" };
 }
 
-async function checkTool(t, cwd, policy, domain = createHostDomain({ root: cwd })) {
+async function checkTool(t, cwd, policy, environment = createHostEnvironment({ root: cwd })) {
   const app = await boot([hooksPlugin(), policyGuardPlugin(policy)]);
   t.after(() => app.close());
-  const scope = runScope(domain);
+  const scope = runScope(environment);
   return (name, args = {}) => app.get(HooksToken).checkTool({
     name, args, cwd, callId: "call", scope, signal: scope.signal,
   });
@@ -67,10 +67,10 @@ test("写入规则限制目录并拒绝目标及父路径上的符号链接", as
   const linkedRoot = await checkTool(t, cwd, { allowWriteRoots: ["inside-link"] });
   assert.equal((await linkedRoot("write", { path: "allowed/existing.txt" })).decision, "deny");
 
-  const domain = createHostDomain({ root: cwd });
-  const worktree = await checkTool(t, cwd, { allowWriteRoots: ["allowed"] }, { ...domain, kind: "git-worktree" });
+  const environment = createHostEnvironment({ root: cwd });
+  const worktree = await checkTool(t, cwd, { allowWriteRoots: ["allowed"] }, { ...environment, kind: "git-worktree" });
   assert.equal((await worktree("write", { path: "allowed/new.txt" })).decision, "allow");
-  const docker = await checkTool(t, cwd, { allowWriteRoots: ["allowed"] }, { ...domain, kind: "docker" });
+  const docker = await checkTool(t, cwd, { allowWriteRoots: ["allowed"] }, { ...environment, kind: "docker" });
   assert.equal((await docker("write", { path: "allowed/new.txt" })).decision, "deny");
 });
 
@@ -89,7 +89,7 @@ test("命令正则在每次调用中独立匹配，命中时优先于审批", as
 
 test("审批断点绑定规范化策略哈希，策略变更后重新挂起", async t => {
   const { cwd } = await tempProject(t);
-  const scope = runScope(createHostDomain({ root: cwd }));
+  const scope = runScope(createHostEnvironment({ root: cwd }));
   const calls = [{
     type: "toolCall", id: "write-call", name: "write", arguments: { path: "reviewed.txt", content: "approved" },
   }];

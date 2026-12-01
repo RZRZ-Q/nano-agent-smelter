@@ -1,10 +1,10 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
 import {
-  decodeJournal, estimateTokens, parseAnyJournal, projectContext, resolveRequestMessages,
-  type AnyJournal, type AssistantMessage, type BlobRecord, type BudgetCallKey, type BudgetPolicy,
-  type CheckpointRecord, type CompactionRecord, type ConversationMessage, type JournalRecord,
-  type LegacyJournal, type Message, type ModelRole, type PluginEventRecord, type RequestRecord,
+  decodeSessionLog, estimateTokens, parseSessionLog, projectContext, resolveRequestMessages,
+  type SessionLog, type AssistantMessage, type BlobRecord, type BudgetCallKey, type BudgetPolicy,
+  type CheckpointRecord, type CompactionRecord, type ConversationMessage, type SessionRecord,
+  type LegacySessionLog, type Message, type ModelRole, type PluginEventRecord, type RequestRecord,
   type RunResult, type RunSummary, type TokenUsage, type ToolResultMessage,
 } from "@smelter/core";
 import { summarizeUsage, type UsageSummary } from "@smelter/models";
@@ -74,7 +74,7 @@ type EvolutionEvent = Pick<PluginEventRecord, "eventType" | "payload" | "runId">
 export interface InspectReport {
   meta: {
     source: string;
-    version: AnyJournal["version"];
+    version: SessionLog["version"];
     profile?: "source-report-v1";
     isLegacy: boolean;
     sessionId: string;
@@ -166,14 +166,14 @@ interface LegacyRequestRef { runId: string; index: number }
 const legacyCallId = ({ runId, index }: LegacyRequestRef) => JSON.stringify([runId, index]);
 
 // 旧版记录由核心校验后，转换计量和投影所需字段，保留原始记录顺序。
-function adaptLegacy(journal: LegacyJournal): (JournalRecord | undefined)[] {
-  const { sessionId } = journal.header;
+function adaptLegacy(sessionLog: LegacySessionLog): (SessionRecord | undefined)[] {
+  const { sessionId } = sessionLog.header;
   const requests = new Map<string, RequestRecord>();
   let modelKey = "";
-  return journal.records.map((record, recordIndex) => {
+  return sessionLog.records.map((record, recordIndex) => {
     switch (record.type) {
       case "configuration": {
-        const configuration = record as unknown as Extract<JournalRecord, { type: "configuration" }>;
+        const configuration = record as unknown as Extract<SessionRecord, { type: "configuration" }>;
         const policy = record.taskBudget as (Omit<BudgetPolicy, "ratesByModel"> & { rates: BudgetPolicy["ratesByModel"][string] }) | undefined;
         modelKey = `${configuration.model.provider}/${configuration.model.id}`;
         return {
@@ -230,20 +230,20 @@ function hitRatio(input: number, cacheRead: number, cacheWrite: number): number 
 }
 const camelTypes = new Set(["camel-intent", "camel-receipt", "camel-denied"]);
 
-function analyze(journal: AnyJournal, source: string): InspectReport {
-  const records = journal.isLegacy ? adaptLegacy(journal) : journal.records;
-  const header = journal.header;
-  const recordObject = journal.records[0] as unknown as Record<string, unknown>;
-  const runStarts = new Map(journal.isLegacy ? [] : journal.records.flatMap(record =>
+function analyze(sessionLog: SessionLog, source: string): InspectReport {
+  const records = sessionLog.isLegacy ? adaptLegacy(sessionLog) : sessionLog.records;
+  const header = sessionLog.header;
+  const recordObject = sessionLog.records[0] as unknown as Record<string, unknown>;
+  const runStarts = new Map(sessionLog.isLegacy ? [] : sessionLog.records.flatMap(record =>
     record.type === "run-start" ? [[record.runId, record] as const] : []));
   const runEnds = new Map<string, { status: RunResult["status"]; reason?: string; diagnostic?: string }>();
-  for (const record of journal.records) {
+  for (const record of sessionLog.records) {
     if (record.type !== "run-end") continue;
     const { runId, status, reason } = record.result as RunResult;
     const diagnostic = "diagnostic" in record ? stringValue(record.diagnostic) : undefined;
     runEnds.set(runId, { status, reason, diagnostic });
   }
-  const runs: InspectRun[] = journal.runs.map(run => {
+  const runs: InspectRun[] = sessionLog.runs.map(run => {
     const end = runEnds.get(run.runId);
     return {
       ...run, turns: run.requests, open: !run.ended, parentRunId: runStarts.get(run.runId)?.parentRunId,
@@ -271,7 +271,7 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
   let previousCompaction: CompactionRecord | undefined;
   let previousConfiguration: Record<string, unknown> | undefined;
 
-  function addCachePoint(record: Extract<JournalRecord, { type: "message" | "aux-response" }>,
+  function addCachePoint(record: Extract<SessionRecord, { type: "message" | "aux-response" }>,
     role: ModelRole, timestamp: number, request?: RequestRecord): void {
     // 主响应单独汇总时归到 lead，辅助响应自带角色。
     const { unknownUsage, tokens: { input, cacheRead, cacheWrite } } =
@@ -282,7 +282,7 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
   }
 
   for (const [recordIndex, record] of records.entries()) {
-    const raw = journal.records[recordIndex] as unknown as Record<string, unknown>;
+    const raw = sessionLog.records[recordIndex] as unknown as Record<string, unknown>;
     if (record?.type === "configuration") {
       const { revision, model } = record;
       const changedFields = [...new Set([...Object.keys(previousConfiguration ?? {}), ...Object.keys(raw)])]
@@ -385,7 +385,7 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
         else node.endedAt = timestamp;
         subagents.set(id, node);
       }
-    } else if (journal.isLegacy && typeof raw.type === "string" && raw.type.startsWith("evolution-")) {
+    } else if (sessionLog.isLegacy && typeof raw.type === "string" && raw.type.startsWith("evolution-")) {
       const { type: eventType, runId, timestamp, ...payload } = raw;
       evolution.events.push({ eventType: eventType as string, runId: stringValue(runId) ?? (payload.request as LegacyRequestRef | undefined)?.runId,
         timestamp: numericValue(timestamp), recordIndex, payload });
@@ -409,7 +409,7 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
     id: run.runId, parentRunId: run.parentRunId, childRunId: run.runId, childSessionId: header.sessionId,
     status: run.status, turns: run.turns, startedAt: runStarts.get(run.runId)?.timestamp,
   }));
-  const usage = summarizeUsage(records.filter((record): record is JournalRecord => record !== undefined));
+  const usage = summarizeUsage(records.filter((record): record is SessionRecord => record !== undefined));
   let totalInput = 0;
   let totalCacheRead = 0;
   let totalCacheWrite = 0;
@@ -432,7 +432,7 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
 
   return {
     meta: {
-      source, version: journal.version, isLegacy: journal.isLegacy, sessionId: header.sessionId, cwd: header.cwd, createdAt: header.createdAt,
+      source, version: sessionLog.version, isLegacy: sessionLog.isLegacy, sessionId: header.sessionId, cwd: header.cwd, createdAt: header.createdAt,
       ...(header.version === 2 ? { profile: header.profile } : {}),
       parentSessionId: stringValue(recordObject.parentSessionId), forkAtCursor: numericValue(recordObject.forkAtCursor),
       branch: stringValue(recordObject.branch), recordCount: records.length,
@@ -445,9 +445,9 @@ function analyze(journal: AnyJournal, source: string): InspectReport {
   };
 }
 
-function parseInspectJournal(text: string, source: string): AnyJournal {
+function parseInspectSessionLog(text: string, source: string): SessionLog {
   try {
-    return parseAnyJournal(text, source);
+    return parseSessionLog(text, source);
   } catch (error) {
     // 核心旧版校验器要求首条消息为 system，只有这一类错误需要尝试补齐后重读。
     if (!(error instanceof Error) || !error.message.endsWith(": request.messages 必须以合法 system 消息开头，之后只能是 conversation 消息")) throw error;
@@ -471,19 +471,19 @@ function parseInspectJournal(text: string, source: string): AnyJournal {
       lines[index] = JSON.stringify({ ...record, messages: [system, ...record.messages] });
     }
   }
-  return parseAnyJournal(lines.join("\n"), source);
+  return parseSessionLog(lines.join("\n"), source);
 }
 
-export async function analyzeJournalFile(filePath: string): Promise<InspectReport> {
+export async function analyzeSessionLogFile(filePath: string): Promise<InspectReport> {
   const file = await open(await realpath(filePath), constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     if (!(await file.stat()).isFile()) throw new Error(`${filePath}: 会话必须是普通文件`);
-    return analyzeJournalText(decodeJournal(await file.readFile(), filePath), filePath);
+    return analyzeSessionLogText(decodeSessionLog(await file.readFile(), filePath), filePath);
   } finally {
     await file.close();
   }
 }
 
-export function analyzeJournalText(text: string, source = "内存 Journal"): InspectReport {
-  return analyze(parseInspectJournal(text, source), source);
+export function analyzeSessionLogText(text: string, source = "内存会话日志"): InspectReport {
+  return analyze(parseInspectSessionLog(text, source), source);
 }

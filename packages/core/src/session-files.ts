@@ -4,7 +4,7 @@ import { mkdir, open, readdir, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
 import { join, resolve } from "node:path";
 import type { ModelSelection, SessionHeaderV4 } from "./contracts.js";
-import { decodeJournal, parseAnyJournal } from "./legacy-reader.js";
+import { decodeSessionLog, parseSessionLog } from "./session-log-reader.js";
 import { inspectLock, type LockDiagnostic } from "./store.js";
 
 export interface ManagedSessionFile {
@@ -70,7 +70,7 @@ export async function listSessionFiles(cwd: string, baseDir?: string) {
         modifiedAt = info.mtimeMs;
         const bytes = await file.readFile();
         // 活跃写入期间，最后一条记录可能尚未完成，甚至停在 UTF-8 字符中间。
-        text = decodeJournal(initializingOrWriting ? bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1) : bytes, path);
+        text = decodeSessionLog(initializingOrWriting ? bytes.subarray(0, bytes.lastIndexOf(0x0a) + 1) : bytes, path);
       } finally {
         await file.close();
       }
@@ -81,16 +81,16 @@ export async function listSessionFiles(cwd: string, baseDir?: string) {
           : { path, status: "busy", message: "会话留有写锁", lock });
         continue;
       }
-      const journal = parseAnyJournal(text, path);
-      if (journal.isLegacy) {
-        excluded.push({ path, message: `旧版 v${journal.version} 会话只读` });
+      const sessionLog = parseSessionLog(text, path);
+      if (sessionLog.isLegacy) {
+        excluded.push({ path, message: `旧版 v${sessionLog.version} 会话只读` });
         continue;
       }
-      if (journal.header.cwd !== location.cwd) {
-        excluded.push({ path, message: `会话 cwd 不匹配：记录 ${journal.header.cwd}，当前 ${location.cwd}` });
+      if (sessionLog.header.cwd !== location.cwd) {
+        excluded.push({ path, message: `会话 cwd 不匹配：记录 ${sessionLog.header.cwd}，当前 ${location.cwd}` });
         continue;
       }
-      const configuration = journal.records.findLast((record) => record.type === "configuration");
+      const configuration = sessionLog.records.findLast((record) => record.type === "configuration");
       if (lock) {
         entries.push(configuration || !initializingOrWriting
           ? { path, status: "busy", message: "会话已加锁", lock }
@@ -98,7 +98,7 @@ export async function listSessionFiles(cwd: string, baseDir?: string) {
         continue;
       }
       if (!configuration) throw new Error("会话缺少 configuration，初始化不完整");
-      const entry: ReadySession = { path, status: "ready", header: journal.header, model: configuration.model, modifiedAt };
+      const entry: ReadySession = { path, status: "ready", header: sessionLog.header, model: configuration.model, modifiedAt };
       sessions.push(entry);
       entries.push(entry);
     } catch (error) {

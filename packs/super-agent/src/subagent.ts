@@ -1,10 +1,10 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import {
-  DomainToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
+  ExecutionEnvironmentToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
   contextPlugin, historyReadPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin,
   serialExecutorPlugin, sessionPlugin, toolsPlugin,
-  type ExecutionDomain, type HookRegistry, type ModelService, type RunResult, type RunScope,
+  type ExecutionEnvironment, type HookRegistry, type ModelService, type RunResult, type RunScope,
   type Session, type ToolDefinition, type ToolHookInput,
 } from "@smelter/core";
 import { boot, token, type App, type Awaitable, type Dispose, type Plugin } from "@smelter/kernel";
@@ -36,14 +36,14 @@ export interface SubagentResult {
 
 export interface SubagentOptions {
   timeoutMs?: number;
-  maxTurns?: number;
+  maxRequests?: number;
   workerTools?: readonly ((keyof typeof builtInTools) | ToolDefinition)[];
   verificationTools?: readonly ToolDefinition[];
-  /** 工厂为每个 worker 创建独占执行域，由子应用关闭。 */
-  workerDomain?: (scope: RunScope) => Awaitable<
-    (ExecutionDomain & { dispose?: Dispose }) | { domain: ExecutionDomain; dispose: Dispose }
+  /** 工厂为每个 worker 创建独占执行环境，由子应用关闭。 */
+  workerEnvironment?: (scope: RunScope) => Awaitable<
+    (ExecutionEnvironment & { dispose?: Dispose }) | { environment: ExecutionEnvironment; dispose: Dispose }
   >;
-  journalPath?: (request: SubagentRequest, scope: RunScope) => string;
+  sessionPath?: (request: SubagentRequest, scope: RunScope) => string;
 }
 
 export interface SubagentRuntime extends SubagentOptions {
@@ -59,16 +59,16 @@ export interface SubagentService {
 
 export const SubagentToken = token<SubagentService>("Subagent");
 
-function readOnlyDomain(domain: ExecutionDomain): ExecutionDomain {
-  const { readChunks } = domain as ExecutionDomain & {
+function readOnlyEnvironment(environment: ExecutionEnvironment): ExecutionEnvironment {
+  const { readChunks } = environment as ExecutionEnvironment & {
     readChunks?(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
   };
   return {
-    kind: domain.kind,
-    root: domain.root,
-    resolvePath: domain.resolvePath.bind(domain),
-    readBytes: domain.readBytes.bind(domain),
-    ...(readChunks ? { readChunks: readChunks.bind(domain) } : {}),
+    kind: environment.kind,
+    root: environment.root,
+    resolvePath: environment.resolvePath.bind(environment),
+    readBytes: environment.readBytes.bind(environment),
+    ...(readChunks ? { readChunks: readChunks.bind(environment) } : {}),
     async writeBytes() { throw new Error("只读子任务不能写入文件"); },
     async spawn() { throw new Error("只读子任务不能执行命令"); },
     async terminateAll() {},
@@ -109,10 +109,10 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
   if (!Object.hasOwn(roleInstructions, role) || typeof prompt !== "string" || !prompt.trim()) {
     throw new TypeError("子任务需要有效的 role 和非空 prompt");
   }
-  const { model, parentSession, scope, parentHooks, timeoutMs = 120_000, maxTurns = 8 } = options;
+  const { model, parentSession, scope, parentHooks, timeoutMs = 120_000, maxRequests = 8 } = options;
   if (!Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647 ||
-      !Number.isSafeInteger(maxTurns) || maxTurns < 1) {
-    throw new RangeError("子任务超时与轮数上限必须为有效的正整数");
+      !Number.isSafeInteger(maxRequests) || maxRequests < 1) {
+    throw new RangeError("子任务超时与模型请求数上限必须为有效的正整数");
   }
   const timeout = AbortSignal.timeout(timeoutMs);
   const signal = AbortSignal.any([scope.signal, timeout]);
@@ -135,33 +135,33 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
   try {
     signal.throwIfAborted();
     if (!scope.ledger) throw new Error("子任务需要父任务的 BudgetLedger");
-    const domainFactory = role === "worker" ? options.workerDomain : undefined;
-    const journalPath = options.journalPath?.(request, scope);
-    let domain: ExecutionDomain;
+    const environmentFactory = role === "worker" ? options.workerEnvironment : undefined;
+    const sessionPath = options.sessionPath?.(request, scope);
+    let environment: ExecutionEnvironment;
     const plugins: Plugin[] = [
       {
-        name: "subagent-domain",
+        name: "subagent-environment",
         requires: [],
         async setup(ctx) {
-          if (domainFactory) {
-            const owned = await domainFactory({ ...scope, signal: ctx.signal });
-            domain = "terminateAll" in owned ? owned : owned.domain;
-            // 内核逆序清理，即使终止命令失败也会释放执行域。
+          if (environmentFactory) {
+            const owned = await environmentFactory({ ...scope, signal: ctx.signal });
+            environment = "terminateAll" in owned ? owned : owned.environment;
+            // 内核逆序清理，即使终止命令失败也会释放执行环境。
             const { dispose } = owned;
             if (typeof dispose === "function") ctx.defer(dispose.bind(owned));
-            ctx.defer(() => domain.terminateAll());
+            ctx.defer(() => environment.terminateAll());
           } else {
-            domain = role === "worker" ? scope.domain : readOnlyDomain(scope.domain);
+            environment = role === "worker" ? scope.environment : readOnlyEnvironment(scope.environment);
           }
-          ctx.provide(DomainToken, domain);
+          ctx.provide(ExecutionEnvironmentToken, environment);
         },
       },
-      journalPath === undefined ? memoryStorePlugin()
-        : jsonlStorePlugin(resolve(parentSession.header.cwd, journalPath), false, { sync: true }),
+      sessionPath === undefined ? memoryStorePlugin()
+        : jsonlStorePlugin(resolve(parentSession.header.cwd, sessionPath), false, { sync: true }),
       {
         ...sessionPlugin(),
         async setup(ctx) {
-          await sessionPlugin({ cwd: domain.root, parentSessionId: parentSession.header.sessionId }).setup(ctx);
+          await sessionPlugin({ cwd: environment.root, parentSessionId: parentSession.header.sessionId }).setup(ctx);
         },
       },
       {
@@ -178,11 +178,11 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
         requires: [HooksToken],
         setup(ctx) {
           const hooks = ctx.get(HooksToken);
-          // 父工具策略可写入父 Journal，执行条件仍来自子工具调用。
+          // 父工具策略可写入父会话日志，执行条件仍来自子工具调用。
           const inParentRun = ({ scope: child, ...input }: ToolHookInput): ToolHookInput => ({
             ...input,
             callId: `${child.runId}:${input.callId}`,
-            scope: { ...scope, domain: child.domain, signal: child.signal },
+            scope: { ...scope, environment: child.environment, signal: child.signal },
           });
           ctx.defer(hooks.beforeTool(ctx.name, async input => {
             const { decision, blockedBy, reason } = await parentHooks.checkTool(inParentRun(input));
@@ -202,7 +202,7 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
       sources: [],
       plugins: plugins.map(({ name }) => ({ name, source: "builtin" })),
       budgetPolicy: scope.ledger?.policy,
-    }), { maxRequests: maxTurns }));
+    }), { maxRequests }));
     app = await boot(plugins, { signal });
     const session = app.get(SessionToken);
     childSessionId = session.header.sessionId;
@@ -212,7 +212,7 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
         if (!started) {
           const run = session.records().find(record => record.type === "run-start");
           childRunId = run?.runId;
-          // 父 Journal 先记录子任务启动，再允许子 Loop 请求模型。
+          // 父会话日志先记录子任务启动，再允许子 Loop 请求模型。
           await start();
         }
         if (message.role === "assistant") {

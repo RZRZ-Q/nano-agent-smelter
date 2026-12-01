@@ -6,10 +6,10 @@ import { dirname, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
-import { DomainToken, type ExecutionDomain, type SpawnOutcome, type SpawnSpec } from "@smelter/core";
+import { ExecutionEnvironmentToken, type ExecutionEnvironment, type SpawnOutcome, type SpawnSpec } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 
-export interface HostDomainOptions {
+export interface HostEnvironmentOptions {
   root: string;
   artifactsDir?: string;
   defaultTimeoutMs?: number;
@@ -144,11 +144,11 @@ function preview(output: OutputCapture): { text: string; truncated: boolean } {
   };
 }
 
-export function createHostDomain(options: HostDomainOptions): ExecutionDomain & {
+export function createHostEnvironment(options: HostEnvironmentOptions): ExecutionEnvironment & {
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
   writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
 } {
-  if (process.platform === "win32") throw new Error("HostDomain 仅支持 POSIX 系统");
+  if (process.platform === "win32") throw new Error("HostEnvironment 仅支持 POSIX 系统");
   const root = resolve(options.root);
   const artifactsDir = options.artifactsDir === undefined ? undefined : resolve(root, options.artifactsDir);
   const defaultTimeoutMs = options.defaultTimeoutMs;
@@ -474,14 +474,14 @@ export function createHostDomain(options: HostDomainOptions): ExecutionDomain & 
   };
 }
 
-export function hostDomainPlugin(options: HostDomainOptions): Plugin {
+export function hostEnvironmentPlugin(options: HostEnvironmentOptions): Plugin {
   return {
-    name: "host-domain",
+    name: "host-environment",
     requires: [],
     setup(ctx) {
-      const domain = createHostDomain(options);
-      ctx.provide(DomainToken, domain);
-      ctx.defer(() => domain.terminateAll());
+      const environment = createHostEnvironment(options);
+      ctx.provide(ExecutionEnvironmentToken, environment);
+      ctx.defer(() => environment.terminateAll());
     },
   };
 }

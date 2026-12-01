@@ -7,7 +7,7 @@ import type { Plugin } from "@smelter/kernel";
 export interface PolicyGuardConfig {
   allowTools?: readonly string[];
   denyTools?: readonly string[];
-  /** 宿主路径授权须搭配受限执行域。Worktree 约束文件接口，非可信命令需要 Docker 等进程隔离。 */
+  /** 宿主路径授权须搭配受限执行环境。Worktree 约束文件接口，非可信命令需要 Docker 等进程隔离。 */
   allowWriteRoots?: readonly string[];
   denyCommandPatterns?: readonly (string | RegExp)[];
   requireApprovalTools?: readonly string[];
@@ -55,9 +55,9 @@ export function policyGuardPlugin(policy: PolicyGuardConfig): Plugin {
 
         const { path, command } = (args ?? {}) as { path?: unknown; command?: unknown };
         if (normalized.allowWriteRoots && (name === "write" || name === "edit")) {
-          const { domain } = scope;
-          if (domain.kind !== "host" && domain.kind !== "git-worktree") {
-            return { allow: false, reason: `无法核验执行域 ${domain.kind} 的实际写入路径` };
+          const { environment } = scope;
+          if (environment.kind !== "host" && environment.kind !== "git-worktree") {
+            return { allow: false, reason: `无法核验执行环境 ${environment.kind} 的实际写入路径` };
           }
           if (typeof path !== "string" || !path || path.includes("\0")) {
             return { allow: false, reason: "写入工具需要有效的 path" };
@@ -69,7 +69,7 @@ export function policyGuardPlugin(policy: PolicyGuardConfig): Plugin {
             async function checkedPath(input: string, allowMissing = false): Promise<string> {
               const lexical = fromCwd(input);
               const parent = dirname(lexical);
-              if (fromCwd(await domain.resolvePath(input, cwd)) !== lexical) {
+              if (fromCwd(await environment.resolvePath(input, cwd)) !== lexical) {
                 throw new Error(`写入路径含符号链接或已变化：${input}`);
               }
               const entry = await lstat(lexical).catch((error: unknown) => {

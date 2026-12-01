@@ -32,7 +32,7 @@ interface Candidate {
   args: unknown;
   dependencyVersion: string;
   execute: ToolDefinition["execute"];
-  domain: RunScope["domain"];
+  environment: RunScope["environment"];
   output: ToolResultOutput;
 }
 
@@ -138,7 +138,7 @@ export function speculativeExecutorPlugin({ maxEntries = 128, dependencyVersion:
               signal.throwIfAborted();
               if (startVersion !== dependencyVersion) return false;
               const { content, isError, details, stopReason } = await tool.execute(structuredClone(args), {
-                cwd, signal, scope: previewScope, domain: scope.domain,
+                cwd, signal, scope: previewScope, environment: scope.environment,
               });
               signal.throwIfAborted();
               if (!Array.isArray(content) || (isError !== undefined && isError !== false) || stopReason !== undefined) return false;
@@ -153,7 +153,7 @@ export function speculativeExecutorPlugin({ maxEntries = 128, dependencyVersion:
                 return value;
               }));
               signal.throwIfAborted();
-              candidate = { args, dependencyVersion, execute: tool.execute, domain: scope.domain, output };
+              candidate = { args, dependencyVersion, execute: tool.execute, environment: scope.environment, output };
               return true;
             } catch (error) {
               if ((controller.signal.aborted || scope.signal.aborted) &&
@@ -194,7 +194,7 @@ export function speculativeExecutorPlugin({ maxEntries = 128, dependencyVersion:
                   if (match && cache.get(match.key) === match.candidate) {
                     const { key, candidate, input, argsHash } = match;
                     let reason: string | undefined = "input-changed";
-                    if (eligible(tool) && candidate.execute === tool.execute && candidate.domain === context.domain
+                    if (eligible(tool) && candidate.execute === tool.execute && candidate.environment === context.environment
                         && isDeepStrictEqual(candidate.args, args)) {
                       // 通知回调也可能改变依赖，在实际接管结果前再读版本。
                       const version = await readVersion?.({ ...input, args: structuredClone(args),

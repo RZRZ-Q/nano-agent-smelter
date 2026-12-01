@@ -16,13 +16,14 @@ BRIDGE = Path(__file__).resolve().parents[1]
 REPO = BRIDGE.parents[1]
 sys.path.insert(0, str(BRIDGE))
 
-from examples import http_judge_25ms_template
-from nano_journal import (
+from examples import local_http_judge
+from session_log import (
     active_context,
+    export_trajectories,
     export_verl_trajectory,
-    parse_journal,
+    parse_session_log,
     read_artifact,
-    read_journal,
+    read_session_log,
     snapshot,
     summarize_usage,
 )
@@ -76,7 +77,7 @@ def aux(run_id, call_id, role, **fields):
 
 class BridgeTests(unittest.TestCase):
     def setUp(self):
-        temp = tempfile.TemporaryDirectory(prefix="nano-journal-")
+        temp = tempfile.TemporaryDirectory(prefix="smelter-session-log-")
         self.addCleanup(temp.cleanup)
         self.root = Path(temp.name)
         self.cwd = self.root / "work"
@@ -93,7 +94,7 @@ class BridgeTests(unittest.TestCase):
             "PYTHONDONTWRITEBYTECODE": "1",
         }
 
-    def journal_base(self, version=4, **configuration):
+    def session_log_base(self, version=4, **configuration):
         header = {
             "type": "session", "version": version, "sessionId": "fixture",
             "createdAt": "2026-01-01T00:00:00.000Z", "cwd": str(self.cwd),
@@ -109,7 +110,7 @@ class BridgeTests(unittest.TestCase):
             config["sourceReport"] = {"manifestHash": "fixture", "processor": "cpu"}
         return [header, config]
 
-    def write_journal(self, records):
+    def write_session_log(self, records):
         path = self.cwd / "session.jsonl"
         path.write_bytes("".join(encode(record) + "\n" for record in records).encode("utf-8"))
         return path
@@ -125,7 +126,7 @@ class BridgeTests(unittest.TestCase):
     def test_utf8_versions_and_v4_blob_restore(self):
         for version in range(1, 5):
             with self.subTest(version=version):
-                records = self.journal_base(version)
+                records = self.session_log_base(version)
                 user_record = message(USER, "user")
                 req = request(1, "lead")
                 if version < 4:
@@ -146,18 +147,18 @@ class BridgeTests(unittest.TestCase):
                             "payload": item,
                         })
                         req["messageHashes"].append(digest)
-                path = self.write_journal([*records, user_record, req])
+                path = self.write_session_log([*records, user_record, req])
                 original = path.read_bytes()
-                journal = read_journal(path)
-                self.assertEqual(journal["version"], version)
-                self.assertIs(journal["isLegacy"], version < 4)
-                self.assertEqual(journal["header"], records[0])
-                self.assertEqual(journal["runs"][0]["requests"], 1)
-                self.assertEqual(journal["records"][-1]["messages"], [SYSTEM, USER])
+                session_log = read_session_log(path)
+                self.assertEqual(session_log["version"], version)
+                self.assertIs(session_log["isLegacy"], version < 4)
+                self.assertEqual(session_log["header"], records[0])
+                self.assertEqual(session_log["runs"][0]["requests"], 1)
+                self.assertEqual(session_log["records"][-1]["messages"], [SYSTEM, USER])
                 if version == 4:
-                    self.assertEqual(journal["records"][-1]["messageHashes"], req["messageHashes"])
-                self.assertEqual(snapshot(journal), [USER])
-                self.assertEqual(active_context(journal), [USER])
+                    self.assertEqual(session_log["records"][-1]["messageHashes"], req["messageHashes"])
+                self.assertEqual(snapshot(session_log), [USER])
+                self.assertEqual(active_context(session_log), [USER])
                 self.assertEqual(path.read_bytes(), original)
 
     def test_blob_hash_matches_typescript_json_stringify(self):
@@ -170,10 +171,10 @@ class BridgeTests(unittest.TestCase):
         )
         # 摘要由 TypeScript hashPayload(JSON.parse(payload)) 生成。
         digest = "b6fc5843627ea4518ba9a2a0ea49d4348f39472a651e505975aed52d7b9b6a2f"
-        header, _ = self.journal_base()
+        header, _ = self.session_log_base()
         blob = f'{{"type":"blob","hash":"{digest}","kind":"message","payload":{payload}}}'
-        journal = parse_journal(f"{encode(header)}\n{blob}\n")
-        self.assertEqual(journal["records"][1]["payload"]["content"], json.loads(payload)["content"])
+        session_log = parse_session_log(f"{encode(header)}\n{blob}\n")
+        self.assertEqual(session_log["records"][1]["payload"]["content"], json.loads(payload)["content"])
 
     def test_blob_hash_preserves_supported_json_nesting(self):
         arguments = '{"items":' + "[" * 400 + "0" + "]" * 400 + "}"
@@ -182,10 +183,10 @@ class BridgeTests(unittest.TestCase):
             + arguments + '}],"stopReason":"toolUse","timestamp":0}'
         )
         digest = hashlib.sha256(payload.encode("utf-8")).hexdigest()
-        header, _ = self.journal_base()
+        header, _ = self.session_log_base()
         blob = f'{{"type":"blob","hash":"{digest}","kind":"message","payload":{payload}}}'
-        journal = parse_journal(f"{encode(header)}\n{blob}\n")
-        self.assertEqual(journal["records"][1]["hash"], digest)
+        session_log = parse_session_log(f"{encode(header)}\n{blob}\n")
+        self.assertEqual(session_log["records"][1]["hash"], digest)
 
     def test_blob_rejects_forgery_or_redefinition_at_blob_line(self):
         digest = hashlib.sha256(encode(SYSTEM).encode("utf-8")).hexdigest()
@@ -193,27 +194,27 @@ class BridgeTests(unittest.TestCase):
         forged = {**valid, "payload": {**SYSTEM, "content": "伪造指令"}}
         req = request(1, "lead", messageHashes=[digest])
         del req["messages"]
-        prefix = [*self.journal_base(), start(), message(USER, "user")]
+        prefix = [*self.session_log_base(), start(), message(USER, "user")]
         for blobs, error in (
             ([forged], "不匹配载荷"),
             ([valid, forged], "不匹配载荷"),
             ([valid, valid], "重复"),
         ):
-            path = self.write_journal([*prefix, *blobs, req])
+            path = self.write_session_log([*prefix, *blobs, req])
             line = len(prefix) + len(blobs)
             with self.subTest(line=line, error=error), self.assertRaisesRegex(
                 ValueError, rf"session\.jsonl:{line}: blob\.hash {error}"
             ):
-                read_journal(path)
+                read_session_log(path)
 
     def test_utf8_decode_is_strict(self):
         path = self.cwd / "invalid.jsonl"
         path.write_bytes(b"\xff\n")
         with self.assertRaises(ValueError):
-            read_journal(path)
-        header, _ = self.journal_base()
+            read_session_log(path)
+        header, _ = self.session_log_base()
         with self.assertRaisesRegex(ValueError, r"<memory>:1: .*UTF-8"):
-            parse_journal(encode(header).replace("fixture", "\ud83d\ude42") + "\n")
+            parse_session_log(encode(header).replace("fixture", "\ud83d\ude42") + "\n")
 
     def test_compaction_projects_context_without_changing_snapshot(self):
         supplement = {"role": "user", "content": "保留补充", "timestamp": 3}
@@ -222,7 +223,7 @@ class BridgeTests(unittest.TestCase):
         summary = "\u0085合并后的历史\u001c"
         response_summary = f"\ufeff\u2028\u2007{summary}\u2029\u3000\ufeff"
         records = [
-            *self.journal_base(), start(), message(USER, "user"),
+            *self.session_log_base(), start(), message(USER, "user"),
             {"type": "supplement", "id": "s1", "runId": "task", "text": supplement["content"], "timestamp": 3},
             message(supplement, "supplement", supplementId="s1"),
             request(1, "first", messages=[SYSTEM, USER, supplement], supplementIds=["s1"]),
@@ -237,22 +238,22 @@ class BridgeTests(unittest.TestCase):
                 "timestamp": 7, "tokensBefore": 130, "tokensAfter": 31,
             },
         ]
-        journal = read_journal(self.write_journal(records))
+        session_log = read_session_log(self.write_session_log(records))
         raw = [USER, supplement, old, recent]
-        self.assertEqual(snapshot(journal), raw)
-        active = active_context(journal)
+        self.assertEqual(snapshot(session_log), raw)
+        active = active_context(session_log)
         self.assertEqual(active[0]["role"], "user")
         self.assertEqual(active[0]["timestamp"], 7)
         self.assertTrue(active[0]["content"].endswith("\n" + summary))
         self.assertEqual(active[1:], [USER, supplement, recent])
-        self.assertEqual(snapshot(journal), raw)
+        self.assertEqual(snapshot(session_log), raw)
         for response_text, invalid_summary in ((response_summary, "无对应响应的摘要"), ("\ufeff", "\ufeff")):
             invalid = [
                 *records[:-2], aux("task", "compact", "compact", response=assistant(response_text)),
                 {**records[-1], "summary": invalid_summary},
             ]
             with self.subTest(summary=invalid_summary):
-                self.assertEqual(active_context(read_journal(self.write_journal(invalid))), raw)
+                self.assertEqual(active_context(read_session_log(self.write_session_log(invalid))), raw)
 
     def test_artifact_allowed_root(self):
         artifacts = self.cwd / ".artifacts"
@@ -288,7 +289,7 @@ class BridgeTests(unittest.TestCase):
             with self.subTest(ref=ref, root=root), self.assertRaises(ValueError):
                 read_artifact(ref, root)
 
-    def test_verl_export_preserves_tool_roundtrip_and_aux_option(self):
+    def test_trajectory_export_preserves_tool_roundtrip_and_aux_option(self):
         args = {"query": "雪"}
         call = {"type": "toolCall", "id": "lookup-1", "name": "lookup", "arguments": args}
         first = assistant("", content=[call], stopReason="toolUse", usage=USAGE,
@@ -299,7 +300,7 @@ class BridgeTests(unittest.TestCase):
         }
         done = {"runId": "task", "status": "completed", "modelRequests": 3}
         records = [
-            *self.journal_base(), start(), message(USER, "user"),
+            *self.session_log_base(), start(), message(USER, "user"),
             request(1, "lead-1"), message(first, "assistant-1"), message(tool, "tool"),
             request(2, "router", "router", messages=[SYSTEM, USER, first, tool]),
             aux("task", "router", "router", response=assistant("路由内部判断")),
@@ -307,8 +308,8 @@ class BridgeTests(unittest.TestCase):
             message(assistant("已完成"), "assistant-2"), {"type": "run-end", "result": done},
             start("child", "subagent", parentRunId="task"), message(USER, "child-user", "child"),
         ]
-        journal = read_journal(self.write_journal(records))
-        trajectory, child = export_verl_trajectory(journal)
+        session_log = read_session_log(self.write_session_log(records))
+        trajectory, child = export_trajectories(session_log)
         self.assertEqual(trajectory["session_id"], "fixture")
         self.assertEqual(trajectory["run_id"], "task")
         self.assertEqual(trajectory["status"], "completed")
@@ -336,7 +337,7 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(child["status"], "open")
         self.assertIsNone(child["outcome"])
         self.assertIsNone(child["kv_cache_hit_ratio"])
-        expanded = export_verl_trajectory(journal, include_aux=True)
+        expanded = export_trajectories(session_log, include_aux=True)
         self.assertEqual([item["run_id"] for item in expanded], ["task", "child"])
         trace, = expanded[0]["auxiliary"]
         self.assertEqual(trace["role"], "router")
@@ -344,11 +345,23 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(trace["messages"][-1], {"role": "assistant", "content": "路由内部判断"})
         self.assertEqual(expanded[0]["usage"]["roles"]["router"]["requests"], 1)
 
-    def test_verl_budget_matches_auxiliary_filter(self):
+    def test_trajectory_cli_and_verl_alias(self):
+        path = self.write_session_log([*self.session_log_base(), start(), message(USER, "user")])
+        loaded = read_session_log(path)
+        expected = export_trajectories(loaded)
+        self.assertEqual(export_verl_trajectory(loaded), expected)
+        self.assertEqual(export_verl_trajectory(journal=loaded), expected)
+        self.assertEqual(len(expected), 1)
+        for option in ("--trajectories", "--verl"):
+            with self.subTest(option=option):
+                output = self.run_program([sys.executable, str(BRIDGE / "session_log.py"), str(path), option], "")
+                self.assertEqual(json.loads(output), expected)
+
+    def test_trajectory_budget_matches_auxiliary_filter(self):
         key = {"rootTaskId": "root", "sessionId": "fixture", "runId": "task", "modelKey": "test:cpu"}
         for version, roles in ((3, ("lead", "compact")), (4, ("lead", "judge", "subagent"))):
             with self.subTest(version=version):
-                records = [*self.journal_base(version), start(), message(USER, "user")]
+                records = [*self.session_log_base(version), start(), message(USER, "user")]
                 for index, role in enumerate(roles, 1):
                     req = request(index, role, role)
                     if version == 3:
@@ -371,9 +384,9 @@ class BridgeTests(unittest.TestCase):
                         "type": "budget-reservation", "key": {**key, "role": "judge", "callId": "nested"},
                         "inputTokens": 20, "outputTokens": 16, "usd": 0.5, "timestamp": 6,
                     })
-                journal = read_journal(self.write_journal(records))
-                (reduced,) = export_verl_trajectory(journal)
-                (expanded,) = export_verl_trajectory(journal, include_aux=True)
+                session_log = read_session_log(self.write_session_log(records))
+                (reduced,) = export_trajectories(session_log)
+                (expanded,) = export_trajectories(session_log, include_aux=True)
                 for role in roles[1:]:
                     self.assertEqual(reduced["usage"]["roles"][role]["requests"], 0)
                     self.assertEqual(expanded["usage"]["roles"][role]["requests"], 1)
@@ -386,10 +399,10 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(budget["settledUsd"], 0.25 * len(roles))
                 self.assertEqual(budget["reservedUsd"], reserved)
 
-    def test_usage_golden_matches_typescript_on_same_journal(self):
+    def test_usage_golden_matches_typescript_on_same_session_log(self):
         model_usage = REPO / "packages/models/dist/usage.js"
-        core_journal = REPO / "packages/core/dist/journal.js"
-        for compiled in (model_usage, core_journal):
+        core_session_log = REPO / "packages/core/dist/session-log.js"
+        for compiled in (model_usage, core_session_log):
             self.assertTrue(compiled.is_file(), f"缺少 {compiled.relative_to(REPO)}，请先运行 npm run build。")
         node = shutil.which("node", path=self.env["PATH"])
         self.assertIsNotNone(node, "计量对照测试需要 PATH 中的 Node.js。")
@@ -403,7 +416,7 @@ class BridgeTests(unittest.TestCase):
             "callId": "lead", "role": "lead", "modelKey": "test:cpu",
         }
         records = [
-            *self.journal_base(budgetPolicy=policy), start(), message(USER, "user"),
+            *self.session_log_base(budgetPolicy=policy), start(), message(USER, "user"),
             request(1, "lead"),
             {
                 "type": "budget-reservation", "key": key, "timestamp": 4,
@@ -443,18 +456,18 @@ class BridgeTests(unittest.TestCase):
                 "压缩", usage=USAGE, metering={"tokens": "reported", "cost": "catalog-estimate", "totalCost": 0.0625},
             )),
         ]
-        path = self.write_journal(records)
-        summary = summarize_usage(read_journal(path))
+        path = self.write_session_log(records)
+        summary = summarize_usage(read_session_log(path))
         self.run_program([
             node, "--input-type=module", "-e", """
 import assert from "node:assert/strict";
 import { readFileSync } from "node:fs";
 const { summarizeUsage } = await import(process.argv[1]);
-const { parseJournalV4 } = await import(process.argv[2]);
-const journal = parseJournalV4(readFileSync(process.argv[3], "utf8"), process.argv[3]);
-assert.deepStrictEqual(JSON.parse(readFileSync(0, "utf8")), summarizeUsage(journal));
+const { parseSessionLogV4 } = await import(process.argv[2]);
+const sessionLog = parseSessionLogV4(readFileSync(process.argv[3], "utf8"), process.argv[3]);
+assert.deepStrictEqual(JSON.parse(readFileSync(0, "utf8")), summarizeUsage(sessionLog));
 """,
-            model_usage.as_uri(), core_journal.as_uri(), str(path),
+            model_usage.as_uri(), core_session_log.as_uri(), str(path),
         ], encode(summary))
 
         roles = summary["roles"]
@@ -526,8 +539,8 @@ class JudgeHandlerTests(unittest.TestCase):
         connection = Mock(spec=["makefile", "sendall", "settimeout"])
         connection.makefile.return_value = io.BytesIO(header + body)
         # 执行标准库的请求解析和示例处理器，避免依赖测试环境开放 TCP 端口。
-        with patch.object(http_judge_25ms_template, "HTTPServer") as server_factory:
-            server = http_judge_25ms_template.create_server(**server_options)
+        with patch.object(local_http_judge, "HTTPServer") as server_factory:
+            server = local_http_judge.create_server(**server_options)
             handler = server_factory.call_args.args[1]
         with redirect_stderr(io.StringIO()):
             handler(connection, ("127.0.0.1", 12345), server)

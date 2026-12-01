@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  BudgetLedgerToken, DomainToken, LoopToken, SessionToken, contextPlugin, hooksPlugin, jsonlStorePlugin,
+  BudgetLedgerToken, ExecutionEnvironmentToken, LoopToken, SessionToken, contextPlugin, hooksPlugin, jsonlStorePlugin,
   loopPlugin, memoryStorePlugin, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -75,7 +75,7 @@ test("语义路由并发选择一次，保留调用的 scope 并拒绝冲突覆�
   const { cwd } = await tempProject(t);
   const response = Promise.withResolvers();
   let count = 0;
-  const domain = { kind: "test", root: cwd };
+  const environment = { kind: "test", root: cwd };
   const signal = new AbortController().signal;
   const ledger = {};
   let scope;
@@ -92,7 +92,7 @@ test("语义路由并发选择一次，保留调用的 scope 并拒绝冲突覆�
   t.after(() => app.close());
   const session = app.get(SessionToken);
   const router = app.get(RouterToken);
-  scope = { sessionId: session.header.sessionId, rootTaskId: "root", runId: "task", signal, domain, ledger };
+  scope = { sessionId: session.header.sessionId, rootTaskId: "root", runId: "task", signal, environment, ledger };
   const first = router.select({ task: "think", scope, parentCallId: "parent-call" });
   const concurrent = router.select({ task: "audit" });
   const conflict = assert.rejects(router.select({ task: "audit", profileId: "quick" }), /已冻结路由/);
@@ -139,7 +139,7 @@ test("首次语义路由在配置写入前也要求根预算身份，并先预�
   session = app.get(SessionToken);
   const ledger = app.get(BudgetLedgerToken);
   const scope = { sessionId: session.header.sessionId, rootTaskId: "root", runId: "task",
-    signal: new AbortController().signal, domain: { kind: "test", root: cwd }, ledger };
+    signal: new AbortController().signal, environment: { kind: "test", root: cwd }, ledger };
   const router = app.get(RouterToken);
   await assert.rejects(router.select({ task: "think", scope: { ...scope, rootTaskId: "" } }), hasBudgetError);
   assert.equal(transport.requests.length, 0);
@@ -197,7 +197,7 @@ test("首次构建把冻结的模型角色交给 loop，续接文件复用同一
   async function open(resume, initial, activePolicy, activeRegistry = registry, activeBudget = budget) {
     return boot([
       jsonlStorePlugin(path, resume), sessionPlugin({ cwd }),
-      provide("test-domain", DomainToken, { kind: "test", root: cwd }),
+      provide("test-environment", ExecutionEnvironmentToken, { kind: "test", root: cwd }),
       budgetLedgerPlugin(activeBudget, { useSession: true }),
       judgePlugin(() => assert.fail("规则选择和严格续接均无需调用 Judge")),
       routerPlugin({ policy: activePolicy, initial, strictResume: resume }),

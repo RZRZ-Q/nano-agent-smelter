@@ -5,9 +5,9 @@ import { join } from "node:path";
 import test from "node:test";
 import { SessionToken, ToolsToken, jsonlStorePlugin, memoryStorePlugin, sessionPlugin, toolsPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
-import { LcmToken, lcmMemoryPlugin, rlmSearchPlugin } from "@smelter/pack-ecosystem";
+import { LcmToken, lcmMemoryPlugin, contextSearchPlugin } from "@smelter/pack-ecosystem";
 import { tempProject } from "@smelter/test-kit";
-import { createHostDomain } from "@smelter/tools";
+import { createHostEnvironment } from "@smelter/tools";
 
 const configuration = { model: { provider: "test", id: "cpu" }, systemPrompt: "固定前缀", sources: [], tools: [], plugins: [] };
 const user = content => ({ role: "user", content, timestamp: 1 });
@@ -26,7 +26,7 @@ async function start(session) {
 }
 
 function execution(cwd) {
-  return { cwd, domain: createHostDomain({ root: cwd }), signal: new AbortController().signal };
+  return { cwd, environment: createHostEnvironment({ root: cwd }), signal: new AbortController().signal };
 }
 
 test("LCM 内容寻址、共享子节点、日志回放和原始引用逐层展开", async t => {
@@ -69,7 +69,7 @@ test("LCM 内容寻址、共享子节点、日志回放和原始引用逐层展�
   ]), [leaf, parent, secondParent, root].map(node => ["lcm-node", "lcm-node", node.id]));
   await app.close();
 
-  const journal = await readFile(path);
+  const logBytes = await readFile(path);
   reopened = await open(true);
   const replay = reopened.get(LcmToken);
   assert.deepEqual(replay.get(root.id), root);
@@ -90,18 +90,18 @@ test("LCM 内容寻址、共享子节点、日志回放和原始引用逐层展�
     content += body(current);
   }
   assert.deepEqual(jsonLines(content).slice(1), [{ source: sources[0], fragment: "🙂片段" }, { source: sources[1], record: original }]);
-  assert.deepEqual(await readFile(path), journal);
+  assert.deepEqual(await readFile(path), logBytes);
 });
 
-test("RLM 在会话记录中限制扫描窗口，续读沿用首次检视的记录边界", async t => {
+test("search_context 在会话记录中限制扫描窗口，续读沿用首次检视的记录边界", async t => {
   const { cwd } = await tempProject(t);
-  const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd }), toolsPlugin(), rlmSearchPlugin()]);
+  const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd }), toolsPlugin(), contextSearchPlugin()]);
   t.after(() => app.close());
   const session = app.get(SessionToken);
   await start(session);
   for (let index = 0; index < 150; index++) await session.appendMessage("run", user(`填充 ${index}`));
   const match = await session.appendMessage("run", user("needle (literal)"));
-  const tool = app.get(ToolsToken).get("rlm_inspect");
+  const tool = app.get(ToolsToken).get("search_context");
   assert.deepEqual(tool.effects, { readOnly: true, concurrencySafe: true });
   const ctx = execution(cwd);
   const args = { mode: "keyword", query: "(literal)" };
@@ -121,15 +121,15 @@ test("RLM 在会话记录中限制扫描窗口，续读沿用首次检视的记�
   assert.equal(session.cursor, snapshotEnd + 1);
 });
 
-test("RLM 在工件中递归分段、执行正则并按 UTF-8 字节上限返回续页", async t => {
+test("search_context 在工件中递归分段、执行正则并按 UTF-8 字节上限返回续页", async t => {
   const { cwd } = await tempProject(t);
   const path = join(cwd, "capture.txt");
   const long = `hit-22 ${"🙂\"中文".repeat(350)}`;
   const original = ["hit-00 outside", "a", "hit-11 short", long, "b", "hit-33 outside"].join("\n");
   await writeFile(path, original);
-  const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd }), toolsPlugin(), rlmSearchPlugin({ maxDepth: 2, maxReturnBytes: 512 })]);
+  const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd }), toolsPlugin(), contextSearchPlugin({ maxDepth: 2, maxReturnBytes: 512 })]);
   t.after(() => app.close());
-  const tool = app.get(ToolsToken).get("rlm_inspect");
+  const tool = app.get(ToolsToken).get("search_context");
   const ctx = execution(cwd);
   const args = { source: "artifact", path: "capture.txt", mode: "regex", query: "^hit-\\d+ ",
     segments: [{ start: 1, end: 5 }, { start: 1, end: 3 }] };

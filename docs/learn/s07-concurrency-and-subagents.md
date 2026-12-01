@@ -1,6 +1,6 @@
 # s07 · 并发与子 Agent
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › **[ s07 ]** › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › **[ s07 ]** › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -12,7 +12,7 @@
 
 模型在同一条消息中要求读 `a.ts`、读 `b.ts`、改 `a.ts`，再读一次 `a.ts` 确认结果。全部串行会浪费前两次读取能够重叠的时间。把四次调用都扔给 `Promise.all`，最后一次读又可能跑在写入之前，模型因此把旧内容当成修改后的结果。
 
-读代码的委派也需要保留边界。一个子 Agent 查测试，另一个验证结果，日志都直接混进父会话会挤掉主任务的有效上下文。若各自重置请求计数，它们还会突破同一根任务的预算。用户点停止后，子任务和独占执行域也要一起收束。
+读代码的委派也需要保留边界。一个子 Agent 查测试，另一个验证结果，日志都直接混进父会话会挤掉主任务的有效上下文。若各自重置请求计数，它们还会突破同一根任务的预算。用户点停止后，子任务和独立执行环境也要一起收束。
 
 ## 解决方案
 
@@ -21,31 +21,33 @@ assistant commit --> read A --+                 +--> read A again
                   +-> read B --+--> write A ----+
                      overlap      serial barrier
 
-Journal           result A -> result B -> result write -> result A'
+Session Log       result A -> result B -> result write -> result A'
 
                   parent RunScope [rootTaskId, ledger, signal]
                               |
                    +----------+----------+
                    |                     |
             child App A             child App B
-            context + Journal       context + Journal
+            context + log           context + log
             task + role             task + role
                    +------ summary ------+
 ```
 
 `concurrentExecutorPlugin` 替换默认串行执行器时，只允许显式标记 `readOnly` 和 `concurrencySafe` 的工具组成并发批次。写工具和未声明安全的工具形成屏障，已启动的读取结清后才开始。较快的结果也要等到自己的提交位置，审批挂起和取消沿用同一套执行语义。
 
-`subagentPlugin` 装配后注册 `spawn_subagent`。每个子 App 有独立上下文和 Journal，默认用内存记录，也可指定持久化路径。`explorer` 与 `verifier` 使用只读域，`worker` 可配置独占执行域，关闭子 App 时会释放它。父任务拿到子任务的摘要与状态。每个子运行绑定相同的 `rootTaskId` 和 `ledger`，用自己的 `runId` 记账。父级取消、子任务超时或插件关闭都会中止子任务，父层等待清理。`spawn_subagent` 自身声明为串行工具，宿主也可以通过服务显式并行发出子任务。
+每个子 App 有独立上下文和会话日志，默认用内存记录，也可用 `sessionPath` 指定持久化路径。`explorer` 与 `verifier` 通过只读的 `ExecutionEnvironment` 访问父环境。`worker` 默认继承父环境，也可用 `workerEnvironment` 提供独立环境，由子 App 在关闭时清理。 [子任务装配](../../packs/super-agent/src/subagent.ts#L135-L173)
+
+父任务拿到子任务的摘要与状态。每个子运行绑定相同的 `rootTaskId` 和 `ledger`，用自己的 `runId` 记账。父级取消、子任务超时或插件关闭都会中止子任务，父层等待清理。`subagentPlugin` 注册的 `spawn_subagent` 声明为串行工具，宿主可以通过服务并行发出子任务。 [子任务超时](../../packs/super-agent/src/subagent.ts#L112-L118) · [关闭与等待](../../packs/super-agent/src/subagent.ts#L229-L236) · [插件生命周期与工具注册](../../packs/super-agent/src/subagent.ts#L255-L302)
 
 ### 分支、交接和投机
 
-- `/fork [分支名] [目标路径]` 由 `sessionBranchPlugin` 注册，复制当前已提交记录，生成带 `parentSessionId` 和 `forkAtCursor` 的新 Journal。直接调用 `forkSession` 可指定记录游标，只读源文件的完整记录，目标文件已存在时失败。
-- `/handoff [目标]` 由 `handoffPlugin` 注册，从 Journal 整理目标、活跃上下文、待审批、工件引用和按角色计量。缺少目标时会显示「未记录」，交接命令本身无需请求模型。
-- 投机执行由调用方用 `preExecute` 主动触发。候选必须是显式允许投机的只读工具，匹配参数哈希、运行、工作目录和执行域，且带可复核的依赖版本。预执行前后检查版本，正式接管前仍走当前 Hook 并再次查版本。调用方应提供能分辨 A → B → A 的版本标识，才能发现内容变回原样期间发生的漂移。版本漂移使候选作废，获准的正式调用照常执行。
+- `/fork [分支名] [目标路径]` 由 `sessionBranchPlugin` 注册，复制当前已提交记录，生成带 `parentSessionId` 和 `forkAtCursor` 的新会话日志。直接调用 `forkSession` 可指定记录游标，只读源文件的完整记录，目标文件已存在时失败。
+- `/handoff [目标]` 由 `handoffPlugin` 注册，从会话日志整理目标、活跃上下文、待审批、工件引用和按角色计量。缺少目标时会显示「未记录」，交接命令本身无需请求模型。
+- 投机执行由调用方用 `preExecute` 主动触发。候选必须是显式允许投机的只读工具，匹配参数哈希、运行、工作目录和执行环境，且带可复核的依赖版本。预执行前后检查版本，正式接管前仍走当前 Hook 并再次查版本。调用方应提供能分辨 A → B → A 的版本标识，才能发现内容变回原样期间发生的漂移。版本漂移使候选作废，获准的正式调用照常执行。
 
 ## 源码拆解
 
-这个片段决定什么时候排空在途工作。并发上限已满时只结清最早的一项，碰到写工具时则等待整个待提交队列。每一项交给串行执行器的提交包装，每次都先等前一项。
+这个片段决定什么时候结清在途工作。并发上限已满时只结清最早的一项，碰到写工具时则等待整个待提交队列。串行执行器的提交包装会先等待前一项。 [按顺序提交](../../packs/super-agent/src/concurrent-executor.ts#L53-L87)
 
 [packs/super-agent/src/concurrent-executor.ts](../../packs/super-agent/src/concurrent-executor.ts#L95-L117)
 
@@ -75,7 +77,7 @@ Journal           result A -> result B -> result write -> result A'
             return await collect() ?? { status: "completed" };
 ```
 
-子循环用专属提示开始，仍把父任务的根身份和账本传入这一轮调用。父 Journal 会先记录启动和子运行 ID。
+子循环用专属提示开始，并接收父任务的根身份和账本。父会话日志先记录启动和子运行 ID。
 
 [packs/super-agent/src/subagent.ts](../../packs/super-agent/src/subagent.ts#L209-L223)
 
@@ -86,7 +88,7 @@ Journal           result A -> result B -> result write -> result A'
         if (!started) {
           const run = session.records().find(record => record.type === "run-start");
           childRunId = run?.runId;
-          // 父 Journal 先记录子任务启动，再允许子 Loop 请求模型。
+          // 父会话日志先记录子任务启动，再允许子 Loop 请求模型。
           await start();
         }
         if (message.role === "assistant") {
@@ -115,7 +117,7 @@ node --test packs/super-agent/test/concurrent-executor.test.mjs \
   packs/super-agent/test/handoff.test.mjs packs/super-agent/test/speculative.test.mjs
 ```
 
-按[课程总纲](README.md)配置模型，再装配并发执行器和两个会话命令。下面的第一行输入发送给真实模型，后面两条斜杠命令直接操作 Journal。需要鉴权的自定义端点额外传模型密钥的环境变量名。
+按[课程总纲](README.md)配置模型，再装配并发执行器和两个会话命令。下面的第一行输入发送给真实模型，后面两条斜杠命令由本地插件处理，分别读取和分支会话日志。需要鉴权的自定义端点可用 `--api-key-env` 指定密钥所在的环境变量名。
 
 ```sh
 mkdir -p tmp
@@ -132,10 +134,10 @@ printf '%s\n' '在同一批中用 read 读取 README.md 和 package.json，再�
   '/handoff' "/fork review $lab/review.jsonl" |
   node apps/cli/dist/main.js --plain --session "$lab/main.jsonl" \
     --replace "executor-serial=$lab/session-tools.mjs#executor" \
-    --plugin "$lab/session-tools.mjs#fork" --plugin "$lab/session-tools.mjs#handoff"
+    --extension "$lab/session-tools.mjs#fork" --extension "$lab/session-tools.mjs#handoff"
 head -n 1 "$lab/review.jsonl"
 ```
 
 终端会输出会话交接与新分支路径。分支文件首行的 `parentSessionId` 应等于主会话的 `sessionId`，且 `forkAtCursor` 指向复制时的完整记录数。若模型发出同批的两条 `read`，它们的工具结果会按调用顺序写入。若要装配 `spawn_subagent`，同时配置 `subagent` 角色与根任务预算。
 
-下一章为窄决策单独配置端点，见 [s08 · 窄判断与冻结路由](s08-narrow-judge-and-router.md)。
+下一章为有限选项的判断配置独立端点，见 [s08 · 结构化判断与模型路由](s08-judge-and-router.md)。

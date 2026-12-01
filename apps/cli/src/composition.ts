@@ -3,14 +3,14 @@ import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
   CommandsToken, LoopToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
-  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readAnyJournal, serialExecutorPlugin,
+  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog, serialExecutorPlugin,
   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
 } from "@smelter/core";
 import { boot, type App, type Plugin } from "@smelter/kernel";
 import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
 import { resourcesPlugin } from "@smelter/resources";
-import { bashPlugin, editPlugin, hostDomainPlugin, readPlugin, writePlugin } from "@smelter/tools";
+import { bashPlugin, editPlugin, hostEnvironmentPlugin, readPlugin, writePlugin } from "@smelter/tools";
 import { isProvider, loadExternalPlugins, resolveModelConfig, type CliConfig } from "./config.js";
 import { reviewPresetPlugin } from "./preset-review.js";
 
@@ -125,18 +125,21 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   let suspended = false;
   let cwd = baseDir;
   if (resume) {
-    const journal = await readAnyJournal(resume);
-    if (journal.isLegacy) throw new Error(`旧版 v${journal.version} 会话只读，无法续接`);
-    previous = journal.records.findLast((record) => record.type === "configuration");
+    const sessionLog = await readSessionLog(resume);
+    if (sessionLog.isLegacy) throw new Error(`旧版 v${sessionLog.version} 会话只读，无法续接`);
+    previous = sessionLog.records.findLast((record) => record.type === "configuration");
     if (!previous) throw new Error(`会话缺少 configuration：${resume}`);
-    suspended = journal.runs.some(({ status }) => status === "suspended");
-    if (config.cwd === undefined && !continued) cwd = journal.header.cwd;
+    suspended = sessionLog.runs.some(({ status }) => status === "suspended");
+    if (config.cwd === undefined && !continued) cwd = sessionLog.header.cwd;
   }
   cwd = await realpath(cwd);
   if (!(await stat(cwd)).isDirectory()) throw new Error(`工作目录不是目录：${cwd}`);
 
   const saved = previous?.metadata;
-  const review = config.review ?? (saved?.review === "deny" || saved?.review === "checkpoint" ? saved.review : undefined);
+  const keepLegacyHostProvenance = suspended && previous?.plugins.some(({ name, source }) =>
+    name === "host-domain" && source === "builtin");
+  const approval = config.approval ?? config.review
+    ?? (saved?.review === "deny" || saved?.review === "checkpoint" ? saved.review : undefined);
   const baseSystem = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
   const appendSystemPrompt = config.appendSystemPrompt ?? (config.system === undefined && Array.isArray(saved?.appendSystemPrompt)
     ? saved.appendSystemPrompt.filter((part): part is string => typeof part === "string") : undefined);
@@ -148,7 +151,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     : Array.isArray(saved?.skills) ? saved.skills.filter((item): item is string => typeof item === "string") : [];
   const loadIdentity = config.loadIdentity || saved?.loadIdentity === true;
   const limits: RunLimits = {
-    maxRequests: config.maxTurns ?? previous?.limits?.maxRequests,
+    maxRequests: config.maxRequests ?? config.maxTurns ?? previous?.limits?.maxRequests,
     contextWindow: config.maxContextTokens ?? previous?.limits?.contextWindow,
     maxOutputTokens: config.maxOutputTokens ?? previous?.limits?.maxOutputTokens,
   };
@@ -175,25 +178,27 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
       provide(token, value) {
         ctx.provide(token, value);
         if (token.key !== StoreToken.key) return;
-        const journal = value as Store;
+        const sessionStore = value as Store;
         // 此时独占创建已成功，回滚先检查已提交记录，再由 Store 释放写锁。
         ctx.defer(async () => {
-          if (!booted && !(await journal.load()).some(({ type }) => type === "configuration")) await unlink(path);
+          if (!booted && !(await sessionStore.load()).some(({ type }) => type === "configuration")) await unlink(path);
         });
       },
     });
   }
   const basePlugins = [
     store,
-    sessionPlugin({ cwd, expectedRevision: previous?.revision }), hostDomainPlugin({ root: cwd }),
+    sessionPlugin({ cwd, expectedRevision: previous?.revision }), hostEnvironmentPlugin({ root: cwd }),
     hooksPlugin(), toolsPlugin(),
     resourcesPlugin({ env, memory, skills, loadIdentity }),
     readPlugin({ withResources: true }), historyReadPlugin(), editPlugin(), writePlugin(), bashPlugin(),
     serialExecutorPlugin(), commandsPlugin(), coreCommandsPlugin(),
   ];
   const targets = new Set([...basePlugins.map(({ name }) => name), "model-registry", "context", "loop",
-    ...(budget ? ["budget-ledger"] : []), ...(review ? ["preset-review"] : [])]);
-  const replacements = new Map(config.replacements.map(({ target, spec }) => [target, spec]));
+    ...(budget ? ["budget-ledger"] : []), ...(approval ? ["preset-review"] : [])]);
+  const replacements = new Map(config.replacements.map(({ target, spec }) => [
+    target === "host-domain" ? "host-environment" : target, spec,
+  ]));
   for (const target of replacements.keys()) {
     if (!targets.has(target)) throw new Error(`替换目标不存在：${target}`);
   }
@@ -259,7 +264,10 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const provenance: ConfigurationRecord["plugins"] = [];
   function add(plugin: Plugin, source = "builtin") {
     plugins.push(plugin);
-    provenance.push({ name: plugin.name, source });
+    // 续跑待审批批次时，配置必须匹配原先提交的内置插件名。
+    const name = keepLegacyHostProvenance && source === "builtin" && plugin.name === "host-environment"
+      ? "host-domain" : plugin.name;
+    provenance.push({ name, source });
   }
   function install(name: string, create: () => Plugin) {
     const override = overriding.get(name);
@@ -273,7 +281,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const external = imported.slice(replacements.size).map((plugin, index) => ({ plugin, source: resolve(cwd, config.plugins[index]) }));
   external.push(...(options.plugins ?? []).map((plugin) => ({ plugin, source: "injected" })));
   for (const { plugin, source } of external) if (!plugin.requires.includes(LoopToken)) add(plugin, source);
-  if (review) install("preset-review", () => reviewPresetPlugin({ mode: review }));
+  if (approval) install("preset-review", () => reviewPresetPlugin({ mode: approval }));
   if (toolNames !== undefined) add({
     name: "cli-tool-filter", requires: [ToolsToken],
     setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
@@ -283,7 +291,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
     budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
     metadata: {
-      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, review, tools: toolNames,
+      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, review: approval, tools: toolNames,
       externalModel: replacesModel,
       customBaseUrl: endpoint ? customBaseUrl : undefined,
       customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,

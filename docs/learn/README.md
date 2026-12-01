@@ -30,41 +30,43 @@
 
 ## 四层熔炉
 
+`Session` 是运行时会话服务。会话日志是只追加的预写式日志，在 TypeScript 中由 `SessionLog` 和 `SessionRecord` 表示。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。
+
 ```text
 L4  应用          apps/cli · apps/gateway · apps/inspect
-       |          将服务拼成终端、常驻宿主或只读观察器
+       |          将服务拼成终端、常驻宿主或只读会话检查器
        v
 L3  能力包        packs/*
        |          组合并发、子代理、策略、模型路由与演化
        v
 L2  标准运行时    packages/{core,models,resources,tools}
-       |          提供 Loop、Journal、模型、资源和工具协议
+       |          提供执行循环、会话服务、模型、资源和工具协议
        v
 L1  微内核        packages/kernel
                   按依赖装配插件，逆序回收服务
 
-Journal (v4) -------------------> bridges/python
-                                  同一轨迹可跨语言读取
+会话日志 (v4) -------------------> bridges/python
+                                  读取事件并导出训练轨迹
 ```
 
-应用可以直接装配下层服务。能力包通过 Token 和 Hook 使用运行时契约，核心无需知道装了哪些包。课程从 Kernel 与 Loop 开始，最后从磁盘上的 Journal 倒着检查一次请求。[四层架构与源码导览](../architecture-panorama.md)
+应用可以直接装配下层服务，能力包通过 Token 和 Hook 使用运行时契约。 [四层架构与源码导览](../architecture-panorama.md)
 
 ## 课程目录
 
 | 课 | 读完动手验证的机制 | 本课格言 |
 | --- | --- | --- |
-| [s01 · 微内核与执行循环](s01-kernel-and-loop.md) | 插件平权、三次提交、中断恢复 | 先落盘，再前进一步。 |
-| [s02 · 工具与执行域](s02-tools-and-domains.md) | 四个基础工具、Host／Worktree／Docker | 工具决定做什么，执行域决定在哪做。 |
-| [s03 · Hook 与审批断点](s03-hooks-and-checkpoints.md) | 工具门禁、策略即代码、重启续审 | 停在动作之前，凭原调用继续。 |
-| [s04 · KV 缓存与净压缩](s04-kv-cache-and-compaction.md) | 三分区、压缩活动投影、按需取回原文 | 前缀保持稳定，压缩保留原文。 |
-| [s05 · Skills 与记忆](s05-skills-and-memory.md) | 目录发现、正文按需、四层文件记忆 | 让模型先看到目录，用到哪份再打开哪份。 |
-| [s06 · 模型与根任务账本](s06-models-and-budget.md) | 双协议 SSE、七种角色、并发预算预留 | 请求发出去之前，先给它在总预算里留位置。 |
-| [s07 · 并发与子代理](s07-concurrency-and-subagents.md) | 只读并发、级联取消、分支和交接 | 并发可以改变完成时间，提交仍遵守原来的顺序。 |
-| [s08 · 窄判断与冻结路由](s08-narrow-judge-and-router.md) | HTTP Judge、投影冻结、尾部观察 | 把候选写清楚，让判断只返回一个选项。 |
-| [s09 · MCP 与 CaMeL](s09-mcp-and-camel.md) | 外部工具发现、来源污点与能力门禁 | 目录按需查，工具按真名审。 |
-| [s10 · 常驻 Gateway 与定时任务](s10-personal-gateway-and-cron.md) | 会话池、签名 Webhook、预过滤 | 入口可以有多个，会话只有一个写入者。 |
+| [s01 · 微内核与持久化循环](s01-kernel-and-loop.md) | 插件平权、三次提交、中断恢复 | 先落盘，再前进一步。 |
+| [s02 · 标准工具与执行环境](s02-tools-and-environments.md) | 四个基础工具、Host／Git Worktree／Docker | 工具决定做什么，执行环境决定在哪做。 |
+| [s03 · Hooks、策略与审批断点](s03-hooks-and-checkpoints.md) | 工具门禁、策略即代码、重启续审 | 停在动作之前，凭原调用继续。 |
+| [s04 · KV Prefix Cache 与历史压缩](s04-kv-cache-and-compaction.md) | 静态前缀、已提交消息和尾部观察 | 前缀保持稳定，压缩保留原文。 |
+| [s05 · 技能与文件记忆](s05-skills-and-memory.md) | 目录发现、正文按需、四层文件记忆 | 让模型先看到目录，用到哪份再打开哪份。 |
+| [s06 · 模型角色与根任务预算](s06-models-and-budget.md) | 双协议 SSE、七种角色、并发预算预留 | 请求发出去之前，先给它在总预算里留位置。 |
+| [s07 · 并发与子 Agent](s07-concurrency-and-subagents.md) | 只读并发、级联取消、分支和交接 | 并发可以改变完成时间，提交仍遵守原来的顺序。 |
+| [s08 · 结构化判断与模型路由](s08-judge-and-router.md) | HTTP Judge、固定路由选择、尾部观察 | 把候选写清楚，让判断只返回一个选项。 |
+| [s09 · MCP 渐进发现与 CaMeL 能力边界](s09-mcp-and-camel.md) | 外部工具发现、来源污点与能力门禁 | 目录按需查，工具按真名审。 |
+| [s10 · 个人网关与定时任务](s10-personal-gateway-and-cron.md) | 会话池、签名 Webhook、定时任务预筛 | 入口可以有多个，会话只有一个写入者。 |
 | [s11 · 有界演化与 RSI](s11-bounded-evolution-and-rsi.md) | 哈希 CAS、资产固定、双评估与退化 | 候选先验收，下一代才继承。 |
-| [s12 · Web 显微镜与后训练](s12-microscope-and-verl.md) | 字节级前缀差异、轨迹导出 | 缓存看字节，训练看轨迹。 |
+| [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md) | 字节级前缀差异、逐 run 轨迹导出 | 缓存看字节，训练看轨迹。 |
 
 ## 两条动手路径
 
@@ -80,7 +82,7 @@ node --test packages/kernel/test/kernel.test.mjs packages/core/test/loop-executo
 
 上面两份测试就是 s01 的起点。测试用受控模型回复驱动真实代码，模型 API 调用数为零。后续每课都有对应测试和完成线。需要看整仓结果时再运行 `npm test` 和 `npm run test:python`。Python 测试包含与构建产物对齐的计量断言。
 
-### 接真实模型，生成一份自己的 Journal
+### 接真实模型，生成一份自己的会话日志
 
 以下命令从仓库根目录运行。给练习专用的会话和用户资源留一块目录。
 
@@ -89,7 +91,7 @@ mkdir -p tmp/learn
 export SMELTER_HOME="$PWD/tmp/learn/home"
 ```
 
-任选一个已启动的端点。把对应的模型环境变量设为端点返回的实际模型 ID，使用支持工具调用的模型。以下每组选项都能独立运行。在同一终端继续本课程时，保留当前所选端点的环境变量。
+任选一个已启动的端点。把对应的模型环境变量设为端点实际提供的模型 ID，使用支持工具调用的模型。CLI 默认使用 `openai-compat`。以下每组选项都能独立运行。在同一终端继续本课程时，保留当前所选端点的环境变量。
 
 **vLLM 本地端点**（预设地址 `http://127.0.0.1:8000/v1`）
 
@@ -121,6 +123,6 @@ node apps/cli/dist/main.js --session tmp/learn/openai.jsonl \
   --prompt "用 read 读取 README.md，给出项目定位，并引用一行原文。"
 ```
 
-自定义云端服务可用 `--base-url` 指定端点，再用 `--api-key-env <变量名>` 选择鉴权变量。练习里用 `--resume` 续接现有 Journal。重做首次运行时换一个新的 `--session` 文件名。每章的 CLI 或脚本示例会说明观察哪项输出。真实推理的文本和工具选择由模型决定，行为断言以离线测试为准。观察或导出课可直接用公开的 Journal 样例，也可换成上面生成的会话文件。
+自定义云端服务可用 `--base-url` 指定端点，再用 `--api-key-env <变量名>` 选择鉴权变量。练习里用 `--resume` 续接现有会话，重做首次运行时换一个新的 `--session` 文件名。真实推理的文本和工具选择由模型决定，行为断言以离线测试为准。检查请求或导出轨迹时，可使用公开样例或上面生成的会话日志。
 
 课程体例致敬 [Learn Claude Code](https://github.com/shareAI-lab/learn-claude-code)。熟悉 Pi 的读者可以先查 [Pi 本体对照](../vs-pi.md)，再从 [s01](s01-kernel-and-loop.md) 跟着源码走一遍。

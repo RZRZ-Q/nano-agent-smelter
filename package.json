@@ -1,7 +1,7 @@
 {
   "name": "nano-agent-smelter",
   "version": "0.1.0",
-  "description": "Minimal plugin-equal Agent Harness smelter uniting Pi, DSH, Super Agent, Personal Agent, Jev/Laya, CaMeL, bounded evolution, MCP, and sandbox runtimes.",
+  "description": "Minimal plugin-equal Agent Harness with append-only session logs, KV-cache discipline, structured judging and routing, capability guards, bounded evolution, MCP, and execution environments.",
   "license": "MIT",
   "type": "module",
   "private": true,

@@ -1,4 +1,4 @@
-import { LoopToken, SessionToken, type ApprovalCheckpoint, type CheckpointRecord, type JournalRecord, type LoopService,
+import { LoopToken, SessionToken, type ApprovalCheckpoint, type CheckpointRecord, type SessionRecord, type LoopService,
   type Observer, type RunResult, type Session } from "@smelter/core";
 import { token, type Plugin } from "@smelter/kernel";
 import { ChannelsToken } from "./channels.js";
@@ -36,7 +36,7 @@ const inProgress = new WeakMap<Session, Set<string>>();
 const silent: Observer = { text() {}, notice() {} };
 const usage = "用法：/approve <id> 或 /reject <id> [理由]";
 
-export function listPendingApprovals(records: readonly JournalRecord[]): ApprovalCheckpoint[] {
+export function listPendingApprovals(records: readonly SessionRecord[]): ApprovalCheckpoint[] {
   const pending = new Map<string, ApprovalCheckpoint>();
   for (const record of records) {
     if (record.type !== "checkpoint") continue;

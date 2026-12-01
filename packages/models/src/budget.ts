@@ -9,7 +9,7 @@ import {
   type BudgetRecord,
   type BudgetReservationRecord,
   type BudgetSettlementRecord,
-  type JournalRecord,
+  type SessionRecord,
   type TokenUsage,
 } from "@smelter/core";
 import type { Awaitable, Plugin } from "@smelter/kernel";
@@ -127,7 +127,7 @@ function getRoot(roots: Map<string, RootBudget>, rootTaskId: string): RootBudget
   return root;
 }
 
-function restoreRoots(records: readonly JournalRecord[]): Map<string, RootBudget> {
+function restoreRoots(records: readonly SessionRecord[]): Map<string, RootBudget> {
   const roots = new Map<string, RootBudget>();
   for (const record of records) {
     if (record.type === "budget-reservation") {
@@ -186,14 +186,14 @@ function readState(roots: Iterable<RootBudget>, policy?: BudgetPolicy): BudgetLe
   };
 }
 
-export function replayBudgetState(records: readonly JournalRecord[], policy?: BudgetPolicy): BudgetLedgerState {
+export function replayBudgetState(records: readonly SessionRecord[], policy?: BudgetPolicy): BudgetLedgerState {
   return readState(restoreRoots(records).values(), policy);
 }
 
 export function createBudgetLedger(options: {
   policy: BudgetPolicy;
   persist?: (record: BudgetRecord) => Awaitable<unknown>;
-  initialRecords?: readonly JournalRecord[];
+  initialRecords?: readonly SessionRecord[];
 }): TaskBudgetLedger {
   const policy = parseBudgetPolicy(options.policy);
   const roots = restoreRoots(options.initialRecords ?? []);
@@ -264,7 +264,7 @@ export function createBudgetLedger(options: {
         try {
           await options.persist?.(record);
         } catch (error) {
-          // 写入失败时，无法确定预留是否已经进入 Journal。
+          // 写入失败时，无法确定预留是否已经进入会话日志。
           root.reservationWriteFailed = true;
           throw error;
         }

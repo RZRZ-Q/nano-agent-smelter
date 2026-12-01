@@ -2,12 +2,12 @@
 import { once } from "node:events";
 import type { Writable } from "node:stream";
 import { parseArgs } from "node:util";
-import { analyzeJournalFile } from "./analyzer.js";
+import { analyzeSessionLogFile } from "./analyzer.js";
 import { createInspectServer, type InspectServer } from "./server.js";
 
-const help = `用法：smelter-inspect <目录或 .jsonl 文件> [选项]
+const help = `用法：smelter-inspect <会话日志目录或 .jsonl 文件> [选项]
 
-  --json                     将单个日志的报告以 JSON 写入标准输出
+  --json                     将单个会话日志的报告以 JSON 写入标准输出
   --host <地址>               监听地址，默认 127.0.0.1
   --port <端口>               监听端口，默认 0（由系统分配）
   --allow-non-loopback       允许非回环监听
@@ -77,14 +77,14 @@ export async function runInspectCli(argv: readonly string[], io: InspectCliIO = 
     }
     const { values, positionals } = parsed;
     if (values.help) return write(stdout, help);
-    if (positionals.length !== 1) throw new Error("请指定一个日志目录或 .jsonl 文件，查看 --help 了解用法");
+    if (positionals.length !== 1) throw new Error("请指定一个会话日志目录或 .jsonl 文件，查看 --help 了解用法");
     if (values.port !== undefined && (!/^\d+$/.test(values.port) || Number(values.port) > 65_535)) {
       throw new Error("--port 必须是 0 到 65535 之间的整数");
     }
 
     const [rootOrFile] = positionals;
     if (values.json) {
-      const report = await analyzeJournalFile(rootOrFile);
+      const report = await analyzeSessionLogFile(rootOrFile);
       if (!signal.aborted) await write(stdout, `${JSON.stringify(report, null, 2)}\n`);
       return;
     }
@@ -98,7 +98,7 @@ export async function runInspectCli(argv: readonly string[], io: InspectCliIO = 
     const address = await server.start();
     if (signal.aborted) return;
     const host = address.family === "IPv6" ? `[${address.address}]` : address.address;
-    await write(stdout, `Inspect 已监听 http://${host}:${address.port}\n`);
+    await write(stdout, `会话检查器已监听 http://${host}:${address.port}\n`);
     if (!signal.aborted) await once(signal, "abort");
   }
 

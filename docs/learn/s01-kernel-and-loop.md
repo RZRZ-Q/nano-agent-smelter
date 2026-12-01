@@ -1,6 +1,6 @@
 # s01 · 微内核与持久化循环
 
-**[ s01 ]** › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+**[ s01 ]** › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -35,12 +35,14 @@ core          input --> [request] --> model --> [assistant]
                                       |
                           persist each before next tool
 
-[ ] marks a committed Journal record.
+[ ] marks a committed SessionRecord.
 ```
 
 `Token` 的名字便于诊断，服务身份由它的 `Symbol` 决定。应用传入提供方在前、消费者在后的顺序，内核按该顺序检查依赖。插件内部分配资源后即可登记清理，方便在 `setup` 尚未结束时失败回滚。
 
-进入循环后，每道提交边界都限制下一步能做什么。
+会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L552-L565) · [运行时会话服务](../../packages/core/src/contracts.ts#L575-L601) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
+
+每道提交边界都限制下一步能做什么。
 
 | 等待落盘的记录 | 成功提交后可以做什么 | 写入失败时停在哪里 |
 | --- | --- | --- |
@@ -80,7 +82,7 @@ core          input --> [request] --> model --> [assistant]
   }
 ```
 
-内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 Journal 的接口在运行时定义。应用的 `--replace` 也只是换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。见 [CLI 装配](../../apps/cli/src/composition.ts#L250-L267)。
+内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 也只是换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。见 [CLI 装配](../../apps/cli/src/composition.ts#L257-L279)。
 
 ### 助手消息先于工具批次
 
@@ -107,9 +109,9 @@ core          input --> [request] --> model --> [assistant]
             }
 ```
 
-`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，Journal 先写需要的 blob，再写引用它们的 `request`。执行器的串行循环在每次迭代中等待单条结果提交，随后通知 `afterTool` 并继续。参见[提交请求](../../packages/core/src/loop.ts#L127-L152)和[提交工具结果](../../packages/core/src/executor.ts#L138-L157)。
+`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。执行器的串行循环等待每条结果提交，再通知对应的 `afterTool` 或 `onDenied` Hook。见[提交请求](../../packages/core/src/loop.ts#L127-L152)、[追加请求与 blob](../../packages/core/src/session.ts#L133-L146)和[提交工具结果](../../packages/core/src/executor.ts#L138-L157)。
 
-CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看 Journal。参见[持久会话选用的 Store](../../apps/cli/src/composition.ts#L165-L167)和[追加与回滚](../../packages/core/src/store.ts#L160-L184)。
+CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。参见[持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172)和[追加与回滚](../../packages/core/src/store.ts#L160-L184)。
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
@@ -131,15 +133,15 @@ node --test --test-name-pattern='三个提交边界' packages/core/test/loop-exe
 
 测试分别让 `request`、助手消息、第一条工具结果的写入失败，数一数每种情况下模型和工具实际调用了几次。三个子测试应通过。尤其留意第三个子测试，第一件工具已经执行，第二件工具和下一次模型调用都还没开始。
 
-### 用 CLI 留下一轮 Journal
+### 用 CLI 读回会话日志
 
-这一步会请求已配置的模型。把任务放在独立的练习目录，只读一个很小的文件。
+这一步会请求已配置的模型。按[课程总纲的端点设置](README.md#接真实模型生成一份自己的会话日志)准备环境，再在独立的练习目录读取一个小文件。
 
 ```sh
 mkdir -p tmp/learn-s01
 printf 'commit before advance\n' > tmp/learn-s01/input.txt
 node apps/cli/dist/main.js \
-  --cwd tmp/learn-s01 --session session.jsonl --max-turns 4 \
+  --cwd tmp/learn-s01 --session session.jsonl --max-requests 4 \
   --prompt '请调用 read 读取 input.txt，然后原样复述该行。'
 ```
 
@@ -157,8 +159,8 @@ for (const line of lines) {
 JS
 ```
 
-成功时能看到用户消息，随后是 `request 1`、`assistant`、`toolResult read`，之后才有 `request 2`。若模型直接作答，Journal 会缺少工具结果，可以据此区分答复和真实读文件。
+成功时能看到用户消息，随后是 `request 1`、`assistant`、`toolResult read`，之后才有 `request 2`。工具是否实际读取文件，可以用会话日志中的 `toolResult` 核对。
 
 下一章用同一个循环，观察这些工具究竟在哪个目录和进程里执行。
 
-[下一章 · 标准工具与执行域](s02-tools-and-domains.md)
+[下一章 · 标准工具与执行环境](s02-tools-and-environments.md)

@@ -5,8 +5,8 @@ import { mkdir, mkdtemp, rm } from "node:fs/promises";
 import { join } from "node:path";
 import {
   HooksToken, ModelToken, SessionToken, StoreToken, ToolsToken, resolveRequestMessages, sessionPlugin,
-  type AssistantMessage, type AuxResponseRecord, type BudgetCallKey, type JournalRecord,
-  type Message, type ModelRole, type ResponseMetering, type RunScope, type TokenUsage, type ToolExecutionContext,
+  type AssistantMessage, type AuxResponseRecord, type BudgetCallKey, type Message, type ModelRole,
+  type ResponseMetering, type RunScope, type SessionRecord, type TokenUsage, type ToolExecutionContext,
 } from "@smelter/core";
 import { boot, token, type Plugin } from "@smelter/kernel";
 import { buildResponseMetering, computeBudgetCost, isTokenCount, lookupBudgetRates, TaskBudgetLimitError } from "@smelter/models";
@@ -139,6 +139,11 @@ export const BrowserJudgeToken = token<BrowserJudgeService>("BrowserJudge");
 const UNKNOWN_METERING: ResponseMetering = { tokens: "unknown", cost: "unknown" };
 const JEV_MODEL = "typesafe/jev-1.13";
 const limitDefaults = { maxSteps: 8, maxChoices: 16, maxWriter: 4, timeoutMs: 180_000, settleGraceMs: 1000 };
+const browserSessionRecordEvent = "browser-session-record";
+
+function isBrowserSessionRecordEvent(eventType: string): boolean {
+  return eventType === browserSessionRecordEvent || eventType === "browser-journal";
+}
 
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
@@ -248,11 +253,10 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
         await Promise.allSettled(closing.map(({ task }) => task));
       });
 
-      // 主 Journal 的工具批次闭合前禁止写 request。子 Journal 记录保存在父会话事件中，
-      // 批次闭合后再投影到主 Journal，供标准 summarizeUsage 读取。
+      // 子会话记录先保存在父会话事件中，等工具批次闭合后再投影，供 summarizeUsage 读取。
       let mirror = Promise.resolve();
       let publishNeeded = session.records().some(record =>
-        record.type === "plugin-event" && record.owner === owner && record.eventType === "browser-journal");
+        record.type === "plugin-event" && record.owner === owner && isBrowserSessionRecordEvent(record.eventType));
       function publish() {
         const task = mirror.then(async () => {
           if (!publishNeeded || session.interruptedToolBatch() || session.pendingCheckpoints().length) return;
@@ -261,7 +265,7 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
           const ended = new Set<string>();
           const requests = new Set<string>();
           const responses = new Set<string>();
-          const children = new Map<string, JournalRecord[]>();
+          const children = new Map<string, SessionRecord[]>();
           let revision = 0;
           for (const record of records) {
             if (record.type === "configuration") revision = record.revision;
@@ -271,8 +275,8 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
             else if (record.type === "aux-response") responses.add(record.callId);
             else if (record.type === "plugin-event" && record.owner === owner) {
               if (record.eventType === "browser-projection-interrupted" && record.runId) ended.add(record.runId);
-              if (record.eventType === "browser-journal") {
-                const { childRunId, record: entry } = record.payload as { childRunId: string; record: JournalRecord };
+              if (isBrowserSessionRecordEvent(record.eventType)) {
+                const { childRunId, record: entry } = record.payload as { childRunId: string; record: SessionRecord };
                 const entries = children.get(childRunId) ?? [];
                 entries.push(entry);
                 children.set(childRunId, entries);
@@ -386,7 +390,7 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
           } catch (error) { cleanupErrors.push(errorText(error)); }
           finally { await removeProfile(browser.profileDir); }
         }
-        function journalError(error: unknown): never {
+        function sessionLogError(error: unknown): never {
           persistenceErrors.push(errorText(error));
           controller.abort(error);
           throw error;
@@ -396,12 +400,12 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
           const configuration = session.latestConfiguration();
           if (!configuration) throw new Error("浏览辅助调用需要已配置的会话");
           const app = await boot([{
-            name: "browser-journal", requires: [], setup(childCtx) {
+            name: "browser-session-store", requires: [], setup(childCtx) {
               childCtx.provide(StoreToken, {
                 async load() { return []; },
                 async append(record) {
                   await session.appendPluginEvent({ owner, schemaVersion: "1", runId: input.scope.runId,
-                    eventType: "browser-journal", payload: { childRunId, record } });
+                    eventType: browserSessionRecordEvent, payload: { childRunId, record } });
                 },
                 async close() {},
               });
@@ -436,11 +440,11 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
           counts[kind]++;
           const nth = ++index;
           const work = (async () => {
-            const { child, scope, revision } = await (aux ??= openAux()).catch(journalError);
+            const { child, scope, revision } = await (aux ??= openAux()).catch(sessionLogError);
             const callId = randomUUID();
             const begin = Date.now();
             await child.appendRequest({ runId: childRunId, callId, role, index: nth, configuration: revision,
-              contextHooks: [], contextNotes: [{ owner, data: { kind } }], messages }).catch(journalError);
+              contextHooks: [], contextNotes: [{ owner, data: { kind } }], messages }).catch(sessionLogError);
             let response: AssistantMessage | undefined;
             let key: BudgetCallKey | undefined;
             let error: string | undefined;
@@ -496,13 +500,13 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
                 }
               } catch (cause) {
                 error ??= errorText(cause);
-                journalError(cause);
+                sessionLogError(cause);
               } finally {
                 const record = await child.appendAuxResponse({ runId: childRunId, callId, role, error,
                   response: response ?? { role: "assistant", content: [], metering: UNKNOWN_METERING,
                     stopReason: requestSignal.aborted || settle.signal.aborted ? "aborted" : "error",
                     errorMessage: error, timestamp: Date.now() },
-                  latencyMs: Date.now() - begin }).catch(journalError);
+                  latencyMs: Date.now() - begin }).catch(sessionLogError);
                 records.push({ kind, record });
               }
             }
@@ -548,8 +552,18 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
           await abortable(signal, () => mkdir(base, { recursive: true }));
           const profileDir = await abortable(signal, () => mkdtemp(join(base, "smelter-browser-")), removeProfile);
           profile = profileDir;
-          chrome = await abortable(signal, () => runtime.launchChrome({ executable: options.executable,
-            headless: true, profileDir, portWaitMs: Math.min(timeLeft(), 15_000) }), async browser => {
+          chrome = await abortable(signal, async () => {
+            try {
+              return await runtime.launchChrome({ executable: options.executable, headless: true, profileDir,
+                portWaitMs: Math.min(timeLeft(), 15_000) });
+            } catch (cause) {
+              const message = errorText(cause);
+              if (options.executable === undefined && /\b(?:MU_CHROME|KYRN_CHROME)\b/.test(message)) {
+                throw new Error(`${message}\n也可通过 browserPlugin({ executable }) 指定 Chrome 可执行文件。`, { cause });
+              }
+              throw cause;
+            }
+          }, async browser => {
             await stopChrome(browser);
             if (browser.profileDir !== profileDir) await removeProfile(profileDir);
           });

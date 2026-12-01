@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { constants } from "node:fs";
 import { link, open, realpath, unlink } from "node:fs/promises";
 import { dirname, join, resolve } from "node:path";
-import { CommandsToken, decodeJournal, newSessionFile, parseJournalV4, type SessionHeaderV4 } from "@smelter/core";
+import { CommandsToken, decodeSessionLog, newSessionFile, parseSessionLogV4, type SessionHeaderV4 } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 
 export interface ForkSessionOptions {
@@ -62,11 +62,11 @@ export async function forkSession(sourcePath: string, targetPath: string, { atCu
         end = newline + 1;
       }
     }
-    contents = decodeJournal(bytes.subarray(0, end), path);
+    contents = decodeSessionLog(bytes.subarray(0, end), path);
   } finally {
     await file.close();
   }
-  const records = parseJournalV4(contents, path);
+  const records = parseSessionLogV4(contents, path);
   const source = records[0] as SessionHeaderV4;
   return writeFork(targetPath, source, atCursor ?? records.length, contents.slice(contents.indexOf("\n") + 1), branch);
 }

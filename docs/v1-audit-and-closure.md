@@ -37,8 +37,8 @@
 
 | 编号 | 初代原型缺陷描述 | v2 根治方案与落点文件 |
 | :--- | :--- | :--- |
-| **B1** | `validateBoundary` 每次追加都序列化全量日志重跑解析并嵌套线性扫描，呈 $\Theta(R^3)$ 性能退化 | [packages/core/src/journal.ts](../packages/core/src/journal.ts)：实现 O(1) 增量 `JournalValidator`，现场写入与整文件回放共用同一状态机 |
-| **B2** | `bash` 子进程 `setsid()` 脱离进程组并继续持有管道时，`exit` 清除超时导致宿主永久挂死 | [packages/tools/src/host-domain.ts](../packages/tools/src/host-domain.ts)：保留覆盖管道排空的硬截止定时器 + `SMELTER_EXEC_ID` 同标记脱组后代回收 + `terminateAll()` 等待收束 |
+| **B1** | `validateBoundary` 每次追加都序列化全量日志重跑解析并嵌套线性扫描，呈 $\Theta(R^3)$ 性能退化 | [packages/core/src/session-log.ts](../packages/core/src/session-log.ts)：实现 O(1) 增量 `SessionLogValidator`，现场写入与整文件回放共用同一状态机 |
+| **B2** | `bash` 子进程 `setsid()` 脱离进程组并继续持有管道时，`exit` 清除超时导致宿主永久挂死 | [packages/tools/src/host-environment.ts](../packages/tools/src/host-environment.ts)：保留覆盖管道排空的硬截止定时器 + `SMELTER_EXEC_ID` 同标记脱组后代回收 + `terminateAll()` 等待收束 |
 | **B3** | 监控插件直接拼接 `systemPrompt`、上下文剪枝事后改写历史，静默打穿 KV Prefix Cache | [packages/core/src/context.ts](../packages/core/src/context.ts) 三分区装配 + [monitors.ts](../packs/judge-router/src/monitors.ts) 纯尾部观察 + [context-reducers.ts](../packs/judge-router/src/context-reducers.ts) 首次投影冻结 |
 | **B4** | 多代 RSI 手拼第二套 `boot()` 且未传任务预算，绕过发送前预算闸门并与强制预算端点不兼容 | [packs/evolution/src/rsi.ts](../packs/evolution/src/rsi.ts)：复用标准宿主与共享根 `BudgetLedger`，增加独立双评估防过拟合门禁 |
 | **B5** | 浏览器插件调用 `model.generate()` 缺少调用身份与作用域，开启 `--budget` 即报错不可用 | [packs/ecosystem/src/browser.ts](../packs/ecosystem/src/browser.ts)：透传根 `RunScope.ledger`、唯一 `callId` 与 `vision`/`lead` 角色，按子 run 绑定 revision 幂等投影 `AuxResponseRecord` |
@@ -55,11 +55,11 @@
 | **B11** | `Tools.restrict()` 只过滤声明列表未过滤 `get()`，模型仍可直接盲调被隐藏的工具 | [packages/core/src/tools.ts](../packages/core/src/tools.ts)：`definitions()` 与 `get()` 共用同一受限暴露集合并执行参数 Schema 校验 |
 | **B12** | `hooks.denied()` 无条件包装异常对象，破坏取消信号 `signal.reason` 身份导致误判为故障 | [packages/core/src/hooks.ts](../packages/core/src/hooks.ts)：检测到 `signal.aborted && error === signal.reason` 时原样透传 |
 | **B13** | 手动压缩在落盘等待期间收到取消仍返回 `completed` | [packages/core/src/loop.ts](../packages/core/src/loop.ts)：压缩落盘返回后立即复核 `signal.throwIfAborted()` |
-| **B14** | `bash` 命令含 NUL 触发同步 `spawn()` 抛错时，提前打开的两个 `0600` 工件句柄未关闭泄漏 | [packages/tools/src/host-domain.ts](../packages/tools/src/host-domain.ts)：句柄生命周期整体纳入外层 `try / finally` 并在单测中核验 `/dev/fd` 数量恒定 |
+| **B14** | `bash` 命令含 NUL 触发同步 `spawn()` 抛错时，提前打开的两个 `0600` 工件句柄未关闭泄漏 | [packages/tools/src/host-environment.ts](../packages/tools/src/host-environment.ts)：句柄生命周期整体纳入外层 `try / finally` 并在单测中核验 `/dev/fd` 数量恒定 |
 | **B15** | 现场写入缺少序号校验；新建空日志尚未写配置前被并发 `--continue` 误判为损坏文件阻断目录 | [session-files.ts](../packages/core/src/session-files.ts) + [composition.ts](../apps/cli/src/composition.ts)：区分 `ready / initializing / busy / invalid`，启动失败自动清理未提交配置的新建空日志 |
 | **B16** | 管理命令未监听 `stdout` `EPIPE`；启动期异步加载与 `boot()` 无法被 `SIGINT` 中断回滚 | [apps/cli/src/cli.ts](../apps/cli/src/cli.ts) + [packages/kernel/src/index.ts](../packages/kernel/src/index.ts)：全输出流挂接 `EPIPE` 静默退出，信号贯穿异步插件工厂与 `boot(signal)` |
-| **B17** | Skill 未校验响应字节绑定；Forge 漏掉运行中 L2 补充；演化目录先 `mkdir` 后检查软链 | [packs/evolution/src/store.ts](../packs/evolution/src/store.ts) + [forge.ts](../packs/evolution/src/forge.ts)：先检父目录软链再建目录，四类资产统一校验响应 SHA-256，反馈收集完整覆盖跨轮 L2 `supplementIds` |
-| **B18** | 显式传入的非法 Skill 仅记诊断未中止启动；旧报告漏列崩溃未结束的 v1 开放 run；测试污染用户目录 | [skills.ts](../packages/resources/src/skills.ts) 非法显式 Skill 直接阻断启动；[legacy-reader.ts](../packages/core/src/legacy-reader.ts) & [analyzer.ts](../apps/inspect/src/analyzer.ts) 保留开放 v1 run；[test-kit](../packages/test-kit/src/index.ts) 全量隔离 `HOME` / `SMELTER_HOME` / `GIT_CONFIG` |
+| **B17** | Skill 未校验响应字节绑定；Forge 漏掉运行中补充；演化目录先 `mkdir` 后检查软链 | [packs/evolution/src/store.ts](../packs/evolution/src/store.ts) + [evolution.ts](../packs/evolution/src/evolution.ts)：先检父目录软链再建目录，四类资产统一校验响应 SHA-256，反馈收集完整覆盖跨轮运行中补充 `supplementIds` |
+| **B18** | 显式传入的非法 Skill 仅记诊断未中止启动；旧报告漏列崩溃未结束的 v1 开放 run；测试污染用户目录 | [skills.ts](../packages/resources/src/skills.ts) 非法显式 Skill 直接阻断启动；[session-log-reader.ts](../packages/core/src/session-log-reader.ts) & [analyzer.ts](../apps/inspect/src/analyzer.ts) 保留开放 v1 run；[test-kit](../packages/test-kit/src/index.ts) 全量隔离 `HOME` / `SMELTER_HOME` / `GIT_CONFIG` |
 
 ---
 
@@ -68,30 +68,30 @@
 | 机制领域 | v2 落点模块 | 状态 |
 | :--- | :--- | :--- |
 | 事务平权微内核 & 可逆生命周期 | [packages/kernel](../packages/kernel) | 已落地（151 行，0 依赖） |
-| Journal v4（Blob 去重 + 插件事件）+ v1–v3 只读兼容 | [packages/core](../packages/core) | 已落地 |
+| 会话日志 v4（Blob 去重 + 插件事件）+ v1–v3 只读兼容 | [packages/core](../packages/core) | 已落地 |
 | 三分区 KV Prefix Cache 结构保护 | [packages/core](../packages/core) | 已落地 |
 | 七角色路由 + OpenAI/Anthropic 原生 SSE + 本地免鉴权预设 | [packages/models](../packages/models) | 已落地 |
 | 按 `rootTaskId` 隔离的并发原子根预算账本 + 四档诚实计量 | [packages/models](../packages/models) | 已落地 |
 | 四层纯文件个人/项目记忆 + 准入审计链 + Skills 渐进披露 | [packages/resources](../packages/resources) + [packs/personal](../packs/personal) | 已落地 |
 | POSIX 进程组 + 脱组进程回收 + 大输出流式工件 + Unicode 分页 | [packages/tools](../packages/tools) | 已落地 |
 | Super Agent：只读并发 + 写屏障执行器 | [packs/super-agent](../packs/super-agent) | 已落地 |
-| Super Agent：原生 Subagent（共账 + 级联取消 + 独占域自动释放） | [packs/super-agent](../packs/super-agent) | 已落地 |
+| Super Agent：原生 Subagent（共账 + 级联取消 + 独占环境自动释放） | [packs/super-agent](../packs/super-agent) | 已落地 |
 | Super Agent：无锁会话分支 `/fork`、`/handoff`、受控后台任务 | [packs/super-agent](../packs/super-agent) | 已落地 |
 | 受控投机预执行（显式声明 + ABA 版本复核 + JSON 一致快照） | [packs/super-agent](../packs/super-agent) | 已落地 |
-| 三档隔离执行域（Host / Git Worktree / 硬化 Docker 实态核验） | [packages/tools](../packages/tools) + [packs/sandbox-security](../packs/sandbox-security) | 已落地 |
+| 三种执行环境（Host / Git Worktree / 硬化 Docker 实态核验） | [packages/tools](../packages/tools) + [packs/sandbox-security](../packs/sandbox-security) | 已落地 |
 | Policy-as-Code 路径/命令守门 + 策略哈希审批断点 | [packs/sandbox-security](../packs/sandbox-security) | 已落地 |
-| 通用 CaMeL 能力污点流引擎（并集/交集/MCP 统一身份/防误重放） | [packs/sandbox-security](../packs/sandbox-security) | 已落地 |
-| 通用 HTTP Judge（本地 25ms 小模型 + OpenRouter）+ `judge_items` | [packs/judge-router](../packs/judge-router) | 已落地 |
+| 通用 CaMeL-inspired 能力污点流引擎（并集/交集/MCP 统一身份/防误重放） | [packs/sandbox-security](../packs/sandbox-security) | 已落地 |
+| 通用 HTTP Judge（本地低延迟小模型 + OpenRouter）+ `judge_items` | [packs/judge-router](../packs/judge-router) | 已落地 |
 | 缓存安全尾部监控/进度观察 + 首次投影冻结上下文减重与召回 | [packs/judge-router](../packs/judge-router) | 已落地 |
 | 冻结语义/规则路由器（含非密钥部署头与自定义适配器版本校验） | [packs/judge-router](../packs/judge-router) | 已落地 |
 | 零 SDK 标准 MCP Client（`stdio` + Streamable HTTP + `deferred` 发现） | [packs/ecosystem](../packs/ecosystem) | 已落地 |
 | `mu` 浏览子循环（23 文件验哈希 + 根预算接线 + 全阶段可取消） | [packs/ecosystem](../packs/ecosystem) | 已落地 |
-| LCM 内容寻址摘要 DAG + RLM 有界只读递归检视 | [packs/ecosystem](../packs/ecosystem) | 已落地 |
-| Personal Agent：HMAC Webhook 通道 + 防空烧轮转 Cron + 跨重启审批 | [packs/personal](../packs/personal) | 已落地 |
+| LCM-inspired 内容寻址摘要 DAG + 有界只读上下文检索 `search_context` | [packs/ecosystem](../packs/ecosystem) | 已落地 |
+| Personal Agent：HMAC Webhook 通道 + 定时任务预筛轮转 Cron + 跨重启审批 | [packs/personal](../packs/personal) | 已落地 |
 | 常驻守护进程 Gateway（一会话一 App + 回环/Token 门禁 + 防 XSS 控制台） | [apps/gateway](../apps/gateway) | 已落地 |
-| 泛化演化存储（`versionHash` CAS）+ 可验证程序技能 + Forge + 双评估 RSI | [packs/evolution](../packs/evolution) | 已落地 |
-| 零框架只读 Web 显微镜（字节级 Prefix Diff + KV 缓存曲线） | [apps/inspect](../apps/inspect) | 已落地 |
-| 零依赖 Python 桥（v1–v4 读取 + TS 计量黄金对齐 + `verl` 导出 + 模板） | [bridges/python](../bridges/python) | 已落地 |
+| 泛化演化存储（`versionHash` CAS）+ 可验证程序技能 + Evolution 插件 + 双评估 RSI | [packs/evolution](../packs/evolution) | 已落地 |
+| 零框架只读会话检查器（字节级 Prefix Diff + KV 缓存曲线） | [apps/inspect](../apps/inspect) | 已落地 |
+| 零依赖 Python 桥（v1–v4 读取 + TS 计量黄金对齐 + 轨迹导出 + 模板） | [bridges/python](../bridges/python) | 已落地 |
 | 三组脱敏可复现实证包（含诚实负结果记录） | [benchmarks](../benchmarks) | 已落地 |
 
 ---

@@ -1,7 +1,7 @@
 import { constants } from "node:fs";
 import { open, realpath } from "node:fs/promises";
-import type { JournalRecord, RunResult, RunStartRecord, SessionHeaderV4 } from "./contracts.js";
-import { parseJournalV4 } from "./journal.js";
+import type { SessionRecord, RunResult, RunStartRecord, SessionHeaderV4 } from "./contracts.js";
+import { parseSessionLogV4 } from "./session-log.js";
 
 export type LegacySessionHeader = {
   type: "session";
@@ -10,7 +10,7 @@ export type LegacySessionHeader = {
   cwd: string;
 } & ({ version: 1 | 3 } | { version: 2; profile: "source-report-v1" });
 
-export type LegacyJournalRecord = Record<string, unknown> & { type: string };
+export type LegacySessionRecord = Record<string, unknown> & { type: string };
 
 export interface RunSummary {
   runId: string;
@@ -21,23 +21,23 @@ export interface RunSummary {
   status: RunResult["status"] | "open";
 }
 
-export interface LegacyJournal {
+export interface LegacySessionLog {
   version: 1 | 2 | 3;
   header: LegacySessionHeader;
-  records: LegacyJournalRecord[];
+  records: LegacySessionRecord[];
   runs: RunSummary[];
   isLegacy: true;
 }
 
-export interface JournalV4 {
+export interface SessionLogV4 {
   version: 4;
   header: SessionHeaderV4;
-  records: JournalRecord[];
+  records: SessionRecord[];
   runs: RunSummary[];
   isLegacy: false;
 }
 
-export type AnyJournal = LegacyJournal | JournalV4;
+export type SessionLog = LegacySessionLog | SessionLogV4;
 
 // 冻结的旧版格式只用于校验和检查，不参与 v4 写入或运行。
 type AssistantMessage = {
@@ -120,7 +120,7 @@ interface ReportIntentData {
 }
 
 /** 补充要求不另起用户回合；尚未进入业务请求的旧补充也继续保留原文。 */
-function protectedUserMessages(records: readonly LegacyJournalRecord[]): { goal: number; supplements: number[] } {
+function protectedUserMessages(records: readonly LegacySessionRecord[]): { goal: number; supplements: number[] } {
   const messages: MessageRecord[] = [];
   const pending = new Set<string>();
   for (const record of records) {
@@ -177,7 +177,7 @@ function budgetCost(budget: TaskBudget, usage: BudgetSettlementRecord["usage"]):
   return (usage.input * budget.rates.input + usage.cacheRead * budget.rates.cacheRead + usage.output * budget.rates.output) / 1_000_000;
 }
 
-function taskBudgetState(records: readonly LegacyJournalRecord[], budget: TaskBudget) {
+function taskBudgetState(records: readonly LegacySessionRecord[], budget: TaskBudget) {
   const reservations = new Map<string, BudgetReservationRecord>();
   const settlements = new Map<string, BudgetSettlementRecord>();
   const key = (record: BudgetReservationRecord | BudgetSettlementRecord) => JSON.stringify([record.request.runId, record.request.index]);
@@ -328,7 +328,7 @@ function message(value: unknown, allowSystem = false): boolean {
   return role === "toolResult" && name(value.toolCallId) && name(value.toolName) && typeof value.isError === "boolean";
 }
 
-export function readLegacyJournal(text: string, path = "旧版 Journal"): LegacyJournal {
+export function parseLegacySessionLog(text: string, path = "旧版会话日志"): LegacySessionLog {
   let line = 1;
   function require(condition: unknown, reason: string): asserts condition {
     if (!condition) throw new Error(`${path}:${line}: ${reason}`);
@@ -338,7 +338,7 @@ export function readLegacyJournal(text: string, path = "旧版 Journal"): Legacy
   line = lines.length;
   require(text.endsWith("\n"), "缺少行末换行，不能追加不完整记录");
   lines.pop();
-  const records: LegacyJournalRecord[] = [];
+  const records: LegacySessionRecord[] = [];
   let header: LegacySessionHeader | undefined;
   let revision = 0;
   let restricted = false;
@@ -713,7 +713,7 @@ export function readLegacyJournal(text: string, path = "旧版 Journal"): Legacy
         require(false, `未知或重复的记录类型：${String(record.type)}`);
       }
     }
-    records.push(record as LegacyJournalRecord);
+    records.push(record as LegacySessionRecord);
   }
   require(header && revision > 0, "缺少 configuration，初始化不完整");
   // 未结束 run、未取得 assistant 的 request、未配对工具调用都是需要保留的原始事实。
@@ -724,7 +724,7 @@ export function readLegacyJournal(text: string, path = "旧版 Journal"): Legacy
   };
 }
 
-export function decodeJournal(bytes: Buffer, source: string): string {
+export function decodeSessionLog(bytes: Buffer, source: string): string {
   try {
     return new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes);
   } catch (error) {
@@ -732,7 +732,7 @@ export function decodeJournal(bytes: Buffer, source: string): string {
   }
 }
 
-export function parseAnyJournal(text: string, source: string): AnyJournal {
+export function parseSessionLog(text: string, source: string): SessionLog {
   const firstLine = text.split("\n", 1)[0];
   let first: unknown;
   try {
@@ -740,9 +740,9 @@ export function parseAnyJournal(text: string, source: string): AnyJournal {
   } catch {
     // 交给旧版解析器报告带行号的 JSON 或尾行错误。
   }
-  if (!object(first) || first.version !== 4) return readLegacyJournal(text, source);
+  if (!object(first) || first.version !== 4) return parseLegacySessionLog(text, source);
 
-  const records = parseJournalV4(text, source);
+  const records = parseSessionLogV4(text, source);
   const runs = new Map<string, RunSummary>();
   let configuration = 0;
   for (const record of records) {
@@ -766,12 +766,12 @@ export function parseAnyJournal(text: string, source: string): AnyJournal {
   return { version: 4, header: records[0] as SessionHeaderV4, records, runs: [...runs.values()], isLegacy: false };
 }
 
-export async function readAnyJournal(filePath: string): Promise<AnyJournal> {
+export async function readSessionLog(filePath: string): Promise<SessionLog> {
   const path = await realpath(filePath);
   const file = await open(path, constants.O_RDONLY | constants.O_NONBLOCK | constants.O_NOFOLLOW);
   try {
     if (!(await file.stat()).isFile()) throw new Error(`${filePath}: 会话必须是普通文件`);
-    return parseAnyJournal(decodeJournal(await file.readFile(), filePath), filePath);
+    return parseSessionLog(decodeSessionLog(await file.readFile(), filePath), filePath);
   } finally {
     await file.close();
   }

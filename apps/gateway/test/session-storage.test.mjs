@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { mkdir, readdir, readFile, realpath, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
-import { SessionToken, jsonlStorePlugin, managedSessionDirectory, readAnyJournal, sessionPlugin } from "@smelter/core";
+import { SessionToken, jsonlStorePlugin, managedSessionDirectory, readSessionLog, sessionPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "../../../packages/test-kit/src/index.ts";
 import { SessionPool } from "../dist/index.js";
@@ -92,7 +92,7 @@ test("配置提交前关闭会话池，清理暂存日志并释放写锁", async
   const rejected = assert.rejects(pool.sendMessage("interrupted", "/help"), /网关会话池已关闭/);
   try {
     const stagingPath = await Promise.race([entered.promise, rejected.then(() => assert.fail("会话启动提前结束"))]);
-    assert.deepEqual((await readAnyJournal(stagingPath)).records.map(({ type }) => type), ["session"]);
+    assert.deepEqual((await readSessionLog(stagingPath)).records.map(({ type }) => type), ["session"]);
     const { sessions: [session] } = await pool.listDiagnostics();
     assert.equal(session.path, join(directory, "interrupted.jsonl"));
     assert.equal(session.status, "initializing");

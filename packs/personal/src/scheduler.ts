@@ -1,8 +1,8 @@
 import { randomUUID } from "node:crypto";
 import { addAbortListener } from "node:events";
 import {
-  BudgetLedgerToken, DomainToken, LoopToken, SessionToken,
-  type BudgetLedger, type ExecutionDomain, type LoopService, type Observer, type RunResult, type Session,
+  BudgetLedgerToken, ExecutionEnvironmentToken, LoopToken, SessionToken,
+  type BudgetLedger, type ExecutionEnvironment, type LoopService, type Observer, type RunResult, type Session,
 } from "@smelter/core";
 import { token, type Awaitable, type Plugin } from "@smelter/kernel";
 import { JudgeToken, type JudgeService } from "@smelter/pack-judge-router";
@@ -28,7 +28,7 @@ export interface ScheduledJob {
 }
 
 export interface SchedulerEvent {
-  type: "heartbeat-skipped" | "overlap-skipped" | "scheduled-failed";
+  type: "job-skipped" | "job-deferred" | "job-failed";
   jobId: string;
   sessionId: string;
   timestamp: number;
@@ -37,10 +37,10 @@ export interface SchedulerEvent {
 
 export interface SchedulerSession {
   loop: Pick<LoopService, "run">;
-  domain?: ExecutionDomain;
+  environment?: ExecutionEnvironment;
   ledger?: BudgetLedger;
   /** 语义预过滤需要读取目标会话中已提交的 Judge 记录。 */
-  journal?: Pick<Session, "startRun" | "endRun"> & Partial<Pick<Session, "records">>;
+  session?: Pick<Session, "startRun" | "endRun"> & Partial<Pick<Session, "records">>;
 }
 
 export interface SchedulerOptions {
@@ -177,11 +177,11 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
   const event = ({ id, sessionId }: ScheduledJob, type: SchedulerEvent["type"], timestamp: number, reason: string) =>
     recordEvent({ type, jobId: id, sessionId, timestamp, reason });
 
-  async function judgeAllows(job: ScheduledJob, input: string, question: string, session: SchedulerSession, rootTaskId: string) {
-    const { domain, ledger, journal } = session;
-    if (!judge || !domain || !ledger) throw new Error(`任务 ${job.id} 的 Judge 需要执行域和根任务 BudgetLedger`);
-    if (!journal?.records) throw new Error(`任务 ${job.id} 的 Judge 需要可读取的目标会话 Journal`);
-    const records = journal.records.bind(journal);
+  async function judgeAllows(job: ScheduledJob, input: string, question: string, target: SchedulerSession, rootTaskId: string) {
+    const { environment, ledger, session } = target;
+    if (!judge || !environment || !ledger) throw new Error(`任务 ${job.id} 的 Judge 需要执行环境和根任务 BudgetLedger`);
+    if (!session?.records) throw new Error(`任务 ${job.id} 的 Judge 需要能读取目标 Session 的记录`);
+    const records = session.records.bind(session);
     const requests = new Map<string, string>();
     const releaseUnissued = "releaseUnissued" in ledger && typeof ledger.releaseUnissued === "function"
       ? ledger.releaseUnissued.bind(ledger) : undefined;
@@ -204,13 +204,13 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
       state: ledger.state.bind(ledger),
       ...(releaseUnissued && { releaseUnissued }),
     };
-    await journal.startRun({ runId: rootTaskId, rootTaskId, kind: "plugin" });
+    await session.startRun({ runId: rootTaskId, rootTaskId, kind: "plugin" });
     let status: RunResult["status"] = "failed";
     try {
       signal.throwIfAborted();
       const { choice } = await judge.judge({
         input, instruction: `${question}\n肯定选 run，否定或无法判断选 skip。`, options: ["run", "skip"],
-        scope: { domain, ledger: judgeLedger, rootTaskId, sessionId: job.sessionId, runId: rootTaskId, signal },
+        scope: { environment, ledger: judgeLedger, rootTaskId, sessionId: job.sessionId, runId: rootTaskId, signal },
       });
       signal.throwIfAborted();
       if (choice !== "run" && choice !== "skip") throw new Error("Judge 返回无效的调度选择");
@@ -222,7 +222,7 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
       status = "completed";
       return choice === "run";
     } finally {
-      await journal.endRun({ runId: rootTaskId, modelRequests: 0, status: signal.aborted ? "cancelled" : status });
+      await session.endRun({ runId: rootTaskId, modelRequests: 0, status: signal.aborted ? "cancelled" : status });
     }
   }
 
@@ -256,10 +256,10 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
       }
     } catch (error) {
       if (error === signal.reason && signal.aborted) return;
-      await event(job, "scheduled-failed", at, error instanceof Error ? error.message : String(error));
+      await event(job, "job-failed", at, error instanceof Error ? error.message : String(error));
       return;
     }
-    await event(job, "heartbeat-skipped", at, "pre-filter");
+    await event(job, "job-skipped", at, "pre-filter");
   }
 
   function enqueue(operation: () => Awaitable<unknown>) {
@@ -286,7 +286,7 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
       const cooling = at - entry.lastAttempt < (job.minCooldownMs ?? 0);
       if (!overlap && !cooling && sessions.size >= maxConcurrency) {
         entry.deferredAt ??= at;
-        due.push(enqueue(() => event(job, "overlap-skipped", at, "capacity")));
+        due.push(enqueue(() => event(job, "job-deferred", at, "capacity")));
         continue;
       }
       entry.deferredAt = undefined;
@@ -298,9 +298,9 @@ export function createScheduler({ jobs, resolveSession, recordEvent, judge, obse
         entry.nextAt += (Math.floor((at - entry.nextAt) / interval) + 1) * interval;
       }
       if (overlap) {
-        due.push(enqueue(() => event(job, "overlap-skipped", at, overlap)));
+        due.push(enqueue(() => event(job, "job-skipped", at, overlap)));
       } else if (cooling) {
-        due.push(enqueue(() => event(job, "heartbeat-skipped", at, "cooldown")));
+        due.push(enqueue(() => event(job, "job-skipped", at, "cooldown")));
       } else {
         cursor = (index + 1) % entries.length;
         entry.pending = true;
@@ -384,16 +384,16 @@ export function schedulerPlugin(options: SchedulerPluginOptions): Plugin {
   return {
     name,
     requires: [...(defaultSession ? [LoopToken] : []), ...(defaultSession || !options.recordEvent ? [SessionToken] : []),
-      ...(judge ? [JudgeToken] : []), ...(judge && defaultSession ? [DomainToken] : []), ...(bindLedger ? [BudgetLedgerToken] : [])],
+      ...(judge ? [JudgeToken] : []), ...(judge && defaultSession ? [ExecutionEnvironmentToken] : []), ...(bindLedger ? [BudgetLedgerToken] : [])],
     setup(ctx) {
       function bindSession() {
-        const journal = ctx.get(SessionToken);
+        const session = ctx.get(SessionToken);
         const loop = ctx.get(LoopToken);
-        const domain = judge ? ctx.get(DomainToken) : undefined;
+        const environment = judge ? ctx.get(ExecutionEnvironmentToken) : undefined;
         const ledger = bindLedger ? ctx.get(BudgetLedgerToken) : undefined;
         return (sessionId: string) => {
-          if (sessionId !== journal.header.sessionId) throw new Error(`调度器无法解析会话：${sessionId}`);
-          return { loop, domain, ledger, journal };
+          if (sessionId !== session.header.sessionId) throw new Error(`调度器无法解析会话：${sessionId}`);
+          return { loop, environment, ledger, session };
         };
       }
       function bindEventLog() {

@@ -3,8 +3,8 @@ import { readFile } from "node:fs/promises";
 import { join } from "node:path";
 import test, { after, before } from "node:test";
 import {
-  BudgetLedgerToken, DomainToken, SessionToken, contextPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin,
-  memoryStorePlugin, parseJournalV4, serialExecutorPlugin, sessionPlugin, toolsPlugin,
+  BudgetLedgerToken, ExecutionEnvironmentToken, SessionToken, contextPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin,
+  memoryStorePlugin, parseSessionLogV4, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { budgetLedgerPlugin } from "@smelter/models";
@@ -37,13 +37,13 @@ const heartbeat = (options = {}) => ({
 });
 
 const configuration = { systemPrompt: "固定前缀", sources: [], plugins: [] };
-const domain = () => ({ kind: "test", root: project.cwd });
+const environment = () => ({ kind: "test", root: project.cwd });
 
 async function bootScheduler(t, install, model, extra = [], store = memoryStorePlugin()) {
   const plugin = install("fixture");
   const app = await boot([
     store, sessionPlugin({ cwd: project.cwd }),
-    { name: "test-domain", requires: [], setup(ctx) { ctx.provide(DomainToken, domain()); } },
+    { name: "test-environment", requires: [], setup(ctx) { ctx.provide(ExecutionEnvironmentToken, environment()); } },
     model.plugin, hooksPlugin(), toolsPlugin(), contextPlugin(), serialExecutorPlugin(),
     ...extra,
     loopPlugin(configuration, { bindBudgetLedger: extra.length > 0 }),
@@ -107,7 +107,7 @@ test("确定性心跳跳过主模型，间隔唤醒合并欠期并保护冷却�
   assert.deepEqual(attempts, [100]);
   assert.deepEqual(session.records().filter(record => record.type === "plugin-event").map(record =>
     [record.eventType, record.payload.reason, record.payload.timestamp]),
-  [["heartbeat-skipped", "pre-filter", 100], ["heartbeat-skipped", "cooldown", 200]]);
+  [["job-skipped", "pre-filter", 100], ["job-skipped", "cooldown", 200]]);
 
   await scheduler.tick(1_050);
   await scheduler.tick(1_050);
@@ -138,8 +138,8 @@ const judgePolicy = {
   ratesByModel: { "local-http": { input: 0, output: 0, cacheRead: 0, explicitZero: true } },
 };
 
-test("HTTP Judge 请求先写入目标 Journal，辅助响应与调度共用根任务预算", async t => {
-  const journal = join(project.sessionsDir, "scheduler-judge.jsonl");
+test("HTTP Judge 请求先写入目标 Session，辅助响应与调度共用根任务预算", async t => {
+  const sessionPath = join(project.sessionsDir, "scheduler-judge.jsonl");
   const callIds = [];
   let session;
   const mock = createMockFetch(["skip", "run"].map((choice, index) => ({
@@ -149,7 +149,7 @@ test("HTTP Judge 请求先写入目标 Journal，辅助响应与调度共用根�
       assert.deepEqual(request.options, ["run", "skip"]);
       assert.match(request.instruction, /是否有新事项/);
       assert.equal(request.input, `当前状态 ${(index + 1) * 100}`);
-      const records = parseJournalV4(await readFile(journal, "utf8"));
+      const records = parseSessionLogV4(await readFile(sessionPath, "utf8"));
       const saved = records.findLast(record => record.type === "request" && record.role === "judge");
       assert.equal(session.resolveRequestMessages(saved)[1].content, body);
       callIds.push(saved.callId);
@@ -164,18 +164,18 @@ test("HTTP Judge 请求先写入目标 Journal，辅助响应与调度共用根�
     jobs: [heartbeat({ sessionId, preFilter: { question: "是否有新事项", input: ({ now }) => `当前状态 ${now}` } })],
     now: () => 0, autoStart: false,
   });
-  const setup = await bootScheduler(t, makePlugin, model, extra, jsonlStorePlugin(journal));
+  const setup = await bootScheduler(t, makePlugin, model, extra, jsonlStorePlugin(sessionPath));
   const { app, scheduler } = setup;
   session = setup.session;
   await scheduler.tick(100);
   assert.equal(model.calls.length, 0);
-  assert.ok(session.records().some(record => record.type === "plugin-event" && record.eventType === "heartbeat-skipped"));
+  assert.ok(session.records().some(record => record.type === "plugin-event" && record.eventType === "job-skipped"));
   await scheduler.tick(200);
   mock.assertExhausted();
   assert.equal(model.calls.length, 1);
   const ledger = app.get(BudgetLedgerToken);
   assert.equal(model.calls[0].options.scope.ledger, ledger);
-  const records = parseJournalV4(await readFile(journal, "utf8"));
+  const records = parseSessionLogV4(await readFile(sessionPath, "utf8"));
   const reservations = records.filter(record => record.type === "budget-reservation");
   assert.equal(reservations.length, 2);
   assert.deepEqual(reservations.map(record => record.key.callId), callIds);
@@ -186,7 +186,7 @@ test("HTTP Judge 请求先写入目标 Journal，辅助响应与调度共用根�
   assert.equal(ledger.state().activeInFlight, 0);
 });
 
-test("未绑定 Journal 的 HTTP Judge 在预留和发送前失败", async t => {
+test("未绑定 Session 的 HTTP Judge 在预留和发送前失败", async t => {
   const mock = createMockFetch([]);
   const extra = [budgetLedgerPlugin(judgePolicy, { useSession: true }), httpJudgePlugin({
     protocol: "local-http", url: judgeUrl, fetch: mock.fetch, bindBudgetLedger: true,
@@ -201,7 +201,7 @@ test("未绑定 Journal 的 HTTP Judge 在预留和发送前失败", async t => 
   assert.equal(app.get(BudgetLedgerToken).state().requests, 0);
   assert.equal(model.calls.length, 0);
   assert.match(session.records().find(record => record.type === "plugin-event" &&
-    record.eventType === "scheduled-failed")?.payload.reason, /先在目标会话记录 request/);
+    record.eventType === "job-failed")?.payload.reason, /先在目标会话记录 request/);
 });
 
 test("同频任务按轮转顺序取得容量，容量延后保留原到期时间", async () => {
@@ -268,9 +268,9 @@ test("调度器限制并发、按会话阻止重叠并等待已开始的任务�
   await scheduler.tick(200);
   assert.deepEqual(calls.map(([id]) => id), ["primary", "other"]);
   assert.deepEqual(events.map(({ type, jobId, reason }) => [type, jobId, reason]), [
-    ["overlap-skipped", "same-session", "session-active"], ["overlap-skipped", "overflow", "capacity"],
-    ["overlap-skipped", "overflow", "capacity"], ["overlap-skipped", "heartbeat", "job-active"],
-    ["overlap-skipped", "same-session", "session-active"], ["overlap-skipped", "other", "job-active"],
+    ["job-skipped", "same-session", "session-active"], ["job-deferred", "overflow", "capacity"],
+    ["job-deferred", "overflow", "capacity"], ["job-skipped", "heartbeat", "job-active"],
+    ["job-skipped", "same-session", "session-active"], ["job-skipped", "other", "job-active"],
   ]);
 
   let closed = false;

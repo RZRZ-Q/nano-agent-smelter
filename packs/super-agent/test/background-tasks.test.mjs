@@ -32,7 +32,7 @@ test("后台任务达到上限后拒绝注册，取消收束后释放名额", as
 
   const results = [];
   const scope = { rootTaskId: "root", sessionId: "session", runId: "run",
-    signal: new AbortController().signal, domain: { kind: "test", root: cwd } };
+    signal: new AbortController().signal, environment: { kind: "test", root: cwd } };
   await app.get(ExecutorToken).executeBatch([
     { id: "cancel", type: "toolCall", name: "bg_cancel", arguments: { id: first.id } },
     { id: "status", type: "toolCall", name: "bg_status", arguments: { id: first.id } },

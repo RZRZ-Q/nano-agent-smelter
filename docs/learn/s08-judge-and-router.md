@@ -1,12 +1,12 @@
-# s08 · 窄判断与冻结路由
+# s08 · 结构化判断与模型路由
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › **[ s08 ]** | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › **[ s08 ]** | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
 > *把候选写清楚，让判断只返回一个选项。*
 >
-> **Harness 层** · L3 能力包，窄判断、冻结投影、会话路由与观察。
+> **Harness 层** · L3 能力包，结构化判断、冻结投影、会话路由与尾部观察。
 
 ## 问题
 
@@ -21,7 +21,7 @@ task -> first applicable [explicit / rule / semantic Judge / default]
                                            |
                                            +-> route snapshot -> model group
 
-raw tool result ----------------------------> Journal
+raw tool result ----------------------------> Session Log
        |                                      ^
        +--> rules or Judge picks passage      | recall_tool_result
                       |
@@ -34,17 +34,17 @@ recent rounds -> monitor/progress -> dynamic tail of next request
 
 Judge 接收问题、候选列表和判断说明，返回原始列表中的一个 `choice`。HTTP 插件支持完整地址的 `local-http` 和 OpenRouter Decisions，校验响应长度和选项，并区分超时、传输失败、无效 JSON 等情况。默认响应上限为 24 KiB。若接入根账本，发请求前先预留，端点须能执行传入的 `max_tokens`。当前预算模式可用支持此字段的 `local-http`，OpenRouter Decisions 适配接口会拒绝带预算的调用。
 
-约 25 ms 是本地窄判断的延迟目标。仓库的 Python 模板默认用确定性规则返回标签，替换回调即可接本地小模型。实际延迟取决于所用的模型、输入长度、部署和测量范围。
+约 25 ms 是本地 Judge 处理短输入和有限标签时的延迟目标，范围仅涵盖单次判断。示例 `local_http_judge.py` 默认用确定性规则选标签，也可通过 `create_server(judge=…)` 接入遵循同一协议的本地模型。 [本地 Judge 示例](../../bridges/python/examples/local_http_judge.py#L42-L55)
 
 ### 首次投影冻结
 
-`toolContextPlugin` 和 `testLogContextPlugin` 为长工具输出生成短视图。`projectedContextPlugin` 只在结果首次进入请求前考虑减重，并要求提供 `recall_tool_result`。规则保留关键行。可选的 Judge 只能在规则投影和候选原文片段之间选择。被选中的片段逐字保留，原始结果继续存在于 Journal。
+`toolContextPlugin` 和 `testLogContextPlugin` 为长工具输出生成短视图。`projectedContextPlugin` 只在结果首次进入请求前考虑减重，并要求提供 `recall_tool_result`。规则保留关键行。可选的 Judge 只能在规则投影和候选原文片段之间选择。被选中的片段逐字保留，原始结果继续保存在会话日志中。
 
 同一结果后续以第一次已落盘请求中的字节为准，重启后也从该请求恢复投影。需要复查时，模型带工具调用 ID 和消息索引读回原文，分页继续处理。`messageIndex` 还能区分会话内复用同一工具调用 ID 的结果。
 
 ### 冻结路由与尾部提醒
 
-路由先查显式 profile，再取第一条命中规则。配置了语义判断时，Judge 只能在已声明的 profile ID 中选择。以上入口都缺席时使用默认 profile。首次选择与模型部署指纹写入 Journal，续接沿用同一模型组并校验端点、费率和适配器版本。凭据头不进入部署指纹。
+路由先查显式 profile，再取第一条命中规则。配置了语义判断时，Judge 只能在已声明的 profile ID 中选择。其余情况使用默认 profile。首次选择与模型部署指纹写入会话日志，续接沿用同一模型组并校验端点、费率和适配器版本。凭据头不进入部署指纹。 [路由快照](../../packs/judge-router/src/router.ts#L130-L148) · [部署指纹](../../packs/judge-router/src/router.ts#L249-L270)
 
 `taskMonitorPlugin` 用最近几轮的行动检查停滞，`taskProgressPlugin` 用证据重复或错误检查进展。两者都可选规则或 Judge，满足触发条件且过了冷却期才判断。发现问题时用 `tailContext` 附到下一次请求。轮次与冷却可以从已提交的请求恢复，前缀和重叠历史的字节仍保持稳定。
 
@@ -115,7 +115,7 @@ Judge 接收问题、候选列表和判断说明，返回原始列表中的一�
 | --- | --- | --- | --- |
 | 路由 | 虚拟模型可以逐请求选择物理模型，也可以用 Jev 分类器。 [虚拟模型文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/virtual-models.md) | `opusplan` 按计划阶段和执行阶段切换模型。 [模型配置](https://code.claude.com/docs/en/model-config#opusplan-model-setting) | 首次选择并锁定会话模型组，续接核对部署一致性。 |
 | 结果减重 | Codemode 可以先筛选输出，再把脚本结果交给模型。 [Codemode 文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/codemode.md) | 接近上下文上限时可自动压缩对话，`/compact` 支持指定保留重点。 [工作方式](https://code.claude.com/docs/en/how-claude-code-works) | 工具输出的短视图随首次请求冻结，原文可以按页召回。 |
-| 运行提醒 | 扩展可在 `turn_end` 建议继续运行，或附加消息。 [扩展文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/extensions.md) | Hook 的 `additionalContext` 可随工具结果或 Stop 反馈交给模型。 [Hook 参考](https://code.claude.com/docs/en/hooks#add-context-for-claude) | 监控判断通过尾部观察生效，冷却可随 Journal 恢复。 |
+| 运行提醒 | 扩展可在 `turn_end` 建议继续运行，或附加消息。 [扩展文档](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/extensions.md) | Hook 的 `additionalContext` 可随工具结果或 Stop 反馈交给模型。 [Hook 参考](https://code.claude.com/docs/en/hooks#add-context-for-claude) | 监控判断通过尾部观察生效，冷却可随会话日志恢复。 |
 
 ## 动手试一试
 
@@ -130,7 +130,7 @@ node --test packs/judge-router/test/http-judge.test.mjs \
 在仓库根目录启动真正的本地 HTTP 服务。它只监听回环地址，用确定性规则回答。
 
 ```sh
-python3 bridges/python/examples/http_judge_25ms_template.py --port 8765
+python3 bridges/python/examples/local_http_judge.py --port 8765
 ```
 
 另开一个终端发请求。
@@ -158,10 +158,10 @@ export const judge = httpJudgePlugin({
 export const items = judgeItemsPlugin();
 PLUGIN
 node apps/cli/dist/main.js --session "$lab/session.jsonl" \
-  --plugin "$lab/judge-tools.mjs#judge" --plugin "$lab/judge-tools.mjs#items" \
+  --extension "$lab/judge-tools.mjs#judge" --extension "$lab/judge-tools.mjs#items" \
   --prompt '调用 judge_items，将 status is ready 和 status is blocked 分成 blocked、ready 两类，按原输入顺序给出标签。'
 ```
 
-模型成功调用工具后，查看 Journal 中的 `judge_items` 结果，预期依次为 `ready`、`blocked`。其中还会有 `judge` 角色的辅助计量记录。实验结束后用 Ctrl+C 停止 Python 服务。
+模型成功调用工具后，查看会话日志中的 `judge_items` 结果，预期依次为 `ready`、`blocked`。其中还会有 `judge` 角色的辅助计量记录。实验结束后用 Ctrl+C 停止 Python 服务。
 
 下一章把外部工具接入同一工具与策略表，见 [s09 · MCP 与 CaMeL](s09-mcp-and-camel.md)。

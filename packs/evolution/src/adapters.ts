@@ -5,7 +5,7 @@ import {
   type RunScope, type ToolResultMessage, type ToolResultOutput,
 } from "@smelter/core";
 import type { Awaitable, PluginContext } from "@smelter/kernel";
-import { createDockerDomain } from "@smelter/pack-sandbox-security";
+import { createDockerEnvironment } from "@smelter/pack-sandbox-security";
 import type { EvolutionAdapter, EvolutionStore } from "./store.js";
 
 const SOURCE_LIMIT = 64 * 1024;
@@ -334,7 +334,7 @@ export class ProgramSkillRuntime {
       }
       let output: ToolResultOutput;
       try {
-        output = await tool.execute(structuredClone(args), { cwd, scope, signal, domain: scope.domain });
+        output = await tool.execute(structuredClone(args), { cwd, scope, signal, environment: scope.environment });
       } catch (error) {
         signal.throwIfAborted();
         output = { isError: true, content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }] };
@@ -356,11 +356,11 @@ export class ProgramSkillRuntime {
   private async script(program: Extract<Program, { mode: "sandbox-script" }>,
     input: ProgramSkillRunInput<unknown>, versionId: string): Promise<Attempt> {
     const { scope } = input;
-    if (!this.options.sandbox) return { status: "blocked", reason: "沙箱脚本需要显式配置独立 Docker 执行域" };
-    const domain = await createDockerDomain({ ...this.options.sandbox, network: "none" }, scope.signal);
+    if (!this.options.sandbox) return { status: "blocked", reason: "沙箱脚本需要显式配置独立 Docker 执行环境" };
+    const environment = await createDockerEnvironment({ ...this.options.sandbox, network: "none" }, scope.signal);
     try {
       await this.record(scope.runId, "program-skill-step", { versionId, index: 0, tool: "sandbox-script" });
-      const execution = await domain.spawn({ command: "/bin/sh", shell: false,
+      const execution = await environment.spawn({ command: "/bin/sh", shell: false,
         args: ["-c", program.script, "program-skill", JSON.stringify(input.args ?? {})],
         timeoutMs: 10_000, captureLimitBytes: 64 * 1024 }, scope.signal);
       scope.signal.throwIfAborted();
@@ -375,7 +375,7 @@ export class ProgramSkillRuntime {
       return matched ? { status: "completed", results: [output] }
         : { status: "failed", reason: "沙箱脚本执行失败或未满足期望" };
     } finally {
-      await domain.terminateAll();
+      await environment.terminateAll();
     }
   }
 

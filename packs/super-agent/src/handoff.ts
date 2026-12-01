@@ -1,6 +1,6 @@
 import {
-  CommandsToken, JournalValidator, projectContext, type ApprovalCheckpoint, type ConversationMessage,
-  type JournalRecord, type ModelRole, type SpawnOutcome, type TokenUsage,
+  CommandsToken, SessionLogValidator, projectContext, type ApprovalCheckpoint, type ConversationMessage,
+  type SessionRecord, type ModelRole, type SpawnOutcome, type TokenUsage,
 } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 import { summarizeUsage, type RoleUsage } from "@smelter/models";
@@ -25,7 +25,7 @@ export interface HandoffData {
   }>>;
 }
 
-function unmatchedRoleBudget(records: readonly JournalRecord[]): HandoffData["roleBudget"] {
+function unmatchedRoleBudget(records: readonly SessionRecord[]): HandoffData["roleBudget"] {
   const call = (runId: string, callId: string, role: ModelRole) => JSON.stringify([runId, callId, role]);
   const requests = new Set(records.flatMap(record => record.type === "request"
     ? [call(record.runId, record.callId, record.role)] : []));
@@ -60,11 +60,11 @@ function excerpt(text: string): string {
   return line.length <= 240 ? line : `${line.slice(0, 239)}…`;
 }
 
-export function createHandoff(records: readonly JournalRecord[], { goal }: { goal?: string } = {}) {
-  const journal = new JournalValidator();
+export function createHandoff(records: readonly SessionRecord[], { goal }: { goal?: string } = {}) {
+  const sessionLog = new SessionLogValidator();
   const artifacts = new Set<string>();
   for (const record of records) {
-    journal.append(record);
+    sessionLog.append(record);
     if (record.type === "message" && record.message.role === "toolResult") {
       const saved = record.message.details?.artifacts as SpawnOutcome["artifacts"];
       for (const ref of [saved?.stdout?.ref, saved?.stderr?.ref]) {
@@ -74,8 +74,8 @@ export function createHandoff(records: readonly JournalRecord[], { goal }: { goa
   }
   const lastGoal = records.findLast(record => record.type === "message" &&
     record.message.role === "user" && record.supplementId === undefined);
-  const compaction = journal.latestCompaction;
-  const active = projectContext(journal.messages, compaction);
+  const compaction = sessionLog.latestCompaction;
+  const active = projectContext(sessionLog.messages, compaction);
   const recentMessages = active.slice(compaction ? 1 : 0).flatMap(message => {
     const text = excerpt(messageText(message));
     return text ? [{ role: message.role, text }] : [];
@@ -84,9 +84,9 @@ export function createHandoff(records: readonly JournalRecord[], { goal }: { goa
     .filter(([, usage]) => usage.requests > 0 || usage.responses > 0));
   const data: HandoffData = {
     goal: goal?.trim() || (lastGoal?.type === "message" ? messageText(lastGoal.message).trim() : "") || null,
-    configurationRevision: journal.revision || null,
+    configurationRevision: sessionLog.revision || null,
     activeContext: { messageCount: active.length, summary: compaction?.summary ?? null, recentMessages },
-    unresolvedApprovals: structuredClone([...journal.pendingCheckpoints.values()]),
+    unresolvedApprovals: structuredClone([...sessionLog.pendingCheckpoints.values()]),
     artifactRefs: [...artifacts],
     roleUsage,
     roleBudget: unmatchedRoleBudget(records),

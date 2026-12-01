@@ -5,8 +5,8 @@ import { lstat, open, readdir, realpath, stat } from "node:fs/promises";
 import { createServer, type IncomingMessage, type ServerResponse } from "node:http";
 import { isIP, type AddressInfo } from "node:net";
 import { basename, isAbsolute, join, relative, resolve, sep } from "node:path";
-import { decodeJournal } from "@smelter/core";
-import { analyzeJournalText } from "./analyzer.js";
+import { decodeSessionLog } from "@smelter/core";
+import { analyzeSessionLogText } from "./analyzer.js";
 import { renderInspectHtml } from "./ui.js";
 
 export interface InspectServerOptions {
@@ -64,13 +64,13 @@ function fileError(error: unknown) {
   return undefined;
 }
 
-function isJournalId(id: string) {
+function isSessionLogId(id: string) {
   return id.endsWith(".jsonl") && !/[/\\\0]/.test(id);
 }
 
 async function filePath(source: Source, id: string) {
   if (id.split(/[/\\]/).includes("..") || isAbsolute(id)) throw new HttpError(403, "日志路径越界");
-  if (!isJournalId(id)) throw new HttpError(400, "日志 ID 必须是 .jsonl 文件名");
+  if (!isSessionLogId(id)) throw new HttpError(400, "日志 ID 必须是 .jsonl 文件名");
   if (source.fixedFile !== undefined && id !== source.fixedFile) throw new HttpError(404, "日志文件不存在");
 
   const target = await realpath(source.fixedFile === undefined ? join(source.path, id) : source.path);
@@ -87,7 +87,7 @@ async function filePath(source: Source, id: string) {
 async function listFiles(source: Source) {
   const names = source.fixedFile === undefined ? await readdir(source.path) : [source.fixedFile];
   const files: { id: string; name: string }[] = [];
-  for (const name of names.filter(isJournalId).sort()) {
+  for (const name of names.filter(isSessionLogId).sort()) {
     try {
       if ((await stat(await filePath(source, name))).isFile()) files.push({ id: name, name });
     } catch (error) {
@@ -114,7 +114,7 @@ async function readReport(source: Source, id: string) {
     await file.close();
   }
   try {
-    return analyzeJournalText(decodeJournal(bytes, path), path);
+    return analyzeSessionLogText(decodeSessionLog(bytes, path), path);
   } catch (error) {
     throw new HttpError(422, error instanceof Error ? error.message : "日志内容无效");
   }
@@ -137,7 +137,7 @@ export function createInspectServer(options: InspectServerOptions): InspectServe
       const info = await stat(path);
       if (info.isDirectory()) return { path };
       const fixedFile = basename(configuredPath);
-      if (isJournalId(fixedFile) && path.endsWith(".jsonl") && info.isFile()) return { path, fixedFile };
+      if (isSessionLogId(fixedFile) && path.endsWith(".jsonl") && info.isFile()) return { path, fixedFile };
       throw new Error("Inspect 输入必须是目录或普通 .jsonl 文件");
     })();
   }

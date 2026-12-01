@@ -14,7 +14,7 @@ export function renderInspectHtml({ nonce }: InspectHtmlOptions = {}): string {
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>会话检查 · Smelter Inspect</title>
+  <title>会话检查器 · Smelter Inspect</title>
   <style${nonceAttribute}>
     :root {
       color-scheme: light;
@@ -132,8 +132,8 @@ export function renderInspectHtml({ nonce }: InspectHtmlOptions = {}): string {
     </div>
   </header>
   <main>
-    <h1>会话检查</h1>
-    <p id="status" class="status" role="status">正在读取日志列表…</p>
+    <h1>会话检查器</h1>
+    <p id="status" class="status" role="status">正在读取会话日志列表…</p>
     <div id="report" hidden>
       <dl id="metrics" class="metrics" aria-label="会话关键指标"></dl>
       <div class="section-grid">
@@ -507,13 +507,13 @@ function inspectPage(): void {
       for (const [index, config] of configurations.entries()) {
         const item = el("li");
         const label = index === 0 ? `修订 ${config.revision}` : `修订 ${configurations[index - 1].revision} → ${config.revision}`;
-        item.append(el("strong", label), dataDetail("查看 Evolution / Forge 配置", { evolution: config.evolution, forge: config.forge }));
+        item.append(el("strong", label), dataDetail("查看 Evolution 配置", { evolution: config.evolution, forge: config.forge }));
         lineage.append(item);
       }
       parent.append(lineage);
     }
     if (events.length > 0) parent.append(evolutionEvents(events));
-    if (parent.childElementCount === 0) parent.append(empty("日志中没有 Evolution 或 Forge 谱系记录。"));
+    if (parent.childElementCount === 0) parent.append(empty("会话日志中没有 Evolution 谱系记录。"));
   }
 
   function evolutionEvents(events: InspectReport["evolution"]["events"]): HTMLElement {
@@ -761,7 +761,7 @@ function inspectPage(): void {
       file.addEventListener("change", loadReport);
       await loadReport();
     } catch (error) {
-      updateStatus(`无法读取日志列表。${error instanceof Error ? error.message : ""}`, true);
+      updateStatus(`无法读取会话日志列表。${error instanceof Error ? error.message : ""}`, true);
     }
   }
 

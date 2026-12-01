@@ -10,7 +10,7 @@ import type {
   CompactionRecord,
   ConfigurationRecord,
   ConversationMessage,
-  JournalRecord,
+  SessionRecord,
   Message,
   RequestRecord,
   RunStartRecord,
@@ -167,7 +167,7 @@ interface RunIndex {
 }
 
 /** 每条记录只访问自身载荷和已有索引。提交操作在 Store 写入完成后才发布索引。 */
-export class JournalValidator {
+export class SessionLogValidator {
   readonly configurations = new Map<number, ConfigurationRecord>();
   readonly blobs = new Map<string, BlobRecord>();
   readonly messages: ConversationMessage[] = [];
@@ -219,7 +219,7 @@ export class JournalValidator {
 
   prepare(value: unknown, stagedBlobs?: ReadonlyMap<string, BlobRecord>): () => void {
     requireRecord(object(value), "每行必须是记录对象");
-    const record = value as unknown as JournalRecord;
+    const record = value as unknown as SessionRecord;
     if (!this.header) {
       requireRecord(record.type === "session", "首条记录必须是 session header");
       requireRecord(record.version === 4, "不支持的 session version");
@@ -545,11 +545,11 @@ export class JournalValidator {
   }
 }
 
-export function parseJournalV4(text: string, source = "Journal v4"): JournalRecord[] {
+export function parseSessionLogV4(text: string, source = "会话日志 v4"): SessionRecord[] {
   requireRecord(text.length > 0, `${source}:1: 会话文件为空`);
   const lines = text.split("\n");
   requireRecord(lines.pop() === "", `${source}:${lines.length + 1}: 缺少行末换行，记录不完整`);
-  const validator = new JournalValidator();
+  const validator = new SessionLogValidator();
   return lines.map((line, index) => {
     try {
       const record = JSON.parse(line, (_key, value: unknown) => {
@@ -557,7 +557,7 @@ export function parseJournalV4(text: string, source = "Journal v4"): JournalReco
         return value;
       });
       validator.append(record);
-      return record as JournalRecord;
+      return record as SessionRecord;
     } catch (cause) {
       throw new Error(`${source}:${index + 1}: ${cause instanceof Error ? cause.message : String(cause)}`, { cause });
     }

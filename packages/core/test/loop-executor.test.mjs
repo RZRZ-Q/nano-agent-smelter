@@ -3,7 +3,7 @@ import { test } from "node:test";
 import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, tempProject } from "@smelter/test-kit";
 import {
-  BudgetLedgerToken, ContextToken, DomainToken, ExecutorToken, HooksToken, LoopToken, SessionToken, StoreToken, ToolsToken,
+  BudgetLedgerToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken, SessionToken, StoreToken, ToolsToken,
   contextPlugin, hooksPlugin, loopPlugin, memoryStorePlugin, serialExecutorPlugin, sessionPlugin,
   singleStepLoopPlugin, toolsPlugin,
 } from "@smelter/core";
@@ -25,7 +25,7 @@ async function harness(t, {
   const model = createFakeModel(turns);
   Object.assign(model.service, modelRoutes);
   const executions = [];
-  const domain = { kind: "test", root: cwd };
+  const environment = { kind: "test", root: cwd };
   const registration = {
     name: "test-registration",
     requires: [ToolsToken, HooksToken],
@@ -41,13 +41,13 @@ async function harness(t, {
     },
   };
   const app = await boot([
-    store ?? memoryStorePlugin(initial), sessionPlugin({ cwd }), provide("test-domain", DomainToken, domain),
+    store ?? memoryStorePlugin(initial), sessionPlugin({ cwd }), provide("test-environment", ExecutionEnvironmentToken, environment),
     ...(ledger ? [provide("test-ledger", BudgetLedgerToken, ledger)] : []),
     model.plugin, hooksPlugin(), toolsPlugin(), registration, context, serialExecutorPlugin(),
     (singleStep ? singleStepLoopPlugin : loopPlugin)(configuration, limits),
   ]);
   t.after(() => app.close());
-  return { app, cwd, model, domain, executions, loop: app.get(LoopToken), session: app.get(SessionToken) };
+  return { app, cwd, model, environment, executions, loop: app.get(LoopToken), session: app.get(SessionToken) };
 }
 
 test("模型与工具只能在相应记录提交后推进", async t => {
@@ -181,7 +181,7 @@ test("外部 RunScope 信号贯穿模型请求和工具并取消任务", async t
   assert.equal(scope.rootTaskId, "root");
   assert.equal(scope.parentRunId, "parent");
   assert.equal(scope.ledger, ledger);
-  assert.equal(scope.domain, runtime.domain);
+  assert.equal(scope.environment, runtime.environment);
   assert.equal(runtime.executions[0].context.scope, scope);
   controller.abort(reason);
   const result = await run;
@@ -421,7 +421,7 @@ test("执行器将工具错误转为结果，Hook 和序列化错误向上抛", 
   });
   const commits = [];
   const options = {
-    cwd: runtime.cwd, scope: { runId: "executor", signal: new AbortController().signal, domain: runtime.domain },
+    cwd: runtime.cwd, scope: { runId: "executor", signal: new AbortController().signal, environment: runtime.environment },
     notice() {}, async commit(result) { commits.push(result); },
   };
   const executor = runtime.app.get(ExecutorToken);

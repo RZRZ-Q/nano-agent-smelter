@@ -1,6 +1,6 @@
 # s03 · Hooks、策略与审批断点
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › **[ s03 ]** › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › **[ s03 ]** › [s04](s04-kv-cache-and-compaction.md) | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -35,11 +35,11 @@
           afterTool   onDenied           [decision] -> resume batch
 ```
 
-`policyGuardPlugin` 用普通 TypeScript 配置表达策略。可列出允许和禁止的工具，为 `write` 和 `edit` 限制可写根目录，以正则筛查 `bash` 命令，或指定需要审批的工具。禁止列表和被命中的命令限制会先于这个策略自己的审批分支生效。宿主写入根目录检查面向 Host 和 Worktree 的文件操作，Shell 的进程隔离仍由执行域承担。见[策略字段](../../packs/sandbox-security/src/policy-guard.ts#L7-L14)和[规则实现](../../packs/sandbox-security/src/policy-guard.ts#L48-L103)。
+`policyGuardPlugin` 用 TypeScript 配置允许和禁止的工具、可写根目录、禁止的 `bash` 命令正则，以及需要审批的工具。拒绝规则先于审批分支生效。配置 `allowWriteRoots` 时，Host 和 Worktree 上的 `write`、`edit` 按宿主路径校验，Docker 中的这两个工具调用会被该规则拒绝。容器内命令的进程隔离由 Docker 执行环境提供。见[策略字段](../../packs/sandbox-security/src/policy-guard.ts#L7-L14)和[规则实现](../../packs/sandbox-security/src/policy-guard.ts#L48-L103)。
 
-CLI 的 `--review checkpoint` 是练习用的内置预设。它按实际注册工具的 `readOnly` 效果决定是否挂起，无需另外编写策略插件。参见[审查预设](../../apps/cli/src/preset-review.ts)。
+CLI 的 `--approval checkpoint` 启用内置审批预设，对未声明为 `readOnly` 的工具调用挂起待批。参见 [CLI 审批预设](../../apps/cli/src/preset-review.ts#L4-L19)。
 
-`ApprovalCheckpoint` 保存 run、工具调用 ID、原参数、批次位置、策略哈希和请求审批的 Hook 所有者。审批结果同样进入 Journal。重开会话后，执行器能找到最初提交的助手消息和同一条工具调用。
+`ApprovalCheckpoint` 保存 run、工具调用 ID、原参数、批次位置、策略哈希和请求审批的 Hook 所有者。审批结果同样进入会话日志。重开会话后，执行器能找到最初提交的助手消息和同一条工具调用。
 
 ## 源码拆解
 
@@ -116,12 +116,12 @@ node --test --test-name-pattern='checkpoint 审批在重启后' apps/cli/test/cl
 
 ### 关闭 CLI 后查询，再批准或拒绝
 
-以下流程会请求已配置的模型，并且只在练习目录写入样例。第一次 CLI 会在写入前退出。
+以下流程会请求已配置的模型，并且只在练习目录写入样例。第一次 CLI 会在写入前退出。如果模型配置使用了 `--base-url` 或 `--api-key-env`，每次续接都沿用这些选项。
 
 ```sh
 mkdir -p tmp/learn-s03
 node apps/cli/dist/main.js --cwd tmp/learn-s03 \
-  --session session.jsonl --review checkpoint --max-turns 6 \
+  --session session.jsonl --approval checkpoint --max-requests 6 \
   --prompt '请直接调用 write，将 approved 写入当前目录的 result.txt，只做这一次文件写入。'
 node apps/cli/dist/main.js --cwd tmp/learn-s03 \
   --resume session.jsonl --prompt '/pending'
@@ -138,7 +138,7 @@ node apps/cli/dist/main.js --cwd tmp/learn-s03 \
 cat tmp/learn-s03/result.txt
 ```
 
-应看到 `approved`。要练习拒绝，先用干净的目录创建新断点，再用 `/reject` 替换最后一次命令中的 `/approve`，预期文件仍不存在，Journal 中出现 `action` 为 `rejected` 的记录。
+应看到 `approved`。要练习拒绝，先用干净的目录创建新断点，再用 `/reject` 替换最后一次命令中的 `/approve`，预期文件仍不存在，会话日志中出现 `action` 为 `rejected` 的记录。
 
 下一章追踪模型会看到哪些已提交消息，以及如何按需找回早期工具输出。
 

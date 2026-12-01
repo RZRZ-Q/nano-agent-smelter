@@ -2,7 +2,7 @@ import assert from "node:assert/strict";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  DomainToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin,
+  ExecutionEnvironmentToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin,
   memoryStorePlugin, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -19,13 +19,13 @@ const check = (value, index) => assistantReply({
 async function setup(t, { plugins, turns, results, cwd, store = memoryStorePlugin(), approvalCall }) {
   cwd ??= (await tempProject(t)).cwd;
   const model = createFakeModel(turns);
-  const domain = { kind: "test", root: cwd };
+  const environment = { kind: "test", root: cwd };
   const app = await boot([
     store, sessionPlugin({ cwd }), model.plugin, hooksPlugin(), toolsPlugin(),
     {
       name: "monitor-test-fixture", requires: [ToolsToken, HooksToken],
       setup(ctx) {
-        ctx.provide(DomainToken, domain);
+        ctx.provide(ExecutionEnvironmentToken, environment);
         if (approvalCall) {
           ctx.get(HooksToken).beforeTool(ctx.name, ({ callId }) => callId === approvalCall
             ? { allow: "suspend", policyHash: "test-approval", reason: "需要审批" }

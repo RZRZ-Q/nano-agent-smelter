@@ -8,7 +8,7 @@ import { test } from "node:test";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { promisify } from "node:util";
 import { composeApp, parseArgs, resolveModelConfig, runCli } from "@smelter/cli";
-import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, ToolsToken, listSessionFiles, readAnyJournal } from "@smelter/core";
+import { BudgetLedgerToken, CommandsToken, LoopToken, ModelToken, SessionToken, ToolsToken, listSessionFiles, readSessionLog } from "@smelter/core";
 import { tempProject } from "@smelter/test-kit";
 
 const main = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -83,22 +83,22 @@ async function onlySession(project) {
 test("parseArgs 解析会话、模型、插件、资源、预算、审批、运行和输出选项", async t => {
   const { cwd } = await tempProject(t);
   const parsed = parseArgs([
-    "--session", "journal.jsonl", "--cwd", cwd, "--provider", "vllm", "--base-url", "https://models.invalid/v1",
+    "--session", "session.jsonl", "--cwd", cwd, "--provider", "vllm", "--base-url", "https://models.invalid/v1",
     "--model", "local-model", "--api-key-env", "TEST_MODEL_KEY", "--thinking", "high",
     "--plugin", "one.mjs", "--plugin", "two.mjs", "--replace", "model-registry=local.mjs",
     "--system", "固定系统提示词", "--memory", "project", "--skill", "one.md", "--skill", "two.md", "--load-identity",
-    "--budget", "maxUsd=0.5,maxRequests=20", "--review", "checkpoint", "--plain", "--prompt", "离线运行",
-    "--max-turns", "6", "--max-context-tokens", "32000", "--max-output-tokens", "1500",
+    "--budget", "maxUsd=0.5,maxRequests=20", "--approval", "checkpoint", "--plain", "--prompt", "离线运行",
+    "--max-requests", "6", "--max-context-tokens", "32000", "--max-output-tokens", "1500",
   ]);
   assert.deepEqual(parsed, {
-    session: "journal.jsonl", resume: undefined, cwd, provider: "vllm", baseUrl: "https://models.invalid/v1",
+    session: "session.jsonl", resume: undefined, cwd, provider: "vllm", baseUrl: "https://models.invalid/v1",
     model: "local-model", apiKeyEnv: "TEST_MODEL_KEY", thinking: "high",
     plugins: ["one.mjs", "two.mjs"], replacements: [{ target: "model-registry", spec: "local.mjs" }],
     system: "固定系统提示词", memory: "project", skills: ["one.md", "two.md"], loadIdentity: true,
-    budget: { maxUsd: 0.5, maxRequests: 20 }, review: "checkpoint", plain: true, prompt: "离线运行",
-    maxTurns: 6, maxContextTokens: 32000, maxOutputTokens: 1500, continue: false, listSessions: false, help: false,
+    budget: { maxUsd: 0.5, maxRequests: 20 }, approval: "checkpoint", plain: true, prompt: "离线运行",
+    maxRequests: 6, maxContextTokens: 32000, maxOutputTokens: 1500, continue: false, listSessions: false, help: false,
   });
-  assert.equal(parseArgs(["--resume", "journal.jsonl"]).resume, "journal.jsonl");
+  assert.equal(parseArgs(["--resume", "session.jsonl"]).resume, "session.jsonl");
   assert.equal(parseArgs(["--continue"]).continue, true);
   assert.equal(parseArgs(["--list-sessions"]).listSessions, true);
   assert.equal(parseArgs(["--help"]).help, true);
@@ -110,7 +110,7 @@ test("parseArgs 解析会话、模型、插件、资源、预算、审批、运�
     [["--thinking", "wrong"], /--thinking/],
     [["--review", "wrong"], /--review/],
     [["--replace", "model-registry"], /--replace/],
-    [["--continue", "--resume", "journal.jsonl"], /--continue|--resume/],
+    [["--continue", "--resume", "session.jsonl"], /--continue|--resume/],
   ]) {
     assert.throws(() => parseArgs(args), error);
   }
@@ -170,7 +170,7 @@ test("续接旧会话时裸模型费率只归原端点，新端点需要匹配�
   const first = await start(["--provider", "vllm", "--budget", "maxUsd=1,maxRequests=8"]);
   await first.close();
   const { path } = await onlySession(project);
-  const { records } = await readAnyJournal(path);
+  const { records } = await readSessionLog(path);
   const policy = records.find(({ type }) => type === "configuration").budgetPolicy;
   const zero = policy.ratesByModel["vllm:local"];
   policy.ratesByModel = { local: zero };
@@ -223,7 +223,34 @@ test("外部模型替换同一装配槽，未知替换目标报错", async t => 
   }
 });
 
-test("--prompt 执行工具并写入 v4 Journal，列表、自动续接和指定续接共享同一会话", async t => {
+test("host-environment 和旧 host-domain 替换同一内置插件", async t => {
+  const project = await offlineProject(t);
+  const plugin = join(project.cwd, "custom-environment.mjs");
+  await writeFile(plugin, `
+    import { hostEnvironmentPlugin } from ${JSON.stringify(import.meta.resolve("@smelter/tools"))};
+    export default { ...hostEnvironmentPlugin({ root: ${JSON.stringify(project.cwd)} }), name: "custom-environment" };
+  `);
+  for (const name of ["host-environment", "host-domain"]) {
+    const result = await invoke(project, [...project.modelArgs, "--replace", `${name}=${plugin}`, "--plain"], ["/plugins\n", "/exit\n"]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /custom-environment/);
+  }
+});
+
+test("新旧模型请求上限都在工具调用后阻止下一次请求", async t => {
+  const project = await offlineProject(t);
+  for (const option of ["--max-requests", "--max-turns"]) {
+    const path = join(project.cwd, `${option.slice(2)}.jsonl`);
+    const result = await invoke(project, [...project.modelArgs, "--session", path, option, "1", "--prompt", "写入文件"]);
+    assert.equal(result.code, 1, result.stderr);
+    assert.match(result.stderr, /request_limit/);
+    const sessionLog = await readSessionLog(path);
+    assert.equal(sessionLog.runs[0].status, "limited");
+    assert.equal(sessionLog.runs[0].requests, 1);
+  }
+});
+
+test("--prompt 执行工具并写入 v4 会话日志，列表、自动续接和指定续接共享同一会话", async t => {
   const project = await offlineProject(t);
   const run = await invoke(project, [...project.modelArgs, "--prompt", "写入文件"]);
   assert.equal(run.code, 0, run.stderr);
@@ -231,10 +258,10 @@ test("--prompt 执行工具并写入 v4 Journal，列表、自动续接和指定
   assert.equal(await readFile(join(project.cwd, "result.txt"), "utf8"), "离线工具结果");
 
   const { path, header } = await onlySession(project);
-  const journal = await readAnyJournal(path);
-  assert.equal(journal.version, 4);
-  assert.equal(journal.runs[0].status, "completed");
-  const commits = journal.records.flatMap(record => record.type === "request" ? ["request"]
+  const sessionLog = await readSessionLog(path);
+  assert.equal(sessionLog.version, 4);
+  assert.equal(sessionLog.runs[0].status, "completed");
+  const commits = sessionLog.records.flatMap(record => record.type === "request" ? ["request"]
     : record.type === "message" && record.message.role !== "user" ? [record.message.role] : []);
   assert.deepEqual(commits, ["request", "assistant", "toolResult", "request", "assistant"]);
 
@@ -248,7 +275,7 @@ test("--prompt 执行工具并写入 v4 Journal，列表、自动续接和指定
   assert.equal(resumed.code, 0, resumed.stderr);
   assert.match(resumed.stdout, /写入文件｜自动续接｜指定续接/);
   assert.equal((await onlySession(project)).header.sessionId, header.sessionId);
-  assert.deepEqual((await readAnyJournal(path)).runs.map(item => item.status), ["completed", "completed", "completed"]);
+  assert.deepEqual((await readSessionLog(path)).runs.map(item => item.status), ["completed", "completed", "completed"]);
 });
 
 test("位置参数、打印模式和 stdin 各提交一条完整提示词", async t => {
@@ -353,17 +380,17 @@ test("共享 CommandsToken 提供帮助、插件、上下文、计量和手动�
   } finally {
     await app.close();
   }
-  const { records } = await readAnyJournal(path);
+  const { records } = await readSessionLog(path);
   assert.ok(records.some(record => record.type === "compaction" && record.reason === "manual" && record.summary === "离线摘要"));
 });
 
-test("--review deny 阻止写入并提交工具错误", async t => {
+test("--approval deny 阻止写入并提交工具错误", async t => {
   const project = await offlineProject(t);
-  const result = await invoke(project, [...project.modelArgs, "--review", "deny", "--prompt", "写入文件"]);
+  const result = await invoke(project, [...project.modelArgs, "--approval", "deny", "--prompt", "写入文件"]);
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /写入被阻止/);
   await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
-  const { records } = await readAnyJournal((await onlySession(project)).path);
+  const { records } = await readSessionLog((await onlySession(project)).path);
   const configuration = records.find(record => record.type === "configuration");
   assert.deepEqual(configuration.tools.map(({ name }) => name), ["read", "read_history"]);
   const tool = records.find(record => record.type === "message" && record.message.role === "toolResult");
@@ -397,7 +424,7 @@ test("审查两种模式均按替换工具实际声明的只读效果判断", as
         "--review", mode, "--session", path, "--prompt", `调用 ${name}`]);
       assert.equal(result.code, 0, result.stderr);
       await assert.rejects(access(join(project.cwd, `${name}.executed`)), { code: "ENOENT" });
-      const { records, runs } = await readAnyJournal(path);
+      const { records, runs } = await readSessionLog(path);
       const configuration = records.find(({ type }) => type === "configuration");
       assert.equal(configuration.tools.some(tool => tool.name === name), mode === "checkpoint");
       if (mode === "checkpoint") {
@@ -416,7 +443,7 @@ test("同一 CLI 可查询待审批工具并批准继续", async t => {
   const result = await invoke(project, [...project.modelArgs, "--plain", "--review", "checkpoint"],
     "写入文件\n/pending\n/approve\n");
   assert.equal(result.code, 0, result.stderr);
-  const { records } = await readAnyJournal((await onlySession(project)).path);
+  const { records } = await readSessionLog((await onlySession(project)).path);
   const decisions = records.filter(record => record.type === "checkpoint");
   assert.deepEqual(decisions.map(record => record.action), ["suspended", "approved"]);
   assert.ok(result.stdout.includes(decisions[0].checkpoint.id), result.stdout);
@@ -431,7 +458,7 @@ test("/reject 恢复任务并跳过待审批工具", async t => {
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /写入被阻止/);
   await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
-  const { records } = await readAnyJournal((await onlySession(project)).path);
+  const { records } = await readSessionLog((await onlySession(project)).path);
   assert.deepEqual(records.filter(record => record.type === "checkpoint").map(record => record.action), ["suspended", "rejected"]);
 });
 
@@ -439,15 +466,18 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
   const project = await offlineProject(t);
   const options = { cwd: project.cwd, env: project.env, timeout: 5000 };
   const append = ["--append-system-prompt", "审批附加指令"];
-  const args = ["--import", noNetwork, main, ...project.modelArgs, "--review", "checkpoint", ...append];
+  const args = ["--import", noNetwork, main, ...project.modelArgs, "--approval", "checkpoint", ...append];
   await exec(process.execPath, [...args, "--prompt", "写入文件"], options);
   const target = join(project.cwd, "result.txt");
   await assert.rejects(access(target), { code: "ENOENT" });
   const { path } = await onlySession(project);
-  const journal = await readAnyJournal(path);
-  assert.equal(journal.runs[0].status, "suspended");
-  assert.equal(journal.records.find(({ type }) => type === "configuration").systemPrompt, "审批附加指令");
-  const suspended = journal.records.find(record => record.type === "checkpoint");
+  const sessionLog = await readSessionLog(path);
+  assert.equal(sessionLog.runs[0].status, "suspended");
+  const configuration = sessionLog.records.find(({ type }) => type === "configuration");
+  assert.equal(configuration.systemPrompt, "审批附加指令");
+  assert.equal(configuration.metadata.review, "checkpoint");
+  assert.ok(configuration.plugins.some(({ name, source }) => name === "host-environment" && source === "builtin"));
+  const suspended = sessionLog.records.find(record => record.type === "checkpoint");
   assert.equal(suspended?.action, "suspended");
   assert.equal(suspended.checkpoint.toolName, "write");
 
@@ -455,15 +485,23 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
   const pending = await exec(process.execPath, [...resume, "--prompt", "/pending"], options);
   assert.ok(pending.stdout.includes(suspended.checkpoint.id), pending.stdout);
   await assert.rejects(access(target), { code: "ENOENT" });
+
+  for (const plugin of configuration.plugins) {
+    if (plugin.name === "host-environment" && plugin.source === "builtin") plugin.name = "host-domain";
+  }
+  await writeFile(path, sessionLog.records.map(record => `${JSON.stringify(record)}\n`).join(""));
+  await assert.rejects(exec(process.execPath, [...resume, "--system-prompt", "不同配置", "--prompt", "/pending"], options),
+    /待审批任务的配置已改变/);
   const approved = await exec(process.execPath, [...resume, ...append, "--prompt", "/approve"], options);
   assert.match(approved.stdout, /写入已完成/);
   assert.equal(await readFile(target, "utf8"), "离线工具结果");
-  const restored = await readAnyJournal(path);
+  const restored = await readSessionLog(path);
+  assert.deepEqual(restored.records.filter(({ type }) => type === "configuration"), [configuration]);
   const decisions = restored.records.filter(record => record.type === "checkpoint");
   assert.deepEqual(decisions.map(record => [record.action, record.checkpoint]), [
     ["suspended", suspended.checkpoint], ["approved", suspended.checkpoint],
   ]);
-  assert.deepEqual(restored.runs.map(run => [run.runId, run.status]), [[journal.runs[0].runId, "completed"]]);
+  assert.deepEqual(restored.runs.map(run => [run.runId, run.status]), [[sessionLog.runs[0].runId, "completed"]]);
 });
 
 test("B16：下游关闭输出后帮助、会话列表、提示词和报错各自正常退出", { timeout: 7000 }, async t => {
@@ -510,16 +548,16 @@ test("B16：runCli 的外部 signal 会中止启动并逆序清理插件", { tim
   `);
   const { entered, disposals } = await import(pathToFileURL(plugin));
   const output = new Writable({ write(_chunk, _encoding, done) { done(); } });
-  const journal = join(project.cwd, "startup.jsonl");
+  const sessionLog = join(project.cwd, "startup.jsonl");
   const run = runCli([
-    "--cwd", project.cwd, ...project.modelArgs, "--session", journal,
+    "--cwd", project.cwd, ...project.modelArgs, "--session", sessionLog,
     "--plugin", `${plugin}#first`, "--plugin", `${plugin}#second`, "--prompt", "离线运行",
   ], { env: project.env, stdin: Readable.from([]), stdout: output, stderr: output, signal: controller.signal });
   await Promise.race([entered, run.then(code => assert.fail(`插件启动前 CLI 已退出（${code}）`))]);
   controller.abort(new Error("启动取消"));
   assert.equal(await run, 130);
   assert.deepEqual(disposals, ["second", "first"]);
-  await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+  await assert.rejects(access(`${sessionLog}.lock`), { code: "ENOENT" });
 });
 
 test("B16：进程启动只等待信号时，SIGINT 和 SIGTERM 也会回滚", { timeout: 10000 }, async t => {
@@ -537,9 +575,9 @@ test("B16：进程启动只等待信号时，SIGINT 和 SIGTERM 也会回滚", {
     } };
   `);
   for (const [signal, expected] of [["SIGINT", 130], ["SIGTERM", 143]]) {
-    const journal = join(project.cwd, `${signal}.jsonl`);
+    const sessionLog = join(project.cwd, `${signal}.jsonl`);
     const child = spawn(process.execPath, ["--import", noNetwork, main, ...project.modelArgs,
-      "--plugin", plugin, "--session", journal, "--prompt", "离线运行"], {
+      "--plugin", plugin, "--session", sessionLog, "--prompt", "离线运行"], {
       cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000,
     });
     let stderr = "";
@@ -550,7 +588,7 @@ test("B16：进程启动只等待信号时，SIGINT 和 SIGTERM 也会回滚", {
     assert.equal(child.kill(signal), true);
     assert.deepEqual(await close, [expected, null], stderr);
     assert.equal(await readFile(join(project.cwd, `released-${child.pid}`), "utf8"), "ok");
-    await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+    await assert.rejects(access(`${sessionLog}.lock`), { code: "ENOENT" });
   }
 });
 
@@ -565,10 +603,10 @@ test("B16：SIGINT 可取消未完成的插件导入和异步工厂", { timeout:
     };`],
   ]) {
     const plugin = join(project.cwd, `${stage}.mjs`);
-    const journal = join(project.cwd, `${stage}.jsonl`);
+    const sessionLog = join(project.cwd, `${stage}.jsonl`);
     await writeFile(plugin, source);
     const child = spawn(process.execPath, ["--import", noNetwork, main, ...project.modelArgs,
-      "--plugin", plugin, "--session", journal, "--prompt", "离线运行"], {
+      "--plugin", plugin, "--session", sessionLog, "--prompt", "离线运行"], {
       cwd: project.cwd, env: project.env, stdio: ["ignore", "pipe", "pipe"], timeout: 4000, killSignal: "SIGKILL",
     });
     let stdout = "";
@@ -581,8 +619,8 @@ test("B16：SIGINT 可取消未完成的插件导入和异步工厂", { timeout:
     assert.equal(child.kill("SIGINT"), true);
     assert.deepEqual(await close, [130, null], stderr);
     if (stage === "factory") assert.match(stdout, /工厂已收到取消/);
-    await assert.rejects(access(journal), { code: "ENOENT" });
-    await assert.rejects(access(`${journal}.lock`), { code: "ENOENT" });
+    await assert.rejects(access(sessionLog), { code: "ENOENT" });
+    await assert.rejects(access(`${sessionLog}.lock`), { code: "ENOENT" });
   }
 });
 

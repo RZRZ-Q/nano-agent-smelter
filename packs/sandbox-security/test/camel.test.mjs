@@ -4,7 +4,7 @@ import { readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import {
-  DomainToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin, jsonlStorePlugin,
+  ExecutionEnvironmentToken, HooksToken, LoopToken, SessionToken, ToolsToken, contextPlugin, hooksPlugin, jsonlStorePlugin,
   loopPlugin, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -18,7 +18,7 @@ const turn = (...content) => assistantReply({ content, stopReason: "toolUse" });
 const events = (records, callId) => records.filter(record => record.type === "plugin-event" &&
   record.owner === "camel-guard" && (callId === undefined || record.payload.callId === callId));
 
-async function readJournal(path) {
+async function readSessionRecords(path) {
   return (await readFile(path, "utf8")).trim().split("\n").map(line => JSON.parse(line));
 }
 
@@ -36,8 +36,8 @@ async function harness(t, options, beforeTool) {
   });
 
   async function open(turns, resume = false) {
-    const domain = { name: "test-domain", requires: [], setup(ctx) {
-      ctx.provide(DomainToken, { kind: "test", root: cwd });
+    const environment = { name: "test-environment", requires: [], setup(ctx) {
+      ctx.provide(ExecutionEnvironmentToken, { kind: "test", root: cwd });
     } };
     const registration = { name: "test-tools", requires: [HooksToken, SessionToken, ToolsToken], setup(ctx) {
       const session = ctx.get(SessionToken);
@@ -75,7 +75,7 @@ async function harness(t, options, beforeTool) {
       }
     } };
     const app = await boot([
-      jsonlStorePlugin(path, resume), sessionPlugin({ cwd }), domain, createFakeModel(turns).plugin,
+      jsonlStorePlugin(path, resume), sessionPlugin({ cwd }), environment, createFakeModel(turns).plugin,
       hooksPlugin(), toolsPlugin(), registration, camelGuardPlugin(options), contextPlugin(), serialExecutorPlugin(),
       loopPlugin({ systemPrompt: "测试", sources: [], plugins: [] }, { toolTimeoutMs: 5_000 }),
     ]);
@@ -142,7 +142,7 @@ test("受保护汇点拒绝未获授权的引用，允许授权引用并将回�
   assert.equal((await runtime.loop.run("处理来源", observer)).status, "completed");
   assert.deepEqual(executed.map(item => item.name), ["browse", "write"]);
 
-  const saved = await readJournal(path);
+  const saved = await readSessionRecords(path);
   for (const callId of ["blocked", "embedded", "tagged", "unknown"]) {
     assert.deepEqual(events(saved, callId).map(event => event.eventType), ["camel-intent", "camel-denied"]);
     assert.equal(events(saved, callId)[0].payload.decision, "deny");
@@ -186,7 +186,7 @@ test("恢复会话可重建缺失回执的标签，并批准原工具调用", as
   assert.deepEqual(restored.ledger.get(derived.ref), derived.label);
   await restored.app.close();
 
-  const saved = (await readJournal(path)).filter(record => record.eventType !== "camel-receipt" || record.payload.callId !== "derive");
+  const saved = (await readSessionRecords(path)).filter(record => record.eventType !== "camel-receipt" || record.payload.callId !== "derive");
   await writeFile(path, saved.map(record => JSON.stringify(record) + "\n").join(""));
   const recovered = await open([assistantReply()], true);
   assert.deepEqual(recovered.ledger.get(derived.ref), derived.label);
@@ -249,7 +249,7 @@ test("恢复只为实际执行的 MCP 错误补回缺失回执", async t => {
   const value = events(runtime.session.records(), "external-error").at(-1).payload.value;
   await runtime.app.close();
 
-  const saved = (await readJournal(path)).filter(record => record.eventType !== "camel-receipt");
+  const saved = (await readSessionRecords(path)).filter(record => record.eventType !== "camel-receipt");
   for (const record of saved) {
     if (record.type !== "message" || record.message.role !== "toolResult") continue;
     const { toolCallId, toolName, timestamp, isError } = record.message;

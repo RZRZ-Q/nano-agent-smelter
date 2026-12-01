@@ -15,7 +15,7 @@ function mockJudge(fetch) {
 
 async function setup(t, judge, limits) {
   const { cwd } = await tempProject(t);
-  const domain = { kind: "test", root: cwd };
+  const environment = { kind: "test", root: cwd };
   const app = await boot([
     toolsPlugin(),
     judge,
@@ -24,8 +24,8 @@ async function setup(t, judge, limits) {
   t.after(() => app.close());
   const tool = app.get(ToolsToken).get("judge_items");
   function execute(args, signal = new AbortController().signal) {
-    const scope = { rootTaskId: "task", sessionId: "session", runId: "run", domain, signal };
-    return tool.execute(args, { cwd, domain, scope, signal });
+    const scope = { rootTaskId: "task", sessionId: "session", runId: "run", environment, signal };
+    return tool.execute(args, { cwd, environment, scope, signal });
   }
   return { tool, execute };
 }

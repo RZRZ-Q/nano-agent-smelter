@@ -119,7 +119,7 @@ export function serialExecutorPlugin(): Plugin {
                   : AbortSignal.any([signal, AbortSignal.timeout(toolTimeoutMs)]);
                 const toolScope = toolSignal === signal ? scope : { ...scope, signal: toolSignal };
                 try {
-                  output = await tool.execute(structuredClone(args), { cwd, signal: toolSignal, scope: toolScope, domain: scope.domain });
+                  output = await tool.execute(structuredClone(args), { cwd, signal: toolSignal, scope: toolScope, environment: scope.environment });
                   toolSignal.throwIfAborted();
                 } catch (error) {
                   if (signal.aborted && error === signal.reason) throw error;

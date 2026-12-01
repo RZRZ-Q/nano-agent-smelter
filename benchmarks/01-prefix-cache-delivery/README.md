@@ -11,6 +11,6 @@
 | 新增自测通过数 | 7／10 | 9／11 |
 | 首稿／反馈后完整交付评分 | 0／0 | 0／0 |
 
-命中率按 API 报告的 `cacheHit / (inputMiss + cacheHit)` 汇总。两组终稿的公开、保留功能检查各通过 23／23，原回归通过 493／493，安装和真实 Journal 读取均通过。A 缺完整交接材料，B 的交接未收录最后一次失败。统一峰价下，B 本次尝试的支出比 A 低约 91.62%。两组都没有达到 Q=1，因此同等完整交付的费用降幅无法计算。
+命中率按 API 报告的 `cacheHit / (inputMiss + cacheHit)` 汇总。两组终稿的公开、保留功能检查各通过 23／23，原回归通过 493／493，安装和读取实际会话日志均通过。A 缺完整交接材料，B 的交接未收录最后一次失败。统一峰价下，B 本次尝试的支出比 A 低约 91.62%。两组都没有达到 Q=1，因此同等完整交付的费用降幅无法计算。
 
-[broken-prefix.jsonl](broken-prefix.jsonl) 和 [stable-prefix.jsonl](stable-prefix.jsonl) 是供离线检查的 Journal v4 样例。两份样例使用示意消息、标识和时间，保留真实的第 6、7 次请求计量。这是 A 组第一次出现 system 变化的相邻请求对，B 取相同序号。Inspect 的趋势图按这两个点计算，`historical-cache-result` 事件保存每组全部 80 次请求的汇总。历史口径来自 2026-10-22 的阶段报告及逐请求核账。
+[broken-prefix.jsonl](broken-prefix.jsonl) 和 [stable-prefix.jsonl](stable-prefix.jsonl) 是供离线检查的 Session Log v4 样例。两份样例使用示意消息、标识和时间，保留真实的第 6、7 次请求计量。这是 A 组第一次出现 system 变化的相邻请求对，B 取相同序号。会话检查器的趋势图按这两个点计算，`historical-cache-result` 事件保存每组全部 80 次请求的汇总。历史口径来自 2026-10-22 的阶段报告及逐请求核账。 [会话检查器用法](../../docs/learn/s12-inspector-and-trajectories.md)

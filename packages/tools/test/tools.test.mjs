@@ -5,31 +5,31 @@ import { chmod, lstat, mkdir, open, readFile, readdir, realpath, stat, symlink, 
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { test } from "node:test";
-import { DomainToken, ResourcesToken, ToolsToken, hooksPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin, validateToolArguments } from "@smelter/core";
+import { ExecutionEnvironmentToken, ResourcesToken, ToolsToken, hooksPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin, validateToolArguments } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { resourcesPlugin } from "../../resources/dist/index.js";
 import { tempProject } from "../../test-kit/src/index.ts";
-import { bashPlugin, editPlugin, hostDomainPlugin, readPlugin, writePlugin } from "../dist/index.js";
+import { bashPlugin, editPlugin, hostEnvironmentPlugin, readPlugin, writePlugin } from "../dist/index.js";
 
 async function setup(t, { withResources = false, bashOptions } = {}) {
   const project = await tempProject(t, "smelter-tools-");
   const app = await boot([
     toolsPlugin(),
-    hostDomainPlugin({ root: project.cwd, artifactsDir: project.scratchDir }),
+    hostEnvironmentPlugin({ root: project.cwd, artifactsDir: project.scratchDir }),
     ...(withResources ? [memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hooksPlugin(),
       resourcesPlugin({ userDir: join(project.home, ".smelter") })] : []),
     readPlugin({ withResources }), editPlugin(), writePlugin(), bashPlugin(bashOptions),
   ]);
   t.after(() => app.close());
   const tools = app.get(ToolsToken);
-  const host = app.get(DomainToken);
-  const domain = { ...host, spawn: (spec, signal) => host.spawn({ ...spec, env: project.env }, signal) };
+  const host = app.get(ExecutionEnvironmentToken);
+  const environment = { ...host, spawn: (spec, signal) => host.spawn({ ...spec, env: project.env }, signal) };
   function run(name, args, signal = new AbortController().signal) {
     return tools.get(name).execute(args, {
-      cwd: project.cwd, signal, domain, scope: { rootTaskId: "root", sessionId: "session", runId: "run", signal, domain },
+      cwd: project.cwd, signal, environment, scope: { rootTaskId: "root", sessionId: "session", runId: "run", signal, environment },
     });
   }
-  return { ...project, app, domain, tools, run };
+  return { ...project, app, environment, tools, run };
 }
 
 const pageBody = (result) => result.content[0].text.slice(result.content[0].text.indexOf("\n") + 1);
@@ -150,7 +150,7 @@ test("read 优先读取资源覆盖，并将新发现的规则来源带到结果
   assert.ok(app.get(ResourcesToken).inspect().diagnostics.some(({ path, message }) => path === invalidRule && /UTF-8/.test(message)));
 });
 
-test("edit 与 write 经执行域操作，检查唯一匹配、普通文件、父目录和 1 MiB 上限", async (t) => {
+test("edit 与 write 经执行环境操作，检查唯一匹配、普通文件、父目录和 1 MiB 上限", async (t) => {
   const { cwd, tools, run } = await setup(t);
   for (const name of ["edit", "write"]) {
     assert.deepEqual(tools.get(name).effects, { readOnly: false, concurrencySafe: false });
@@ -224,7 +224,7 @@ test("edit 批量拒绝无效、未匹配、重复与重叠的替换，不写入
 });
 
 test("宿主批量 edit 经符号链接更新原文件，并拒绝覆盖已经变化的原文", async (t) => {
-  const { cwd, domain, run } = await setup(t);
+  const { cwd, environment, run } = await setup(t);
   const path = "link.txt";
   const target = join(cwd, "target.txt");
   await writeFile(target, "old text");
@@ -233,8 +233,8 @@ test("宿主批量 edit 经符号链接更新原文件，并拒绝覆盖已经�
   assert.ok((await lstat(join(cwd, path))).isSymbolicLink());
   assert.equal(await readFile(target, "utf8"), "new text");
 
-  const readBytes = domain.readBytes;
-  domain.readBytes = async (...args) => {
+  const readBytes = environment.readBytes;
+  environment.readBytes = async (...args) => {
     const previous = await readBytes(...args);
     await writeFile(target, "usertext");
     return previous;
@@ -281,7 +281,7 @@ test("bash 通过宿主域执行并清理 POSIX 进程组，返回 0600 工件",
 
 test("B2：已脱离进程组的后代保留管道时，宿主域在时限内收束", { timeout: 8000 }, async (t) => {
   const { app, cwd, env } = await setup(t);
-  const domain = app.get(DomainToken);
+  const environment = app.get(ExecutionEnvironmentToken);
   const pidFile = join(cwd, "escaped.pid");
   const script = `
     const { spawn } = require("node:child_process");
@@ -293,7 +293,7 @@ test("B2：已脱离进程组的后代保留管道时，宿主域在时限内收
   `;
   const startedAt = performance.now();
   try {
-    const result = await domain.spawn({
+    const result = await environment.spawn({
       command: process.execPath, args: ["-e", script, pidFile], timeoutMs: 500, env: { ...env, SMELTER_EXEC_ID: "caller-marker" },
     }, new AbortController().signal);
     assert.ok(performance.now() - startedAt < 4000);
@@ -327,10 +327,10 @@ test("B14：含 NUL 的命令同步 spawn 失败，所有工件句柄均关闭",
 });
 
 test("捕获工件保留完整字节，UTF-8 头尾预览和两路总上限生效", async (t) => {
-  const { domain, run } = await setup(t, { bashOptions: { captureLimitBytes: 2048 } });
+  const { environment, run } = await setup(t, { bashOptions: { captureLimitBytes: 2048 } });
   const signal = new AbortController().signal;
   const output = `x${"🙂".repeat(11_000)}尾`;
-  const preview = await domain.spawn({ command: process.execPath, args: ["-e", "process.stdout.write(process.argv[1]);", output] }, signal);
+  const preview = await environment.spawn({ command: process.execPath, args: ["-e", "process.stdout.write(process.argv[1]);", output] }, signal);
   assert.equal(preview.stdoutTruncated, true);
   assert.ok(Buffer.byteLength(preview.stdout) <= 32 * 1024);
   assert.match(preview.stdout, /^x🙂[\s\S]*🙂尾$/u);
@@ -348,7 +348,7 @@ test("捕获工件保留完整字节，UTF-8 头尾预览和两路总上限生�
 });
 
 test("AbortSignal 与 terminateAll 取消在途命令并等待脱组后代收束", { timeout: 10_000 }, async (t) => {
-  const { cwd, domain, env } = await setup(t);
+  const { cwd, environment, env } = await setup(t);
   const controller = new AbortController();
   const script = `
     const { spawn } = require("node:child_process");
@@ -359,7 +359,7 @@ test("AbortSignal 与 terminateAll 取消在途命令并等待脱组后代收束
     setInterval(() => {}, 1000);
   `;
   const paths = [join(cwd, "first"), join(cwd, "second")];
-  const tasks = paths.map((path, i) => domain.spawn({ command: process.execPath, args: ["-e", script, path], timeoutMs: 6000 },
+  const tasks = paths.map((path, i) => environment.spawn({ command: process.execPath, args: ["-e", script, path], timeoutMs: 6000 },
     i === 0 ? controller.signal : new AbortController().signal));
   try {
     const processes = [];
@@ -379,10 +379,10 @@ test("AbortSignal 与 terminateAll 取消在途命令并等待脱组后代收束
     assert.equal((await tasks[0]).cancelled, true);
     await assertStopped(t, "取消只清理本次执行的无管道后代", first.pid, env);
     process.kill(second.pid, 0);
-    await domain.terminateAll();
+    await environment.terminateAll();
     await assertStopped(t, "terminateAll 返回前清理无管道后代", second.pid, env);
   } finally {
-    await domain.terminateAll();
+    await environment.terminateAll();
     await Promise.all(paths.map(cleanFixture));
   }
   for (const outcome of await Promise.all(tasks)) {

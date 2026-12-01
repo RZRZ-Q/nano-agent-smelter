@@ -26,7 +26,7 @@ export interface LcmMemoryOptions {
   summaryCharacters?: number;
 }
 
-export interface RlmSearchOptions {
+export interface ContextSearchOptions {
   maxDepth?: number;
   maxReturnBytes?: number;
   maxArtifactBytes?: number;
@@ -242,7 +242,7 @@ export function lcmMemoryPlugin(options: LcmMemoryOptions = {}): Plugin {
   };
 }
 
-type InspectArgs = {
+type SearchArgs = {
   source?: "session" | "artifact";
   path?: string;
   mode?: "keyword" | "regex" | "segment";
@@ -272,7 +272,7 @@ async function regexMatches(pattern: RegExp, rows: string[], signal: AbortSignal
   }
 }
 
-export function rlmSearchPlugin(options: RlmSearchOptions = {}): Plugin {
+export function contextSearchPlugin(options: ContextSearchOptions = {}): Plugin {
   const maxDepth = options.maxDepth ?? 4;
   const returnBytes = options.maxReturnBytes ?? defaultPageBytes;
   const artifactBytes = options.maxArtifactBytes ?? 1024 * 1024;
@@ -280,11 +280,11 @@ export function rlmSearchPlugin(options: RlmSearchOptions = {}): Plugin {
   integer(returnBytes, minPageBytes, maxPageBytes, "maxReturnBytes");
   integer(artifactBytes, 1, 16 * 1024 * 1024, "maxArtifactBytes");
   const schema = {
-    name: "rlm_inspect",
+    name: "search_context",
     description: "只读检查会话日志或 UTF-8 文本工件，支持关键词、正则和分段。保留检索条件，用 next_cursor 和 next_offset 续页。会话续页须同时传回 snapshot_end。",
     parameters: { type: "object", additionalProperties: false, properties: {
       source: { enum: ["session", "artifact"], default: "session" },
-      path: { type: "string", minLength: 1, description: "source 为 artifact 时指定执行域中的文件路径。" },
+      path: { type: "string", minLength: 1, description: "source 为 artifact 时指定执行环境中的文件路径。" },
       mode: { enum: ["keyword", "regex", "segment"], default: "segment" },
       query: { type: "string", minLength: 1, maxLength: 512, description: "区分大小写；每条日志或每行文本分别匹配。" },
       segments: { type: "array", maxItems: maxDepth, items: { type: "object", required: ["start", "end"],
@@ -295,17 +295,17 @@ export function rlmSearchPlugin(options: RlmSearchOptions = {}): Plugin {
     } },
   };
   return {
-    name: "rlm-search",
+    name: "context-search",
     requires: [SessionToken, ToolsToken],
     setup(ctx) {
       const session = ctx.get(SessionToken);
       ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
         schema, effects: readOnly,
-        async execute(args, { cwd, domain, signal }) {
+        async execute(args, { cwd, environment, signal }) {
           signal.throwIfAborted();
           validateToolArguments(schema, args);
           const { source = "session", path, mode = "segment", query, segments = [], snapshot_end: requestedEnd, cursor, offset = 0,
-            max_bytes: maxBytes = returnBytes } = args as InspectArgs;
+            max_bytes: maxBytes = returnBytes } = args as SearchArgs;
           if ((source === "artifact") !== (path !== undefined) || path?.includes("\0")) {
             throw new Error("仅 artifact 来源须提供不含 NUL 的 path");
           }
@@ -318,8 +318,8 @@ export function rlmSearchPlugin(options: RlmSearchOptions = {}): Plugin {
           integer(maxBytes, minPageBytes, returnBytes, "max_bytes");
           let rows: readonly unknown[];
           if (path !== undefined) {
-            const target = await domain.resolvePath(path, cwd);
-            const bytes = await domain.readBytes(target, artifactBytes + 1, signal);
+            const target = await environment.resolvePath(path, cwd);
+            const bytes = await environment.readBytes(target, artifactBytes + 1, signal);
             signal.throwIfAborted();
             if (bytes.length > artifactBytes) throw new RangeError(`工件超过读取上限 ${artifactBytes} 字节`);
             if (bytes.includes(0)) throw new Error("工件包含 NUL，须为 UTF-8 文本");

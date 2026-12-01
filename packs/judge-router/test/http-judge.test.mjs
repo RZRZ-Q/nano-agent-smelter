@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import test, { after, before } from "node:test";
-import { BudgetLedgerToken, HooksToken, SessionToken, hooksPlugin, memoryStorePlugin, parseJournalV4, sessionPlugin } from "@smelter/core";
+import { BudgetLedgerToken, HooksToken, SessionToken, hooksPlugin, memoryStorePlugin, parseSessionLogV4, sessionPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { budgetLedgerPlugin, createBudgetLedger, summarizeUsage } from "@smelter/models";
 import { createMockFetch, tempProject } from "@smelter/test-kit";
@@ -247,11 +247,11 @@ test("已报告的 token 和明确零费率各自记录，缺少 token 时冻结
   assert.equal(summary.explicitZeroCalls, 2);
   assert.equal(summary.tokens.input, 12);
   assert.doesNotMatch(JSON.stringify(records), /direct-test-key/);
-  assert.deepEqual(parseJournalV4(records.map(record => JSON.stringify(record) + "\n").join("")), records);
+  assert.deepEqual(parseSessionLogV4(records.map(record => JSON.stringify(record) + "\n").join("")), records);
   mock.assertExhausted();
 });
 
-test("工具批次中的 Judge 用量在闭合后从 Journal 幂等补写", async t => {
+test("工具批次中的 Judge 用量在闭合后从会话日志幂等补写", async t => {
   let session;
   const mock = createMockFetch([{ url: localUrl, handle({ body }) {
     const last = session.records().at(-1);
@@ -313,6 +313,6 @@ test("工具批次中的 Judge 用量在闭合后从 Journal 幂等补写", asyn
   const { requests, responses, tokens, explicitZeroCalls } = summarizeUsage(records).roles.judge;
   assert.deepEqual({ requests, responses, tokens, explicitZeroCalls },
     { requests: 1, responses: 1, tokens: { input: 20, output: 2, cacheRead: 0, cacheWrite: 0 }, explicitZeroCalls: 1 });
-  assert.deepEqual(parseJournalV4(records.map(record => JSON.stringify(record) + "\n").join("")), records);
+  assert.deepEqual(parseSessionLogV4(records.map(record => JSON.stringify(record) + "\n").join("")), records);
   mock.assertExhausted();
 });

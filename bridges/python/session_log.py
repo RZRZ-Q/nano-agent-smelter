@@ -1,4 +1,4 @@
-"""只读 Journal 检查与后训练轨迹导出，适用于 Python 3.10+。"""
+"""只读检查 Smelter 会话日志并导出逐 run 的 ChatML 轨迹，适用于 Python 3.10+。"""
 
 import argparse
 import hashlib
@@ -42,7 +42,7 @@ def _json_integer(text):
     value = int(text)
     if abs(value) < 2 ** 53:
         return value
-    # Journal 的数值合同是 JavaScript Number。
+    # 会话日志 的数值合同是 JavaScript Number。
     return int(_finite(float(value)))
 
 
@@ -192,7 +192,7 @@ def _parse(lines, source):
             "runs": list(runs.values()), "isLegacy": version != 4}
 
 
-def parse_journal(text, source="<memory>"):
+def parse_session_log(text, source="<memory>"):
     """解析已解码的 UTF-8 JSONL。v4 request 同时保留哈希与还原后的消息。"""
     return _parse(io.StringIO(text), source)
 
@@ -209,18 +209,18 @@ def _open_regular(path, *, dir_fd=None):
         raise
 
 
-def read_journal(path):
+def read_session_log(path):
     """以严格 UTF-8 逐行读取普通文件。"""
     with _open_regular(os.path.realpath(path)) as stream:
         return _parse(stream, os.fspath(path))
 
 
-def snapshot(journal):
+def snapshot(session_log):
     """返回按提交顺序排列的原始对话消息。"""
-    return [record["message"] for record in journal["records"] if record["type"] == "message"]
+    return [record["message"] for record in session_log["records"] if record["type"] == "message"]
 
 
-def active_context(journal):
+def active_context(session_log):
     """按最近的有效压缩切点投影摘要、受保护原文和后续消息。"""
     messages = []
     projection = None
@@ -234,8 +234,8 @@ def active_context(journal):
     last_batch = -1
     in_tool_batch = False
     cut_points = {0}
-    legacy = journal["isLegacy"]
-    for record in journal["records"]:
+    legacy = session_log["isLegacy"]
+    for record in session_log["records"]:
         kind = record["type"]
         if kind == "message":
             message = record["message"]
@@ -518,9 +518,9 @@ def _summarize_usage(records):
     return summary
 
 
-def summarize_usage(journal):
+def summarize_usage(session_log):
     """按 TypeScript summarizeUsage 的字段、关联和计量口径汇总用量。"""
-    return _summarize_usage(list(_metering_records(journal["records"], journal["isLegacy"])))
+    return _summarize_usage(list(_metering_records(session_log["records"], session_log["isLegacy"])))
 
 
 def _chat_message(message):
@@ -552,10 +552,13 @@ def _chat_message(message):
     return result
 
 
-def export_verl_trajectory(journal, include_aux=False):
-    """导出训练用对话，辅助调用可作为单独的轨迹数据保留。"""
-    records = list(_metering_records(journal["records"], journal["isLegacy"]))
-    records_by_run = {run["runId"]: [] for run in journal["runs"]}
+def export_trajectories(session_log, include_aux=False):
+    """基于首个主请求系统消息与已提交消息导出逐 run ChatML 轨迹，供离线分析或 SFT 预处理。
+
+    可选保留各 run 中的辅助调用轨迹。
+    """
+    records = list(_metering_records(session_log["records"], session_log["isLegacy"]))
+    records_by_run = {run["runId"]: [] for run in session_log["runs"]}
     configurations = {}
     aux = {}
     for record in records:
@@ -566,7 +569,7 @@ def export_verl_trajectory(journal, include_aux=False):
             aux[_request_id(record)] = record
         if kind in ("budget-reservation", "budget-settlement"):
             ref = record.get("key") or record["request"]
-            if ref.get("sessionId", journal["header"]["sessionId"]) != journal["header"]["sessionId"]:
+            if ref.get("sessionId", session_log["header"]["sessionId"]) != session_log["header"]["sessionId"]:
                 continue
             run_id = ref["runId"]
         elif kind == "run-end":
@@ -577,7 +580,7 @@ def export_verl_trajectory(journal, include_aux=False):
             records_by_run[run_id].append(record)
 
     trajectories = []
-    for run in journal["runs"]:
+    for run in session_log["runs"]:
         run_id = run["runId"]
         configuration = configurations.get(run["configuration"], {})
         run_records = records_by_run[run_id]
@@ -623,7 +626,7 @@ def export_verl_trajectory(journal, include_aux=False):
         usage["totals"] = totals
         input_total = totals["input"] + totals["cache_read"] + totals["cache_write"]
         trajectory = {
-            "session_id": journal["header"]["sessionId"], "run_id": run_id,
+            "session_id": session_log["header"]["sessionId"], "run_id": run_id,
             "status": run["status"], "messages": messages,
             "tool_calls": [call for message in messages for call in message.get("tool_calls", [])],
             "usage": usage, "kv_cache_hit_ratio": totals["cache_read"] / input_total if input_total else None,
@@ -648,21 +651,32 @@ def export_verl_trajectory(journal, include_aux=False):
     return trajectories
 
 
+def export_verl_trajectory(journal=None, *, session_log=None, include_aux=False):
+    """向后兼容别名，支持位置参数或历史 journal= 关键字参数。"""
+    if journal is not None and session_log is not None:
+        raise TypeError("journal 与 session_log 不能同时传入")
+    target = session_log if session_log is not None else journal
+    if target is None:
+        raise TypeError("export_verl_trajectory() missing required argument: 'journal'")
+    return export_trajectories(target, include_aux=include_aux)
+
+
 def main():
-    parser = argparse.ArgumentParser(description="检查 Smelter Journal 或导出用量及训练轨迹")
-    parser.add_argument("journal", type=Path)
+    parser = argparse.ArgumentParser(description="检查 Smelter 会话日志或导出用量与训练轨迹")
+    parser.add_argument("session_log", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--usage", action="store_true")
-    mode.add_argument("--verl", action="store_true")
+    mode.add_argument("--trajectories", "--verl", action="store_true",
+                      help="导出逐 run 的 ChatML 轨迹，供离线分析或 SFT 等下游预处理")
     args = parser.parse_args()
     try:
-        journal = read_journal(args.journal)
+        session_log = read_session_log(args.session_log)
         if args.usage:
-            result = summarize_usage(journal)
-        elif args.verl:
-            result = export_verl_trajectory(journal)
+            result = summarize_usage(session_log)
+        elif args.trajectories:
+            result = export_trajectories(session_log)
         else:
-            result = journal
+            result = session_log
         print(json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False))
     except (OSError, ValueError) as error:
         parser.exit(1, f"{error}\n")

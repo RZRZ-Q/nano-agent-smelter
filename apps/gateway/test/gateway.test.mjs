@@ -7,8 +7,8 @@ import { Readable, Writable } from "node:stream";
 import { test } from "node:test";
 import { coreCommandsPlugin } from "@smelter/cli";
 import {
-  DomainToken, HooksToken, ToolsToken, commandsPlugin, contextPlugin, hooksPlugin, jsonlStorePlugin,
-  loopPlugin, managedSessionDirectory, readAnyJournal, serialExecutorPlugin, sessionPlugin, toolsPlugin,
+  ExecutionEnvironmentToken, HooksToken, ToolsToken, commandsPlugin, contextPlugin, hooksPlugin, jsonlStorePlugin,
+  loopPlugin, managedSessionDirectory, readSessionLog, serialExecutorPlugin, sessionPlugin, toolsPlugin,
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { createMemoryChannel, createWebhookChannel, memoryHygienePlugin } from "@smelter/pack-personal";
@@ -46,7 +46,7 @@ async function fixture(t, { turns = {}, approval = false, dispose } = {}) {
       throw error;
     });
     const model = createFakeModel(turns[sessionId] ?? []);
-    opened.push({ sessionId, journalPath: join(directory, `${sessionId}.jsonl`), model });
+    opened.push({ sessionId, sessionLogPath: join(directory, `${sessionId}.jsonl`), model });
     return boot([
       jsonlStorePlugin(sessionFile, resume),
       sessionPlugin({ cwd }),
@@ -55,7 +55,7 @@ async function fixture(t, { turns = {}, approval = false, dispose } = {}) {
         name: "gateway-test-tools",
         requires: [ToolsToken, HooksToken],
         setup(ctx) {
-          ctx.provide(DomainToken, { kind: "test", root: cwd });
+          ctx.provide(ExecutionEnvironmentToken, { kind: "test", root: cwd });
           ctx.defer(async () => {
             await dispose?.(sessionId);
             closed.push(sessionId);
@@ -189,14 +189,14 @@ test("会话并行运行，单个会话复用 App 和日志，运行中输入落
   assert.deepEqual(runtime.opened.map(item => item.sessionId).sort(), ["left", "right"]);
   const leftApp = runtime.opened.find(item => item.sessionId === "left");
   const rightApp = runtime.opened.find(item => item.sessionId === "right");
-  assert.notEqual(leftApp.journalPath, rightApp.journalPath);
-  const leftJournal = await readAnyJournal(leftApp.journalPath);
-  const rightJournal = await readAnyJournal(rightApp.journalPath);
-  assert.deepEqual(userMessages(leftJournal.records), ["左侧目标", "启动期补充", "补充原文", "继续"]);
-  assert.deepEqual(userMessages(rightJournal.records), ["右侧目标"]);
-  const supplement = leftJournal.records.find(record => record.type === "supplement" && record.text === "补充原文");
+  assert.notEqual(leftApp.sessionLogPath, rightApp.sessionLogPath);
+  const leftSessionLog = await readSessionLog(leftApp.sessionLogPath);
+  const rightSessionLog = await readSessionLog(rightApp.sessionLogPath);
+  assert.deepEqual(userMessages(leftSessionLog.records), ["左侧目标", "启动期补充", "补充原文", "继续"]);
+  assert.deepEqual(userMessages(rightSessionLog.records), ["右侧目标"]);
+  const supplement = leftSessionLog.records.find(record => record.type === "supplement" && record.text === "补充原文");
   assert.equal(supplement.runId, (await left).run.runId);
-  assert.deepEqual(leftJournal.records.filter(record => record.type === "request")[1].supplementIds, [supplement.id]);
+  assert.deepEqual(leftSessionLog.records.filter(record => record.type === "request")[1].supplementIds, [supplement.id]);
   assert.deepEqual(leftApp.model.calls[1].messages.filter(item => item.role === "user").map(item => item.content),
     ["左侧目标", "启动期补充", "补充原文"]);
   await pool.close();
@@ -222,7 +222,7 @@ test("拒绝路径穿越，展示活跃和遗留写锁且保留锁文件", async
   assert.deepEqual(runtime.opened, []);
 
   assert.equal((await owner.sendMessage("locked", "写入日志")).run.status, "completed");
-  const [{ journalPath }] = runtime.opened;
+  const [{ sessionLogPath }] = runtime.opened;
   const { sessions: [active] } = await reader.listDiagnostics();
   assert.equal(active.sessionId, "locked");
   assert.equal(active.status, "locked");
@@ -230,7 +230,7 @@ test("拒绝路径穿越，展示活跃和遗留写锁且保留锁文件", async
   assert.equal(active.lock.pid, process.pid);
   await owner.close();
 
-  const lockPath = `${journalPath}.lock`;
+  const lockPath = `${sessionLogPath}.lock`;
   const stale = '{"pid":2147483647}\n';
   await writeFile(lockPath, stale, { flag: "wx" });
   const { sessions: [staleSession] } = await reader.listDiagnostics();
@@ -239,7 +239,7 @@ test("拒绝路径穿越，展示活跃和遗留写锁且保留锁文件", async
   assert.equal(staleSession.lock.status, "stale");
   await assert.rejects(async () => reader.sendMessage("locked", "拒绝写入"), { statusCode: 409 });
   assert.equal(await readFile(lockPath, "utf8"), stale);
-  assert.deepEqual(userMessages((await readAnyJournal(journalPath)).records), ["写入日志"]);
+  assert.deepEqual(userMessages((await readSessionLog(sessionLogPath)).records), ["写入日志"]);
   assert.equal(runtime.opened.length, 1);
 });
 
@@ -257,9 +257,9 @@ test("空闲驱逐释放日志锁，新消息续接已保存的会话", async t 
   const resumed = await pool.sendMessage("idle", "第二条");
   assert.equal(resumed.run.status, "completed");
   assert.equal(runtime.opened.length, 2);
-  const [{ journalPath }, reopened] = runtime.opened;
-  assert.equal(reopened.journalPath, journalPath);
-  assert.deepEqual(userMessages((await readAnyJournal(journalPath)).records), ["第一条", "第二条"]);
+  const [{ sessionLogPath }, reopened] = runtime.opened;
+  assert.equal(reopened.sessionLogPath, sessionLogPath);
+  assert.deepEqual(userMessages((await readSessionLog(sessionLogPath)).records), ["第一条", "第二条"]);
 });
 
 test("控制台响应限制脚本来源并使用安全的 DOM 文本写入", async t => {
@@ -442,8 +442,8 @@ test("HTTP 提前断开会取消消息运行和审批续跑，各自保留取消
     release.resolve();
     await Promise.all(requests.map(({ done }) => done));
   }
-  for (const { journalPath } of runtime.opened) {
-    const { runs } = await readAnyJournal(journalPath);
+  for (const { sessionLogPath } of runtime.opened) {
+    const { runs } = await readSessionLog(sessionLogPath);
     assert.equal(runs.at(-1).status, "cancelled");
   }
   assert.equal((await dispatch(gateway, "/api/health")).statusCode, 200);
@@ -567,11 +567,11 @@ test("定时任务的前置过滤未命中时不调用主模型，命中时向�
   assert.equal(completed.runs, 1);
   assert.equal(completed.state, "completed");
   assert.equal(runtime.opened.length, 1);
-  const [{ journalPath, model }] = runtime.opened;
+  const [{ sessionLogPath, model }] = runtime.opened;
   assert.equal(model.calls.length, 1);
-  const journal = await readAnyJournal(journalPath);
-  assert.deepEqual(userMessages(journal.records), ["执行巡检"]);
-  assert.equal(journal.records.find(record => record.type === "run-start").kind, "scheduled");
+  const sessionLog = await readSessionLog(sessionLogPath);
+  assert.deepEqual(userMessages(sessionLog.records), ["执行巡检"]);
+  assert.equal(sessionLog.records.find(record => record.type === "run-start").kind, "scheduled");
 });
 
 test("定时运行启动即计数，抛错后 maxRuns 拦截重试", async t => {
@@ -708,10 +708,10 @@ test("关闭 Gateway 取消模型任务，结束 SSE，并等任务和 App 清�
     await Promise.all([closing, run.done, stream.done]);
     assert.equal(stream.res.writableEnded || stream.res.destroyed, true);
     assert.deepEqual(runtime.closed, ["shutdown"]);
-    const [{ journalPath }] = runtime.opened;
-    const journal = await readAnyJournal(journalPath);
-    assert.equal(journal.runs[0].status, "cancelled");
-    await assert.rejects(access(`${journalPath}.lock`), { code: "ENOENT" });
+    const [{ sessionLogPath }] = runtime.opened;
+    const sessionLog = await readSessionLog(sessionLogPath);
+    assert.equal(sessionLog.runs[0].status, "cancelled");
+    await assert.rejects(access(`${sessionLogPath}.lock`), { code: "ENOENT" });
   } finally {
     releaseRun.resolve();
     releaseDispose.resolve();

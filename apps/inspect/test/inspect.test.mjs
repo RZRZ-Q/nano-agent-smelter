@@ -8,9 +8,9 @@ import { test } from "node:test";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import { Script } from "node:vm";
-import { hashPayload, projectContext, readAnyJournal } from "@smelter/core";
+import { hashPayload, projectContext, readSessionLog } from "@smelter/core";
 import { assistantReply, tempProject } from "@smelter/test-kit";
-import { analyzeJournalFile, createInspectServer } from "../dist/index.js";
+import { analyzeSessionLogFile, analyzeSessionLogText, createInspectServer } from "../dist/index.js";
 
 const exec = promisify(execFile);
 const main = fileURLToPath(new URL("../dist/main.js", import.meta.url));
@@ -45,20 +45,20 @@ function legacyReply(input, cacheRead, options = {}) {
   };
 }
 
-async function writeJournal(project, version, records, directory = project.sessionsDir) {
+async function writeSessionLog(project, version, records, directory = project.sessionsDir) {
   const path = join(directory, `fixture-v${version}.jsonl`);
   await writeFile(path, encode([header(project, version), ...records]));
   return path;
 }
 
-async function writeCrashJournal(project, directory) {
+async function writeCrashSessionLog(project, directory) {
   const failed = "skill-failure";
   const crashed = "crash";
   const errorMessage = "B18 显式 Skill 加载失败：missing/SKILL.md";
   const pending = legacyReply(0, 0, {
     stopReason: "toolUse", content: [{ type: "toolCall", id: "crash-read", name: "read", arguments: { path: "notes.txt" } }],
   });
-  return writeJournal(project, 1, [
+  return writeSessionLog(project, 1, [
     configuration, message(failed, goal), request(failed, 1, [system, goal]),
     message(failed, legacyReply(0, 0, { stopReason: "error", errorMessage, content: [] })),
     end(failed, 1, { status: "failed", reason: errorMessage }),
@@ -69,9 +69,9 @@ async function writeCrashJournal(project, directory) {
 
 test("v1 保留 B18 失败、异常中止的开放 run 和未闭合工具调用", async t => {
   const project = await tempProject(t);
-  const path = await writeCrashJournal(project);
+  const path = await writeCrashSessionLog(project);
   const original = await readFile(path);
-  const report = await analyzeJournalFile(path);
+  const report = await analyzeSessionLogFile(path);
 
   assert.equal(report.meta.version, 1);
   assert.equal(report.meta.isLegacy, true);
@@ -101,13 +101,13 @@ test("v2 source-report-v1 可检查带引用的限制日志", async t => {
     allowedSinks: ["report"], allowedProcessors: ["cpu"], request: { runId, index: 1 },
     report: { title: "来源报告", findings: [{ text: "引用第一行", citations: [{ sourceId: source.id, startLine: 5, endLine: 5 }] }] },
   };
-  const path = await writeJournal(project, 2, [
+  const path = await writeSessionLog(project, 2, [
     { ...configuration, sourceReport: { manifestHash: "manifest", processor: "cpu" } },
     message(runId, goal), { type: "source-report", runId, data: source },
     request(runId, 1, [system, goal], { purpose: "analyze", stepId: "evidence" }),
     message(runId, legacyReply(5, 2)), { type: "source-report", runId, data }, end(runId, 1),
   ]);
-  const report = await analyzeJournalFile(path);
+  const report = await analyzeSessionLogFile(path);
 
   assert.equal(report.meta.version, 2);
   assert.equal(report.meta.profile, "source-report-v1");
@@ -125,7 +125,7 @@ test("v3 比较追加、历史改写和实际系统消息改写，并汇总已�
   const renamedGoal = { timestamp: goal.timestamp, role: goal.role, content: "目标🙃Y，保留原文" };
   const changedPrompt = { ...configuration, revision: 2, systemPrompt: "规则🙂Y" };
   const evolution = [{ id: "revision-a", path: "skill/SKILL.md", hash: "a".repeat(64), name: "fixture-skill", description: "演化版本" }];
-  const path = await writeJournal(project, 3, [
+  const path = await writeSessionLog(project, 3, [
     { ...configuration, evolution }, { type: "run-start", runId, kind: "task" }, message(runId, goal),
     request(runId, 1, [system, goal]), message(runId, first),
     request(runId, 2, [system, { timestamp: goal.timestamp, role: goal.role, content: goal.content }, first]), message(runId, second),
@@ -134,7 +134,7 @@ test("v3 比较追加、历史改写和实际系统消息改写，并汇总已�
     request("next", 1, [{ ...system, content: changedPrompt.systemPrompt }, renamedGoal, first], { configuration: 2 }),
     end("next", 1),
   ]);
-  const report = await analyzeJournalFile(path);
+  const report = await analyzeSessionLogFile(path);
 
   assert.equal(report.meta.version, 3);
   assert.deepEqual(report.evolution.configurations.map(item => [item.revision, item.evolution]), [[1, evolution], [2, evolution]]);
@@ -179,11 +179,11 @@ test("v3 比较追加、历史改写和实际系统消息改写，并汇总已�
 test("v3 未标注的全零用量不产生缓存命中率或虚构免费账单", async t => {
   const project = await tempProject(t);
   const runId = "zero";
-  const path = await writeJournal(project, 3, [
+  const path = await writeSessionLog(project, 3, [
     configuration, { type: "run-start", runId, kind: "task" }, message(runId, goal),
     request(runId, 1, [system, goal]), message(runId, legacyReply(0, 0)), end(runId, 1),
   ]);
-  const { cacheCurve, usage } = await analyzeJournalFile(path);
+  const { cacheCurve, usage } = await analyzeSessionLogFile(path);
 
   assert.equal(cacheCurve.totalInput, 0);
   assert.equal(cacheCurve.totalCacheRead, 0);
@@ -200,13 +200,13 @@ test("v3 缺少系统消息时用配置提示词补齐前缀", async t => {
   const runId = "legacy-without-system";
   const response = legacyReply(5, 2);
   const configuredSystem = { ...system, timestamp: 0 };
-  const path = await writeJournal(project, 3, [
+  const path = await writeSessionLog(project, 3, [
     configuration, { type: "run-start", runId, kind: "task" }, message(runId, goal),
     request(runId, 1, [goal]), message(runId, response),
     request(runId, 2, [configuredSystem, goal, response]), end(runId, 2),
   ]);
   const original = await readFile(path);
-  const { prefixDiffs: [append] } = await analyzeJournalFile(path);
+  const { prefixDiffs: [append] } = await analyzeSessionLogFile(path);
 
   const bytes = Buffer.byteLength(encode([configuredSystem, goal].map(({ content, role, timestamp }) => ({ content, role, timestamp }))));
   assert.equal(append.sharedPrefixBytes, bytes);
@@ -226,7 +226,7 @@ test("v4 前缀依据实际消息 blob，配置变动不制造分歧", async t =
     callId: `${runId}-${index}`, role: "lead", configuration: revision, timestamp: index + 2,
     messageHashes: [prompt, goal].map(hashPayload),
   });
-  const path = await writeJournal(project, 4, [
+  const path = await writeSessionLog(project, 4, [
     configuration, blob(system), blob(goal), start("first"),
     { ...message("first", goal), id: "first-goal" },
     asked("first", 1, 1, system), end("first", 1),
@@ -234,7 +234,7 @@ test("v4 前缀依据实际消息 blob，配置变动不制造分歧", async t =
     { ...message("second", goal), id: "second-goal" },
     asked("second", 1, 2, system), blob(changedSystem), asked("second", 2, 2, changedSystem), end("second", 2),
   ]);
-  const { prefixDiffs: [configOnly, actual] } = await analyzeJournalFile(path);
+  const { prefixDiffs: [configOnly, actual] } = await analyzeSessionLogFile(path);
 
   const bytes = Buffer.byteLength(encode([system, goal].map(({ content, role, timestamp }) => ({ content, role, timestamp }))));
   assert.equal(configOnly.before.configuration, 1);
@@ -254,7 +254,7 @@ function v4Records(project) {
   const runId = "lead";
   const rootTaskId = "task";
   const childRunId = "worker";
-  const childSessionId = "separate-journal";
+  const childSessionId = "separate-session";
   const commit = (id, item) => ({ ...message(runId, item), id });
   const requested = (index, callId, role, messages) => ({
     type: "request", runId, index, configuration: 1, contextHooks: [], callId, role, timestamp: index + 2,
@@ -351,14 +351,14 @@ test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演
   const records = v4Records(project);
   const path = join(project.sessionsDir, "fixture-v4.jsonl");
   await writeFile(path, encode(records));
-  const report = await analyzeJournalFile(path);
+  const report = await analyzeSessionLogFile(path);
 
   assert.equal(report.meta.version, 4);
   assert.equal(report.meta.isLegacy, false);
   assert.equal(report.meta.parentSessionId, "parent");
   assert.equal(report.meta.forkAtCursor, 7);
   assert.equal(report.meta.branch, "实验分支");
-  const saved = await readAnyJournal(path);
+  const saved = await readSessionLog(path);
   const blobs = saved.records.filter(record => record.type === "blob").map(record => record.hash);
   const requests = saved.records.filter(record => record.type === "request");
   assert.equal(blobs.length, 5);
@@ -399,7 +399,7 @@ test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演
   assert.deepEqual(report.lifecycle.orphanToolCalls, []);
   assert.deepEqual(report.lifecycle.orphanToolResults, []);
   assert.deepEqual(report.subagents, [{
-    id: "attempt", parentRunId: "lead", childRunId: "worker", childSessionId: "separate-journal",
+    id: "attempt", parentRunId: "lead", childRunId: "worker", childSessionId: "separate-session",
     role: "worker", status: "completed", turns: 1, summary: "子任务完成", reason: undefined, startedAt: 12, endedAt: 15,
   }]);
   const evolution = records.flatMap(({ owner, eventType, runId, timestamp, payload }, recordIndex) =>
@@ -412,6 +412,32 @@ test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演
   assert.equal(report.usage.budget.reservedUsd, 0);
   assert.equal(report.usage.budget.maxUsd, 0.02);
   assert.equal(report.usage.budget.frozen, false);
+});
+
+test("新旧浏览器事件均可读取，已投影的辅助响应只计量一次", async t => {
+  const project = await tempProject(t);
+  const runId = "browser-child";
+  const rootTaskId = "root-task";
+  const started = { type: "run-start", runId, kind: "plugin", rootTaskId, parentRunId: "parent", timestamp: 2 };
+  const requested = request(runId, 1, undefined, {
+    callId: "judge-browser", role: "judge", timestamp: 3, messageHashes: [system, goal].map(hashPayload),
+  });
+  const responded = { type: "aux-response", runId, callId: "judge-browser", role: "judge", timestamp: 4,
+    response: assistantReply({ text: "浏览结果", timestamp: 4 }) };
+  const analyze = eventType => analyzeSessionLogText(encode([
+    header(project, 4), configuration,
+    { type: "run-start", runId: "parent", kind: "task", rootTaskId, timestamp: 1 },
+    ...[started, requested, responded, end(runId, 1)].map(record => ({
+      type: "plugin-event", owner: "browser", schemaVersion: "1", eventType, runId: "parent", timestamp: 4,
+      payload: { childRunId: runId, record },
+    })),
+    ...[system, goal].map(payload => ({ type: "blob", kind: payload.role === "system" ? "system" : "message",
+      hash: hashPayload(payload), payload })),
+    started, requested, responded, end(runId, 1), end("parent", 0),
+  ]));
+  const report = analyze("browser-session-record");
+  assert.equal(report.usage.roles.judge.responses, 1);
+  assert.deepEqual(analyze("browser-journal"), report);
 });
 
 async function dispatch(server, url, method = "GET") {
@@ -430,8 +456,8 @@ async function dispatch(server, url, method = "GET") {
 
 test("Inspect HTTP 无端口处理报告并限制路径、方法及页面资源", async t => {
   const project = await tempProject(t);
-  const path = await writeCrashJournal(project);
-  const external = await writeCrashJournal(project, join(project.sessionsDir, ".."));
+  const path = await writeCrashSessionLog(project);
+  const external = await writeCrashSessionLog(project, join(project.sessionsDir, ".."));
   const encodedName = "100%+.jsonl";
   const second = join(project.sessionsDir, encodedName);
   await writeFile(second, await readFile(path));
@@ -450,7 +476,7 @@ test("Inspect HTTP 无端口处理报告并限制路径、方法及页面资源"
   assert.equal(report.status, 200);
   assert.equal(report.headers["x-content-type-options"], "nosniff");
   assert.match(report.headers["content-type"], /^application\/json/);
-  assert.deepEqual(JSON.parse(report.body), JSON.parse(JSON.stringify(await analyzeJournalFile(await realpath(path)))));
+  assert.deepEqual(JSON.parse(report.body), JSON.parse(JSON.stringify(await analyzeSessionLogFile(await realpath(path)))));
   const encoded = await dispatch(server, `/api/report?${new URLSearchParams({ file: encodedName })}`);
   assert.equal(encoded.status, 200);
   assert.equal(JSON.parse(encoded.body).meta.source, await realpath(second));
@@ -472,6 +498,7 @@ test("Inspect HTTP 无端口处理报告并限制路径、方法及页面资源"
 
   const page = await dispatch(server, "/");
   assert.equal(page.status, 200);
+  assert.match(page.body, /<h1>会话检查器<\/h1>/);
   assert.equal(page.headers["x-content-type-options"], "nosniff");
   const policy = page.headers["content-security-policy"];
   assert.match(policy, /default-src 'none'/);
@@ -489,7 +516,7 @@ test("Inspect HTTP 无端口处理报告并限制路径、方法及页面资源"
 
 test("Inspect 默认只在 IPv4 回环地址监听", async t => {
   const project = await tempProject(t);
-  const path = await writeCrashJournal(project);
+  const path = await writeCrashSessionLog(project);
   assert.throws(() => createInspectServer({ rootOrFile: path, host: "0.0.0.0" }), /allowNonLoopback/);
   const server = createInspectServer({ rootOrFile: path });
   t.after(() => server.close());
@@ -509,13 +536,13 @@ test("Inspect 默认只在 IPv4 回环地址监听", async t => {
 
 test("Inspect CLI --json 输出可解析报告，关闭 stdout 管道时成功退出", async t => {
   const project = await tempProject(t);
-  const path = join(project.scratchDir, "journal");
-  await writeFile(path, await readFile(await writeCrashJournal(project)));
+  const path = join(project.scratchDir, "session-log");
+  await writeFile(path, await readFile(await writeCrashSessionLog(project)));
   const args = [main, path, "--json"];
   const options = { cwd: project.cwd, env: project.env, timeout: 5000 };
   const { stdout, stderr } = await exec(process.execPath, args, options);
   assert.equal(stderr, "");
-  assert.deepEqual(JSON.parse(stdout), JSON.parse(JSON.stringify(await analyzeJournalFile(path))));
+  assert.deepEqual(JSON.parse(stdout), JSON.parse(JSON.stringify(await analyzeSessionLogFile(path))));
 
   const child = spawn(process.execPath, args, { ...options, stdio: ["ignore", "pipe", "pipe"], signal: AbortSignal.timeout(5000) });
   const closed = once(child, "close");

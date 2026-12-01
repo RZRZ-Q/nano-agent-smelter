@@ -1,6 +1,6 @@
 # s04 · KV Prefix Cache 与历史压缩
 
-[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-domains.md) › [s03](s03-hooks-and-checkpoints.md) › **[ s04 ]** | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-narrow-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-microscope-and-verl.md)
+[s01](s01-kernel-and-loop.md) › [s02](s02-tools-and-environments.md) › [s03](s03-hooks-and-checkpoints.md) › **[ s04 ]** | [s05](s05-skills-and-memory.md) › [s06](s06-models-and-budget.md) › [s07](s07-concurrency-and-subagents.md) › [s08](s08-judge-and-router.md) | [s09](s09-mcp-and-camel.md) › [s10](s10-personal-gateway-and-cron.md) › [s11](s11-bounded-evolution-and-rsi.md) › [s12](s12-inspector-and-trajectories.md)
 
 [课程总纲](README.md)
 
@@ -16,11 +16,11 @@
 
 ## 解决方案
 
-把模型看到的输入分成三段。一个配置版本内，系统提示和工具定义在组装时确定。连续请求沿用活动历史的已提交部分，新观察排在末尾。
+把模型看到的输入分成三段。一个配置版本内，系统提示和工具定义在组装时确定。连续请求沿用已提交消息的当前投影，新观察排在末尾。
 
 ```text
-request A  [ static prefix ][ committed history A        ][ tail A ]
-request B  [ static prefix ][ committed history A ][ new ][ tail B ]
+request A  [ 静态前缀 ][ 已提交消息 A           ][ 尾部观察 A ]
+request B  [ 静态前缀 ][ 已提交消息 A ][ 新消息 ][ 尾部观察 B ]
             <--------- common prefix, if encoded identically -------->
 
 explicit compaction
@@ -38,18 +38,20 @@ read_history ------------------------------------> original messages
 | 区域 | 数据从哪里来 | 何时变化 |
 | --- | --- | --- |
 | 静态前缀 | 配置中的系统提示和工具定义，可含启动时注册的静态贡献 | 应用提交新的配置版本时 |
-| 已提交历史 | Journal 消息按活动投影排列 | 新消息追加，或显式提交压缩记录时生成新的投影 |
-| 尾部动态观察 | `tailContext` 实时返回的观察和记录来源 | 每次请求组装时 |
+| 已提交消息 | 会话日志中的消息按当前投影排列，可含已提交的摘要 | 新消息追加，或显式提交压缩记录时生成新的投影 |
+| 尾部观察 | `tailContext` 实时返回的观察和记录来源 | 每次请求组装时 |
 
 连续请求共享的稳定部分越长，端点越有机会复用 KV Prefix Cache。实际命中还取决于提供方、编码和缓存策略，需从用量里的缓存读取 token 核对。尾部 Hook 拿到历史和观察副本，返回内容只会被追加到尾部。见 [Hook 调用](../../packages/core/src/hooks.ts#L55-L72)。
 
-压缩自动发生在活动历史的估算输入超过预算时，也可以通过 `/compact` 主动触发。上下文预算为模型窗口减最大输出，再减窗口的 5% 余量。尾部观察加入后会再做一次最终检查。若单靠尾部就让请求超限，错误会指出需要缩小输入或观察。
+当静态前缀和已提交消息的当前投影超过估算输入预算时，运行时触发压缩。也可通过 `/compact` 主动触发。输入预算为模型窗口减最大输出，再减窗口的 5% 余量。尾部观察加入后再次检查整段输入；超限时会提示缩小输入或尾部观察。
+
+运行中补充先写入 `supplement` 记录，在下一次主模型请求前提交为用户消息，随后与其他已提交消息一起投影。[接收补充](../../packages/core/src/loop.ts#L393-L405) · [追加用户消息](../../packages/core/src/loop.ts#L115-L126) · [纳入主模型请求](../../packages/core/src/loop.ts#L263-L276)
 
 ## 源码拆解
 
 ### 组装顺序就在数组里
 
-静态区域在第一个元素，历史紧跟其后，动态观察只在存在时打包到最后一条消息。请求记录也会保留相关 Hook 所有者和尾部观察，便于事后检查实际投给模型的内容。
+静态区域在第一个元素，已提交消息的当前投影紧跟其后。存在尾部观察时，将其打包为最后一条消息。请求记录也会保留相关 Hook 所有者和尾部观察，便于事后检查实际投给模型的内容。
 
 [`packages/core/src/context.ts`](../../packages/core/src/context.ts#L21-L33)
 
@@ -71,7 +73,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 检查净缩减，再提交新的历史投影
 
-压缩只选旧历史中可截断的区间，切点会避开拆开工具调用与结果的位置。候选投影保留当前目标及受保护的补充消息。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色。参见[切点计算](../../packages/core/src/context-history.ts#L24-L34)。
+压缩只选旧历史中可截断的区间，切点会避开拆开工具调用与结果的位置。候选投影保留当前目标及受保护的运行中补充消息。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色。 [切点计算](../../packages/core/src/context-history.ts#L24-L34) · [保护目标与构造压缩请求](../../packages/core/src/context.ts#L113-L155)
 
 [`packages/core/src/context.ts`](../../packages/core/src/context.ts#L167-L183)
 
@@ -101,7 +103,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。见[回读工具](../../packages/core/src/context.ts#L190-L230)。
 
-例如摘要写了“旧测试有一条失败”，可以按原始消息下标回读那条 `toolResult` 并核对失败文本。原消息及其下标来自 Journal，项目当前文件可能已经变化。
+例如摘要写了“旧测试有一条失败”，可以按原始消息下标回读那条 `toolResult` 并核对失败文本。原消息及其下标来自会话日志，项目当前文件可能已经变化。
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
@@ -125,7 +127,7 @@ node --test --test-name-pattern='自动与手动压缩净缩减' packages/core/t
 
 ### 用同一个 CLI 会话观察投影版本
 
-这一步会请求已配置的模型。先生成可读的日志，为压缩留出足够的旧历史。第一次请求应真的调用 `read`，后面的短请求会成为新的当前目标。
+这一步会请求已配置的模型。先生成可读的日志，为压缩留出足够的旧历史。第一次请求应调用 `read`，后面的短请求会成为新的当前目标。如果模型配置使用了 `--base-url` 或 `--api-key-env`，每次续接都沿用这些选项。
 
 ```sh
 mkdir -p tmp/learn-s04
@@ -134,7 +136,7 @@ for (let i = 1; i <= 60; i++) console.log(`record ${i} sample local test output`
 console.log("HISTORY_MARKER=warm-cache");
 JS
 node apps/cli/dist/main.js --cwd tmp/learn-s04 \
-  --session session.jsonl --max-turns 6 \
+  --session session.jsonl --max-requests 6 \
   --prompt '调用 read 完整读取 log.txt，只复述最后一行。'
 node apps/cli/dist/main.js --cwd tmp/learn-s04 \
   --resume session.jsonl --prompt '接下来请只回复“进入下一阶段”，无需读文件。'
@@ -143,10 +145,10 @@ printf '%s\n' '/context' '/compact 保留日志的最后一行' '/context' | \
     --resume session.jsonl --plain
 ```
 
-两次 `/context` 之间成功提交压缩时，投影版本会上升，估算输入 token 会减少，原始消息数保持不变。若摘要生成失败或未腾出空间，CLI 会给出对应诊断，投影版本保持原值。可以先查第一次调用的 Journal，确认模型确实读取了日志。
+两次 `/context` 之间成功提交压缩时，投影版本会上升，估算输入 token 会减少，原始消息数保持不变。若摘要生成失败或未腾出空间，CLI 会给出对应诊断，投影版本保持原值。可以先查第一次调用的会话日志，确认模型确实读取了日志。
 
-还可以续接同一会话，要求模型用 `read_history` 取回第一次读取的工具结果，并引用 `HISTORY_MARKER=warm-cache`。在 Journal 中检查 `toolResult` 的原文和下标，才能确认模型确实完成了回读。
+还可以续接同一会话，要求模型用 `read_history` 取回第一次读取的工具结果，并引用 `HISTORY_MARKER=warm-cache`。在会话日志中检查 `toolResult` 的原文和下标，才能确认模型确实完成了回读。
 
-下一章使用同样的尾部区域加载目录规则、会话记忆和需要时才展开的 Skill。
+下一章使用同样的尾部区域加载目录规则、项目记忆和需要时才展开的 Skill。
 
 [下一章 · Skills 与文件记忆](s05-skills-and-memory.md)

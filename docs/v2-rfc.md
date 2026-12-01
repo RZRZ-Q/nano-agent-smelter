@@ -1,5 +1,7 @@
 # `nano-agent-smelter` v2 全能力熔炉架构 RFC
 
+> 本文是 v2 规划期快照。正式落地后的对应名称为 `SessionLog`（会话日志）、`ExecutionEnvironment`（执行环境）、`Evolution`（演化插件）、`contextSearchPlugin`（有界长上下文检索）与 `session_log.py`（Python 读取器）。 [现役架构](architecture-panorama.md) · [与 Pi 的对照](vs-pi.md)
+
 > **定位**：把 Pi 的用户可塑性、DSH 的核心平权生命周期、Jev/Laya 窄决策分工、CaMeL 信息流污点、Forge/N2/N3 有界自进化与程序技能、受控投机执行、Super Agent 并行编排、Personal Agent 常驻多端体系**熔于一炉的白盒 Agent Harness 底座**。
 > **设计哲学**：遵循极简完备原则——**内核死守约 150 行零依赖，核心运行时保持白盒可读，丰富能力全部做成正交可拔插官方 Pack；底座不内置针对特定评测题目的硬编码启发式，只提供扎实、零硬编码、零外网 API 可验证的协议基元与参考实现，方便下游场景按需改装。**
 
@@ -55,7 +57,7 @@ nano-agent-smelter/
 ### 1. 统一事件流 Journal v4 + 只读 Legacy Reader
 - **核心事件集收敛**：`session`（含可选 `parentSessionId` / `forkAtCursor` / `branch`）、`configuration`、`run-start`（含 `parentRunId` / `rootTaskId` / `kind`）、`message`、`blob` + `request`（按不可变内容块 SHA-256 去重，避免长会话磁盘二次爆炸，且保留精确重建 Hook 后输入的字节保真）、`aux-response`、`supplement`、`compaction`、`checkpoint`（挂起/决议）、`budget-reservation` / `budget-settlement`、`plugin-event`（带 `owner + eventType + payload`，将 Forge/Router/CaMeL/Personal 事件从核心联合类型中彻底解耦）、`run-end`。
 - **增量状态机**：现场写入与恢复加载共用同一个 O(1) 增量 `JournalValidator`，消灭 $\Theta(R^3)$ 全量重放与现场/恢复校验不一致。
-- **读写彻底分离**：`readAnyJournal` 纯只读（不取写锁、不改原文件），内置冻结的 `v1 / v2 / v3` 只读解析器，让 [apps/inspect](../apps/inspect) 和 [nano_journal.py](../bridges/python/nano_journal.py) 无缝打开全部历史日志。
+- **读写彻底分离**：`readAnyJournal` 纯只读（不取写锁、不改原文件），内置冻结的 `v1 / v2 / v3` 只读解析器，让 [apps/inspect](../apps/inspect) 和 [nano_journal.py](../bridges/python/session_log.py) 无缝打开全部历史日志。
 
 ### 2. 三分区 KV-Cache 保护上下文装配
 将上下文结构化拆分为三个显式分区：
@@ -70,9 +72,9 @@ nano-agent-smelter/
 
 ### 4. `ExecutionDomain`（统一 Host / Worktree / Docker）
 - 将路径解析、受限文件流式读写、进程启动、工件引用与全量回收抽象为 `ExecutionDomain` 接口：
-  - [HostDomain](../packages/tools/src/host-domain.ts)：本机工作区 + POSIX 进程组清理 + 管道排空硬截止线 + 同执行标记脱组进程回收；
-  - [GitWorktreeDomain](../packs/sandbox-security/src/worktree-domain.ts)：为并行 Subagent 或候选验证提供独立 Git checkout 隔离与句柄回收；
-  - [DockerDomain](../packs/sandbox-security/src/docker-domain.ts)：硬化无网、非 root、只读根、`cap-drop=ALL`，启动后经 `docker inspect` 独立核验隔离实态，销毁后二次复核并提供失败重试句柄。
+  - [HostDomain](../packages/tools/src/host-environment.ts)：本机工作区 + POSIX 进程组清理 + 管道排空硬截止线 + 同执行标记脱组进程回收；
+  - [GitWorktreeDomain](../packs/sandbox-security/src/worktree-environment.ts)：为并行 Subagent 或候选验证提供独立 Git checkout 隔离与句柄回收；
+  - [DockerDomain](../packs/sandbox-security/src/docker-environment.ts)：硬化无网、非 root、只读根、`cap-drop=ALL`，启动后经 `docker inspect` 独立核验隔离实态，销毁后二次复核并提供失败重试句柄。
 
 ### 5. 效果感知并发调度 + `suspend(checkpoint)` + 受控投机原语
 - **`ToolEffects` 元数据**：`{ readOnly?: boolean; concurrencySafe?: boolean; speculative?: boolean }`，默认保守串行；`Tools.restrict()` 同时约束声明集与执行查找集。

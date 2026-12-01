@@ -8,12 +8,14 @@ const help = `用法：smelter-gateway [选项]
   --host <地址>             监听地址，默认 127.0.0.1
   --port <端口>             监听端口，默认 3000
   --cwd <目录>              会话工作目录，默认当前目录
-  --provider <提供方>       模型适配器
+  --provider <提供方>       模型适配器，默认使用 vllm 回环预设
   --model <模型>            模型 ID
   --base-url <地址>         回环模型端点
   --auth-token <令牌>       管理 API 的 Bearer Token
   --allow-non-loopback     允许非回环监听，须提供 --auth-token
-  --help                   显示此帮助`;
+  --help                   显示此帮助
+
+  工具审批默认使用 checkpoint。Gateway 路由的会话 ID 对应会话日志文件名，日志头另有 header.sessionId。`;
 
 function report(error: unknown) {
   console.error(error instanceof Error ? error.message : String(error));

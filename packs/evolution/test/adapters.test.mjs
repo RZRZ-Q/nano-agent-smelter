@@ -9,7 +9,7 @@ import {
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
-import { createHostDomain } from "@smelter/tools";
+import { createHostEnvironment } from "@smelter/tools";
 import { ProgramSkillRuntime, readEvolutionPrompt } from "../dist/adapters.js";
 import { createEvolutionStore, encodeEvolutionResponse } from "../dist/store.js";
 
@@ -79,7 +79,7 @@ async function runtimeHarness(t, program, options, additional = {}) {
   let decision = { allow: true };
   let text = "匹配预期";
   let runtime;
-  const domain = createHostDomain({ root: cwd });
+  const environment = createHostEnvironment({ root: cwd });
   const app = await boot([
     memoryStorePlugin(), sessionPlugin({ cwd }), hooksPlugin(), toolsPlugin(), serialExecutorPlugin(), {
       name: "program-test", requires: [SessionToken, HooksToken, ToolsToken],
@@ -113,7 +113,7 @@ async function runtimeHarness(t, program, options, additional = {}) {
   await session.configure({ model: { provider: "test", id: "test" }, systemPrompt: "测试", sources: [], tools: [], plugins: [] });
   const runId = "program-run";
   const rootTaskId = "program-task";
-  const scope = { runId, rootTaskId, sessionId: session.header.sessionId, domain, signal: AbortSignal.timeout(5000) };
+  const scope = { runId, rootTaskId, sessionId: session.header.sessionId, environment, signal: AbortSignal.timeout(5000) };
   await session.startRun({ kind: "plugin", runId, rootTaskId });
   async function run() {
     return runtime.run({ name: version.name, cwd, scope, args: { path: "资料" }, async fallback() {
@@ -229,9 +229,9 @@ test("宏在最近窗口失败率超阈或连续失败时停止走程序路径",
   assert.match(result.reason, /连续失败/);
 });
 
-test("仅有 HostDomain 时，受审沙箱脚本不执行", async t => {
+test("仅有 HostEnvironment 时，受审沙箱脚本不执行", async t => {
   const current = await runtimeHarness(t, { mode: "sandbox-script", dependencyFingerprint: {}, script: "check.sh",
     expect: { textIncludes: "ok" } }, {}, { "check.sh": "printf ok" });
-  assert.deepEqual(await current.run(), { status: "blocked", reason: "沙箱脚本需要显式配置独立 Docker 执行域" });
+  assert.deepEqual(await current.run(), { status: "blocked", reason: "沙箱脚本需要显式配置独立 Docker 执行环境" });
   assert.deepEqual(current.calls, []);
 });

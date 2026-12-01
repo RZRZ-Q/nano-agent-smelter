@@ -1,5 +1,5 @@
 import { resolve } from "node:path";
-import { ResourcesToken, ToolsToken, type ExecutionDomain } from "@smelter/core";
+import { ResourcesToken, ToolsToken, type ExecutionEnvironment } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
 
 const fileLimit = 1024 * 1024;
@@ -23,20 +23,20 @@ function decodeUtf8(decoder: TextDecoder, bytes?: Buffer, stream = false) {
   }
 }
 
-async function* readChunks(domain: ExecutionDomain, path: string, signal: AbortSignal): AsyncIterable<Buffer> {
-  const streaming = domain as ExecutionDomain & {
+async function* readChunks(environment: ExecutionEnvironment, path: string, signal: AbortSignal): AsyncIterable<Buffer> {
+  const streaming = environment as ExecutionEnvironment & {
     readChunks?(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
   };
   if (streaming.readChunks) {
     yield* streaming.readChunks(path, signal);
     return;
   }
-  const bytes = await domain.readBytes(path, fileLimit + 1, signal);
+  const bytes = await environment.readBytes(path, fileLimit + 1, signal);
   const end = Math.min(fileLimit, bytes.length);
   for (let offset = 0; offset < end; offset += 64 * 1024) {
     yield bytes.subarray(offset, Math.min(end, offset + 64 * 1024));
   }
-  if (bytes.length > fileLimit) throw new Error("当前执行域的有界读取已达 1 MiB，需要流式读取才能继续分页");
+  if (bytes.length > fileLimit) throw new Error("当前执行环境的有界读取已达 1 MiB，需要流式读取才能继续分页");
 }
 
 export function readPlugin(options: { readOnlyMode?: boolean; withResources?: boolean } = {}): Plugin {
@@ -64,7 +64,7 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
           },
         },
         effects: { readOnly: true, concurrencySafe: true },
-        async execute(args, { cwd, domain, signal }) {
+        async execute(args, { cwd, environment, signal }) {
           const { path, offset, limit, start_line, start_column = 1, max_lines, line_numbers = false } = args as {
             path: string; offset?: number; limit?: number; start_line?: number; start_column?: number;
             max_lines?: number; line_numbers?: boolean;
@@ -86,7 +86,7 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
           signal.throwIfAborted();
           const requested = resolve(cwd, path);
           const override = await resources?.readOverride(requested, signal);
-          const target = override ? requested : await domain.resolvePath(path, cwd);
+          const target = override ? requested : await environment.resolvePath(path, cwd);
           // 留出续读坐标、行范围与目录规则提示的空间。
           const body = Buffer.alloc(pageLimit - 512);
           let size = 0;
@@ -138,7 +138,7 @@ export function readPlugin(options: { readOnlyMode?: boolean; withResources?: bo
           };
 
           const decoder = new TextDecoder("utf-8", { fatal: true });
-          const chunks = override ? [Buffer.from(override.text)] : readChunks(domain, target, signal);
+          const chunks = override ? [Buffer.from(override.text)] : readChunks(environment, target, signal);
           for await (const bytes of chunks) {
             signal.throwIfAborted();
             if (bytes.includes(0)) throw new Error("read 拒绝包含 NUL 的二进制文件");
@@ -197,7 +197,7 @@ export function editPlugin(): Plugin {
           },
         },
         effects: { readOnly: false, concurrencySafe: false },
-        async execute(args, { cwd, domain, signal }) {
+        async execute(args, { cwd, environment, signal }) {
           const fields = args as Record<string, unknown>;
           const { path, edits } = fields;
           checkPath(path);
@@ -222,8 +222,8 @@ export function editPlugin(): Plugin {
             return { oldText, newText };
           });
           signal.throwIfAborted();
-          const target = await domain.resolvePath(path, cwd);
-          const source = await domain.readBytes(target, fileLimit + 1, signal);
+          const target = await environment.resolvePath(path, cwd);
+          const source = await environment.readBytes(target, fileLimit + 1, signal);
           if (source.length > fileLimit) throw new Error("edit 源文件超过 1 MiB，未修改");
           if (source.includes(0)) throw new Error("edit 拒绝包含 NUL 的二进制文件");
           const text = decodeUtf8(new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }), source);
@@ -249,13 +249,13 @@ export function editPlugin(): Plugin {
           if (Buffer.byteLength(updated) > fileLimit) throw new Error("edit 替换后文件超过 1 MiB，未修改");
           const replacement = Buffer.from(updated);
           signal.throwIfAborted();
-          const atomic = domain as ExecutionDomain & {
+          const atomic = environment as ExecutionEnvironment & {
             writeBytesAtomic?(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
           };
           if (edits !== undefined && atomic.writeBytesAtomic) {
             await atomic.writeBytesAtomic(target, source, replacement, signal);
           } else {
-            await domain.writeBytes(target, replacement, signal);
+            await environment.writeBytes(target, replacement, signal);
           }
           return { content: [{ type: "text", text: `已替换 ${matches.length} 处：${target}（${replacement.length} 字节）` }] };
         },
@@ -279,15 +279,15 @@ export function writePlugin(): Plugin {
           },
         },
         effects: { readOnly: false, concurrencySafe: false },
-        async execute(args, { cwd, domain, signal }) {
+        async execute(args, { cwd, environment, signal }) {
           const { path, content } = args as { path: string; content: string };
           checkPath(path);
           if (typeof content !== "string") throw new Error("write 需要字符串 content");
           if (Buffer.byteLength(content) > fileLimit) throw new Error("write 内容超过 1 MiB，未写入");
           signal.throwIfAborted();
-          const target = await domain.resolvePath(path, cwd);
+          const target = await environment.resolvePath(path, cwd);
           const data = Buffer.from(content);
-          await domain.writeBytes(target, data, signal);
+          await environment.writeBytes(target, data, signal);
           return { content: [{ type: "text", text: `已写入：${target}（${data.length} 字节）` }] };
         },
       }));

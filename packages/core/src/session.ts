@@ -3,12 +3,12 @@ import type { Plugin } from "@smelter/kernel";
 import {
   SessionToken,
   StoreToken,
-  type JournalRecord,
+  type SessionRecord,
   type RequestRecord,
   type Session,
 } from "./contracts.js";
 import { projectContext } from "./context-history.js";
-import { extractRequestBlobs, JournalValidator, resolveRequestMessages } from "./journal.js";
+import { extractRequestBlobs, SessionLogValidator, resolveRequestMessages } from "./session-log.js";
 
 export interface SessionOptions {
   cwd?: string;
@@ -40,7 +40,7 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
     async setup(ctx) {
       const store = ctx.get(StoreToken);
       const records = normalize(await store.load());
-      const validator = new JournalValidator();
+      const validator = new SessionLogValidator();
       for (const record of records) validator.append(record);
       if (validator.header && options.cwd !== undefined && validator.header.cwd !== options.cwd) {
         throw new Error(`session cwd 不匹配：记录 ${validator.header.cwd}，请求 ${options.cwd}`);
@@ -62,7 +62,7 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
         return pending;
       }
 
-      async function persist(record: JournalRecord, apply = validator.prepare(record)): Promise<void> {
+      async function persist(record: SessionRecord, apply = validator.prepare(record)): Promise<void> {
         const saved = structuredClone(record);
         try {
           if (record.type === "budget-reservation") await store.append(saved, { sync: true });
@@ -75,7 +75,7 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
         records.push(record);
       }
 
-      async function commit<T extends JournalRecord>(record: T, prepare?: (saved: T) => void): Promise<T> {
+      async function commit<T extends SessionRecord>(record: T, prepare?: (saved: T) => void): Promise<T> {
         const saved = normalize(record);
         return enqueue(async () => {
           prepare?.(saved);
