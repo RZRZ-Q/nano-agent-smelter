@@ -126,13 +126,18 @@ function validateLimit(value: number, max: number, label: string): void {
   if (!Number.isSafeInteger(value) || value < 1 || value > max) throw new RangeError(`${label}须为 1 至 ${max} 的整数`);
 }
 
+function within(anchor: string, target: string): string | undefined {
+  const rel = relative(anchor, target);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? rel : undefined;
+}
+
 async function openDockerEnvironment(
   options: DockerEnvironmentOptions,
   signal?: AbortSignal,
   defer?: (cleanup: () => Promise<void>) => void,
 ): Promise<ExecutionEnvironment> {
   signal?.throwIfAborted();
-  const root = resolve(options.root);
+  const requestedRoot = resolve(options.root);
   const image = options.image;
   const network = options.network ?? "none";
   const user = options.user ?? "1000:1000";
@@ -142,7 +147,6 @@ async function openDockerEnvironment(
   const nanoCpus = cpus * 1e9;
   const timeoutMs = options.defaultTimeoutMs ?? 120_000;
   const captureLimitBytes = options.captureLimitBytes ?? 64 * 1024 * 1024;
-  const artifactsDir = options.artifactsDir === undefined ? undefined : resolve(root, options.artifactsDir);
   if (typeof image !== "string" || !image.trim()) throw new Error("Docker 执行环境需要已准备好的镜像");
   if (network !== "none" && network !== "bridge") throw new Error("Docker 网络仅支持 none 或显式配置 bridge");
   if (!/^[1-9]\d*:[1-9]\d*$/.test(user)) throw new Error("Docker 用户须为非零 UID:GID");
@@ -151,6 +155,11 @@ async function openDockerEnvironment(
   validateLimit(nanoCpus, Number.MAX_SAFE_INTEGER, "Docker CPU 上限（纳核）");
   validateLimit(timeoutMs, 2 ** 31 - 1, "Docker 命令超时（毫秒）");
   validateLimit(captureLimitBytes, 64 * 1024 * 1024, "Docker 输出上限（字节）");
+
+  const root = await realpath(requestedRoot);
+  const requestedArtifactsDir = options.artifactsDir === undefined ? undefined : resolve(requestedRoot, options.artifactsDir);
+  const artifactsDir = requestedArtifactsDir === undefined ? undefined
+    : await realpath(requestedArtifactsDir).catch(() => resolve(root, options.artifactsDir!));
 
   const host = createHostEnvironment({ root });
   const docker: DockerExec = options.dockerExec ?? ((args, call) =>
@@ -167,9 +176,8 @@ async function openDockerEnvironment(
   const [uid, gid] = user.split(":");
   const workspaceMount = `rw,exec,nosuid,nodev,size=${Math.floor(memory / 2)},mode=0700,uid=${uid},gid=${gid}`;
   const tmpMount = `rw,exec,nosuid,nodev,size=${Math.min(256 * 1024 * 1024, Math.floor(memory / 4))},mode=1777`;
-  const sourceRoot = await realpath(root);
   // Docker Desktop 的 Linux VM 可以使用 /host_mnt 前缀报告同一个宿主目录。
-  const sourcePaths = process.platform === "darwin" ? [sourceRoot, `/host_mnt${sourceRoot}`] : [sourceRoot];
+  const sourcePaths = process.platform === "darwin" ? [root, `/host_mnt${root}`] : [root];
   let removal: Promise<void> | undefined;
 
   function control(args: string[]) {
@@ -233,7 +241,7 @@ async function openDockerEnvironment(
     }
   }
 
-  const bindMount = `type=bind,"source=${sourceRoot.replaceAll("\"", "\"\"")}",target=${source},readonly,bind-recursive=disabled`;
+  const bindMount = `type=bind,"source=${root.replaceAll("\"", "\"\"")}",target=${source},readonly,bind-recursive=disabled`;
   signal?.throwIfAborted();
   defer?.(terminateAll);
   try {
@@ -269,12 +277,14 @@ async function openDockerEnvironment(
   }
 
   function localPath(path: string, base = root): string {
-    const absolute = resolve(root, base, path);
-    const rel = relative(root, absolute);
-    if (rel === ".." || rel.startsWith(`..${sep}`) || isAbsolute(rel) || path.includes("\0")) {
+    if (path.includes("\0") || base.includes("\0")) {
       throw new Error("路径超出 Docker 工作区");
     }
-    return absolute;
+    const absolute = resolve(root, base, path);
+    if (within(root, absolute) !== undefined) return absolute;
+    const rel = within(requestedRoot, absolute);
+    if (rel !== undefined) return resolve(root, rel);
+    throw new Error("路径超出 Docker 工作区");
   }
 
   function containerPath(path: string): string {
@@ -347,8 +357,11 @@ async function openDockerEnvironment(
       const timeout = spec.timeoutMs ?? timeoutMs;
       validateLimit(limit, 64 * 1024 * 1024, "Docker 输出上限（字节）");
       validateLimit(timeout, 2 ** 31 - 1, "Docker 命令超时（毫秒）");
-      if (spec.artifactsDir !== undefined && resolve(cwd, spec.artifactsDir) !== artifactsDir) {
-        throw new Error("命令工件目录须与执行环境配置的宿主目录一致");
+      if (spec.artifactsDir !== undefined) {
+        const target = resolve(cwd, spec.artifactsDir);
+        if (artifactsDir === undefined || (target !== artifactsDir && target !== requestedArtifactsDir)) {
+          throw new Error("命令工件目录须与执行环境配置的宿主目录一致");
+        }
       }
       return run(["exec", "--workdir", containerPath(cwd), ...env, name, ...command], signal, {
         timeoutMs: timeout, captureLimitBytes: limit, artifactsDir,

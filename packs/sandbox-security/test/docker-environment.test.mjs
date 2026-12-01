@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { realpath } from "node:fs/promises";
+import { realpath, symlink } from "node:fs/promises";
 import { join } from "node:path";
 import test from "node:test";
 import { ExecutionEnvironmentToken } from "@smelter/core";
@@ -81,11 +81,11 @@ async function fixture(t, behaviors = {}) {
       }
     },
   };
-  return { project, options, calls, state };
+  return { project, sourceRoot, options, calls, state };
 }
 
 test("DockerEnvironment 插件启动独立核验隔离边界并在关闭时复核移除", async (t) => {
-  const { project, options, calls, state } = await fixture(t);
+  const { project, sourceRoot, options, calls, state } = await fixture(t);
   const plugin = dockerEnvironmentPlugin(options);
   const app = await boot([{
     ...plugin,
@@ -101,7 +101,7 @@ test("DockerEnvironment 插件启动独立核验隔离边界并在关闭时复�
   }]);
   const environment = app.get(ExecutionEnvironmentToken);
   assert.equal(environment.kind, "docker");
-  assert.equal(environment.root, project.cwd);
+  assert.equal(environment.root, sourceRoot);
   assert.deepEqual(calls.map(({ args }) => args[0]), ["create", "inspect", "start", "inspect", "exec"]);
   const create = calls[0].args;
   for (const arg of ["--network=none", "--read-only", "--cap-drop=ALL", "--security-opt=no-new-privileges", "--init",
@@ -161,18 +161,19 @@ test("容器启动前后的隔离配置不匹配时强制移除且拒绝运行�
 
 test("工作区命令及二进制读写映射容器路径，命令环境不离开容器", async (t) => {
   const data = Buffer.from([0, 0xff, 13, 10]);
-  const { project, options, calls, state } = await fixture(t, {
+  const { project, sourceRoot, options, calls, state } = await fixture(t, {
     exec(args, input) {
       if (input.readLimitBytes !== undefined) return outcome({ bytes: data });
       if (input.input !== undefined) return outcome();
       return outcome({ code: 7, stdout: "output", stderr: "diagnostic" });
     },
   });
+  const artifactsRoot = await realpath(project.scratchDir);
   const environment = await createDockerEnvironment({ ...options, artifactsDir: project.scratchDir });
   const signal = new AbortController().signal;
   const cwd = join(project.cwd, "app");
   const path = await environment.resolvePath("sample.bin", cwd);
-  assert.equal(path, join(cwd, "sample.bin"));
+  assert.equal(path, join(sourceRoot, "app", "sample.bin"));
   assert.deepEqual(await environment.readBytes(path, 3, signal), data.subarray(0, 3));
   await environment.writeBytes(path, data, signal);
   const captured = await environment.spawn({
@@ -188,11 +189,46 @@ test("工作区命令及二进制读写映射容器路径，命令环境不离�
   assert.deepEqual(calls[7].args, ["exec", "--workdir", "/workspace/app", "--env", "CUSTOM=a b", state.name, "echo", "a; b"]);
   assert.equal(calls[7].timeoutMs, 200);
   assert.equal(calls[7].captureLimitBytes, 42);
-  assert.equal(calls[7].artifactsDir, project.scratchDir);
+  assert.equal(calls[7].artifactsDir, artifactsRoot);
   await assert.rejects(environment.spawn({ command: "true", artifactsDir: project.cwd }, signal), /工件目录须与执行环境配置/);
   await assert.rejects(environment.resolvePath("../outside"), /超出 Docker 工作区/);
   await assert.rejects(environment.spawn({ command: "false", cwd: project.root }, signal), /超出 Docker 工作区/);
   assert.equal(calls.length, 8);
+  await environment.terminateAll();
+});
+
+test("符号链接根目录规范化为真实路径并兼容原始路径与真实路径访问", async (t) => {
+  const { project, sourceRoot, options, calls, state } = await fixture(t, {
+    exec(_args, input) {
+      if (input.readLimitBytes !== undefined) return outcome({ bytes: Buffer.from("ok") });
+      return outcome({ code: 0, stdout: "ok" });
+    },
+  });
+  const linkRoot = join(project.root, "workspace-link");
+  const linkArtifacts = join(project.root, "scratch-link");
+  await symlink(project.cwd, linkRoot);
+  await symlink(project.scratchDir, linkArtifacts);
+  const artifactsRoot = await realpath(project.scratchDir);
+  const environment = await createDockerEnvironment({
+    ...options,
+    root: linkRoot,
+    artifactsDir: linkArtifacts,
+  });
+  const signal = new AbortController().signal;
+  assert.equal(environment.root, sourceRoot);
+  assert.equal(environment.artifactsDir, artifactsRoot);
+  assert.equal(await environment.resolvePath("seed.txt", sourceRoot), join(sourceRoot, "seed.txt"));
+  assert.equal(await environment.resolvePath("seed.txt", linkRoot), join(sourceRoot, "seed.txt"));
+  await environment.readBytes(join(sourceRoot, "seed.txt"), 16, signal);
+  await environment.readBytes(join(linkRoot, "seed.txt"), 16, signal);
+  await environment.spawn({ command: "pwd", cwd: sourceRoot, artifactsDir: artifactsRoot }, signal);
+  await environment.spawn({ command: "pwd", cwd: linkRoot, artifactsDir: linkArtifacts }, signal);
+  assert.deepEqual(calls[5].args.slice(-3), ["read", "/workspace/seed.txt", "16"]);
+  assert.deepEqual(calls[6].args.slice(-3), ["read", "/workspace/seed.txt", "16"]);
+  assert.deepEqual(calls[7].args, ["exec", "--workdir", "/workspace", state.name, "pwd"]);
+  assert.deepEqual(calls[8].args, ["exec", "--workdir", "/workspace", state.name, "pwd"]);
+  await assert.rejects(environment.resolvePath("../outside", linkRoot), /超出 Docker 工作区/);
+  await assert.rejects(environment.resolvePath("../outside", sourceRoot), /超出 Docker 工作区/);
   await environment.terminateAll();
 });
 
