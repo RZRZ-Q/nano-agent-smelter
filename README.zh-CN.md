@@ -118,7 +118,13 @@ const judge = httpJudgePlugin({
 | [Jev 成本与交付](benchmarks/02-jev-cost-vs-delivery/) | 在不同基线及样本范围的配对对照中，窄判断的端到端成本降幅约为 16% 至 53%。 | 较大的一组对照中，Jev 交付 5/6，Luna 交付 6/6。Jev 未完成的任务缺少运行内的来源证据。 |
 | [受限演化与评测误判](benchmarks/03-bounded-evolution-anti-hype/) | 在 N3 阶段，下一轮生成实际读入上一轮 2,483 字节的完整策略。 | 评测正则把合规表述误判为失败，影响了后续反馈。用独立双评估和程序化交付门禁分别核实继承与质量。 |
 
-每组目录都写明了样例可复核的内容，以及历史对照数字的统计口径。
+每个目录都写明了样例可复核的内容，以及历史对照数字的统计口径。
+
+## 深入文档
+
+- [架构全景与一下午读穿源码导览](docs/architecture-panorama.md)
+- [v2 全能力熔炉架构设计 RFC](docs/v2-rfc.md)
+- [初代原型深度审计、18 项缺陷闭环与验证台账](docs/v1-audit-and-closure.md)
 
 ## 开源协议
 

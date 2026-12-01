@@ -120,6 +120,12 @@ The default endpoint uses a deterministic rule without a model call. `create_ser
 
 Each directory documents what the sample can reproduce and which numbers came from the historical comparison.
 
+## Architecture & Audit Docs
+
+- [Architecture Panorama & Codebase Tour (ZH)](docs/architecture-panorama.md)
+- [v2 Smelter Architecture RFC (ZH)](docs/v2-rfc.md)
+- [v1 Deep Audit, Bug Closure & Verification Ledger (ZH)](docs/v1-audit-and-closure.md)
+
 ## License
 
 [MIT](LICENSE). See [Third-Party Notices](THIRD_PARTY_NOTICES.md) for Pi packages, YAML parsing, and the bundled browser subset.
