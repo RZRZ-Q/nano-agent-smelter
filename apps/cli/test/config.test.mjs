@@ -13,7 +13,7 @@ test("解析位置提示词、打印选项与 stdin 标记", async t => {
   for (const args of [["--prompt", "-"], ["--prompt=-"], ["-p", "-"]]) {
     assert.equal(parseArgs(args).prompt, "-");
   }
-  assert.equal(parseArgs(["-p", "--", "--review"]).prompt, "--review");
+  assert.equal(parseArgs(["-p", "--", "--approval"]).prompt, "--approval");
   assert.throws(() => parseArgs(["位置提示词", "--prompt", "明确的提示词"]), /--prompt.*位置参数/);
 });
 
@@ -30,21 +30,15 @@ test("会话短选项和无持久会话互斥", async t => {
   }
 });
 
-test("审批和模型请求上限的新旧选项解析到同一配置字段", async t => {
+test("审批和模型请求上限选项解析与校验", async t => {
   await tempProject(t);
   const config = parseArgs(["--approval", "checkpoint", "--max-requests", "3"]);
   assert.equal(config.approval, "checkpoint");
   assert.equal(config.maxRequests, 3);
   assert.equal(parseArgs([]).approval, undefined);
-  assert.equal(parseArgs(["--review", "checkpoint"]).approval, "checkpoint");
-  assert.equal(parseArgs(["--review"]).approval, "deny");
-  assert.equal(parseArgs(["--review", "--plain"]).approval, "deny");
-  assert.equal(parseArgs(["--max-turns", "4"]).maxRequests, 4);
   assert.throws(() => parseArgs(["--approval"]), /--approval/);
   assert.throws(() => parseArgs(["--approval", "other"]), /--approval/);
   assert.throws(() => parseArgs(["--max-requests", "0"]), /--max-requests/);
-  assert.throws(() => parseArgs(["--approval", "checkpoint", "--review"]), /--approval.*--review/);
-  assert.throws(() => parseArgs(["--max-turns", "4", "--max-requests", "3"]), /--max-requests.*--max-turns/);
 });
 
 test("模型参数只在没有显式 provider 时解析已知预设前缀", async t => {

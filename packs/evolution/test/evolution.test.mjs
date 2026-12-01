@@ -215,16 +215,6 @@ test("Evolution 重开 JSONL 会话恢复首次固定的版本，拒绝同 UUID 
   assert.deepEqual(await resumed.hooks.collectStaticPrefixes(), prefix);
   await resumed.close();
 
-  await t.test("从旧 forge-pins 记录恢复首次固定的资源", async t => {
-    const legacyPin = { ...saved, owner: "forge", eventType: "forge-pins" };
-    const legacyRecords = resumed.session.records().map(record => record.type === "plugin-event" &&
-      record.owner === saved.owner && record.eventType === saved.eventType ? legacyPin : record);
-    await writeFile(path, legacyRecords.map(record => JSON.stringify(record) + "\n").join(""));
-    const legacyResumed = await install(t, project, { store }, jsonlStorePlugin(path, true));
-    assert.deepEqual(await legacyResumed.hooks.collectStaticPrefixes(), prefix);
-    assert.deepEqual(legacyResumed.session.records(), legacyRecords);
-  });
-
   const { versionHash, ...metadata } = first;
   const { directory } = await store.readVersion(first);
   const body = "同一 UUID 下重写的提示";

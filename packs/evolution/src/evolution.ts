@@ -131,15 +131,12 @@ export function evolutionPlugin({ store, pins, proposeFromFeedback }: EvolutionO
       const commands = ctx.get(CommandsToken);
       const resources = ctx.get(ResourcesToken);
       const saved = session.records().find((entry): entry is PluginEventRecord =>
-        entry.type === "plugin-event" && (
-          (entry.owner === ctx.name && entry.eventType === "evolution-pins") ||
-          (entry.owner === "forge" && entry.eventType === "forge-pins")
-        ));
+        entry.type === "plugin-event" && entry.owner === ctx.name && entry.eventType === "evolution-pins");
       let selected = pins;
       if (selected === undefined && saved) {
         const restored = saved.payload.pins;
         if (saved.schemaVersion !== "1" || !Array.isArray(restored) || !restored.every(isFixedEvolutionPin)) {
-          throw new Error(`会话 ${saved.eventType} 记录无效`);
+          throw new Error("会话 evolution-pins 记录无效");
         }
         selected = restored;
       }

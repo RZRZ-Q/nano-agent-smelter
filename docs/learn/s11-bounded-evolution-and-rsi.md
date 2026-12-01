@@ -40,7 +40,7 @@ Agent 写了一份新版评审 Skill，两个任务恰好同时生成候选，�
 ```
 
 - **EvolutionStore** 保存 `skill`、`prompt`、`plugin` 和 `program` 的候选。候选版本记录包含生成响应的字节哈希、文件清单和来源，`versionHash` 对这份记录整体取哈希。`selectionHash` 标识选择记录。`accept` 和 `rollback` 使用调用方给定的 `baseSelection` 做 compare-and-swap（CAS）。同一旧选择只允许一条后续选择成功发布。 [构建候选](../../packs/evolution/src/store.ts#L369-L387) · [发布选择](../../packs/evolution/src/store.ts#L358-L366) · [采用与回滚](../../packs/evolution/src/store.ts#L436-L462)
-- **Evolution** 通过 `/feedback` 收集原始用户目标和已记录的补充，先追加反馈事件。配置了 `proposeFromFeedback` 且有可关联的 run 时，才调用它生成候选。`/evolution` 展示当前选择、会话固定资源和待接受提案。`/rollback <类型> <名称>` 回滚至上一已采用版本。会话按固定的版本及哈希加载 Skill 与 Prompt，新会话可读取更新后的选择。 [固定版本](../../packs/evolution/src/evolution.ts#L133-L149) · [反馈与命令](../../packs/evolution/src/evolution.ts#L201-L249)
+- **Evolution** 通过 `/feedback` 收集原始用户目标和已记录的补充，先追加反馈事件。配置了 `proposeFromFeedback` 且有可关联的 run 时，才调用它生成候选。`/evolution` 展示当前选择、会话固定资源和待接受提案。`/rollback <类型> <名称>` 回滚至上一已采用版本。会话按固定的版本及哈希加载 Skill 与 Prompt，新会话可读取更新后的选择。 [固定版本](../../packs/evolution/src/evolution.ts#L133-L146) · [反馈与命令](../../packs/evolution/src/evolution.ts#L198-L246)
 - **Program Skills** 支持只读工具宏，也支持在 Docker 执行环境中运行的脚本。宏逐步骤核对工具效果、参数和 Hook。即使 MCP 工具声明只读，宏也要求本地按全名授信。依赖指纹漂移或近期失败超阈时，运行时记下原因，再走调用者提供的普通路径。被 Hook 拒绝或要求审批的宏返回 `blocked`。 [宏步骤与 Hook](../../packs/evolution/src/adapters.ts#L300-L337) · [降级与回退](../../packs/evolution/src/adapters.ts#L390-L419)
 - **RSI** 用 `runRsi` 对候选逐代执行提议、运行、主评估和留出评估。代数有上限，各阶段的模型调用共用当前根任务账本。两个结果都通过才替换循环内基准。将资产写入 EvolutionStore 的采用流程由调用方另外执行。 [代数与根预算](../../packs/evolution/src/rsi.ts#L81-L96)
 
@@ -68,21 +68,18 @@ Agent 写了一份新版评审 Skill，两个任务恰好同时生成候选，�
 
 ### 会话恢复要认得当时的资源
 
-Evolution 用 `evolution-pins` 记录会话固定资源，也兼容旧日志中的 `forge-pins`。没有显式传入 `pins` 时，续接优先恢复已记录版本，首次装配才使用当前选择。读取资产时根据版本记录校验固定哈希，并确认该版本已经过采用。 [读取固定资源](../../packs/evolution/src/evolution.ts#L69-L88)
+Evolution 用 `evolution-pins` 记录会话固定资源。没有显式传入 `pins` 时，续接优先恢复已记录版本，首次装配才使用当前选择。读取资产时根据版本记录校验固定哈希，并确认该版本已经过采用。 [读取固定资源](../../packs/evolution/src/evolution.ts#L69-L88)
 
-[`packs/evolution/src/evolution.ts`](../../packs/evolution/src/evolution.ts#L133-L149)
+[`packs/evolution/src/evolution.ts`](../../packs/evolution/src/evolution.ts#L133-L146)
 
 ```ts
       const saved = session.records().find((entry): entry is PluginEventRecord =>
-        entry.type === "plugin-event" && (
-          (entry.owner === ctx.name && entry.eventType === "evolution-pins") ||
-          (entry.owner === "forge" && entry.eventType === "forge-pins")
-        ));
+        entry.type === "plugin-event" && entry.owner === ctx.name && entry.eventType === "evolution-pins");
       let selected = pins;
       if (selected === undefined && saved) {
         const restored = saved.payload.pins;
         if (saved.schemaVersion !== "1" || !Array.isArray(restored) || !restored.every(isFixedEvolutionPin)) {
-          throw new Error(`会话 ${saved.eventType} 记录无效`);
+          throw new Error("会话 evolution-pins 记录无效");
         }
         selected = restored;
       }

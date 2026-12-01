@@ -136,10 +136,8 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   if (!(await stat(cwd)).isDirectory()) throw new Error(`工作目录不是目录：${cwd}`);
 
   const saved = previous?.metadata;
-  const keepLegacyHostProvenance = suspended && previous?.plugins.some(({ name, source }) =>
-    name === "host-domain" && source === "builtin");
-  const approval = config.approval ?? config.review
-    ?? (saved?.review === "deny" || saved?.review === "checkpoint" ? saved.review : undefined);
+  const approval = config.approval
+    ?? (saved?.approval === "deny" || saved?.approval === "checkpoint" ? saved.approval : undefined);
   const baseSystem = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
   const appendSystemPrompt = config.appendSystemPrompt ?? (config.system === undefined && Array.isArray(saved?.appendSystemPrompt)
     ? saved.appendSystemPrompt.filter((part): part is string => typeof part === "string") : undefined);
@@ -151,7 +149,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     : Array.isArray(saved?.skills) ? saved.skills.filter((item): item is string => typeof item === "string") : [];
   const loadIdentity = config.loadIdentity || saved?.loadIdentity === true;
   const limits: RunLimits = {
-    maxRequests: config.maxRequests ?? config.maxTurns ?? previous?.limits?.maxRequests,
+    maxRequests: config.maxRequests ?? previous?.limits?.maxRequests,
     contextWindow: config.maxContextTokens ?? previous?.limits?.contextWindow,
     maxOutputTokens: config.maxOutputTokens ?? previous?.limits?.maxOutputTokens,
   };
@@ -196,9 +194,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   ];
   const targets = new Set([...basePlugins.map(({ name }) => name), "model-registry", "context", "loop",
     ...(budget ? ["budget-ledger"] : []), ...(approval ? ["preset-review"] : [])]);
-  const replacements = new Map(config.replacements.map(({ target, spec }) => [
-    target === "host-domain" ? "host-environment" : target, spec,
-  ]));
+  const replacements = new Map(config.replacements.map(({ target, spec }) => [target, spec]));
   for (const target of replacements.keys()) {
     if (!targets.has(target)) throw new Error(`替换目标不存在：${target}`);
   }
@@ -264,10 +260,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const provenance: ConfigurationRecord["plugins"] = [];
   function add(plugin: Plugin, source = "builtin") {
     plugins.push(plugin);
-    // 续跑待审批批次时，配置必须匹配原先提交的内置插件名。
-    const name = keepLegacyHostProvenance && source === "builtin" && plugin.name === "host-environment"
-      ? "host-domain" : plugin.name;
-    provenance.push({ name, source });
+    provenance.push({ name: plugin.name, source });
   }
   function install(name: string, create: () => Plugin) {
     const override = overriding.get(name);
@@ -291,7 +284,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
     budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
     metadata: {
-      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, review: approval, tools: toolNames,
+      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
       externalModel: replacesModel,
       customBaseUrl: endpoint ? customBaseUrl : undefined,
       customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,

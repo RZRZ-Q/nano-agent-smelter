@@ -56,7 +56,7 @@ node apps/cli/dist/main.js --provider anthropic-compat --model "$ANTHROPIC_MODEL
 
 CLI 默认使用 `openai-compat`。vLLM 预设使用 `http://127.0.0.1:8000/v1`。Ollama 使用其 OpenAI 兼容端点。接其他兼容端点时，用 `--base-url` 指定地址，需要鉴权时再用 `--api-key-env` 指定环境变量名。
 
-CLI 新会话默认不启用工具审批。使用 `--approval <deny|checkpoint>` 时，两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩调用。用 `-e/--extension` 加载插件，可用 `--replace model-registry=./model.mjs#factory` 替换内置插件。旧参数 `--review`、`--max-turns`、`--plugin` 分别兼容上述审批、请求上限和插件加载参数，旧替换目标 `host-domain` 兼容映射为 `host-environment`。
+CLI 新会话默认不启用工具审批。使用 `--approval <deny|checkpoint>` 时，两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩调用。用 `-e/--extension`（兼容 `--plugin`）加载插件，可用 `--replace model-registry=./model.mjs#factory` 替换内置插件。
 
 项目 Skill 推荐放在 `.agents/skills` 或 `.smelter/skills`。加载器校验 `name` 字段，目前接受与父目录不同的名称。Agent Skills 规范要求二者同名。旧仓迁移仍可读取 `.nano/skills` 和 `.nano/memory`。 [Agent Skills 规范](https://agentskills.io/specification)
 
@@ -81,7 +81,7 @@ python3 bridges/python/session_log.py session.jsonl --usage
 python3 bridges/python/session_log.py session.jsonl --trajectories
 ```
 
-Python 读取器支持 v1、v2（`source-report-v1`）、v3 和 v4。`read_session_log` 只读打开文件，`parse_session_log` 解析文本。读取器能用 blob 还原 v4 请求并投影活动上下文。`--trajectories`（Python API 为 `export_trajectories`）基于每个 run 首个主请求的系统消息与已提交消息导出 ChatML 风格轨迹，适用于离线分析或 SFT 预处理；导出不含逐请求尾部观察、工具声明与原始 rollout token ID，构建 verl 精确的 token-in/token-out `AgentLoopOutput` 需保留原始 rollout token 序列，而非仅对导出 JSON 重新分词。兼容旧别名 `--verl` 和 `export_verl_trajectory`。Python 调用时可用 `include_aux=True` 保留辅助调用及其计量。`--usage` 沿用 TypeScript 的字段名，每条轨迹另在 `usage.totals` 汇总 token。缓存命中率以缓存读取 token 为分子，以未缓存输入、缓存读取与缓存写入 token 之和为分母。 [Python 读取器](bridges/python/session_log.py)
+Python 读取器支持 v1、v2（`source-report-v1`）、v3 和 v4。`read_session_log` 只读打开文件，`parse_session_log` 解析文本。读取器能用 blob 还原 v4 请求并投影活动上下文。`--trajectories`（Python API 为 `export_trajectories`）基于每个 run 首个主请求的系统消息与已提交消息导出 ChatML 风格轨迹，适用于离线分析或 SFT 预处理；导出不含逐请求尾部观察、工具声明与原始 rollout token ID，构建 verl 精确的 token-in/token-out `AgentLoopOutput` 需保留原始 rollout token 序列，而非仅对导出 JSON 重新分词。Python 调用时可用 `include_aux=True` 保留辅助调用及其计量。`--usage` 沿用 TypeScript 的字段名，每条轨迹另在 `usage.totals` 汇总 token。缓存命中率以缓存读取 token 为分子，以未缓存输入、缓存读取与缓存写入 token 之和为分母。 [Python 读取器](bridges/python/session_log.py)
 
 将 MCP stdio 模板装配到提供 `ToolsToken` 的应用。在 CLI 中试用时，将下面的配置保存为仓库根目录的 `python-mcp.mjs`，在任一 CLI 示例后追加 `--extension ./python-mcp.mjs`。两个只读工具分别接收数值数组（`stats_summary`）和算术表达式（`eval_expression`）。 [MCP stdio 模板](bridges/python/examples/mcp_server_template.py)
 

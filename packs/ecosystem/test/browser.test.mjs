@@ -301,10 +301,9 @@ test("外部取消先回收 Chrome，随后保存宽限期内的模型实报用�
   assert.equal(summarizeUsage(records).roles.vision.apiUsd, 0.004);
 });
 
-for (const { name, advanceRevision, legacy } of [
+for (const { name, advanceRevision } of [
   { name: "重启后按子 run 已绑定 revision 幂等续写部分投影" },
   { name: "重启升 revision 后，已部分投影的旧子 run 安全收尾", advanceRevision: true },
-  { name: "重启后继续投影旧 browser-journal 事件", legacy: true },
 ]) {
   test(name, async t => {
     const chrome = fakeChrome(async ({ writeText }) => {
@@ -333,12 +332,7 @@ for (const { name, advanceRevision, legacy } of [
     }
     await session.appendAuxResponse(responses[0]);
 
-    let app = await harness.restart(legacy ? async () => {
-      const records = parseSessionLogV4(await readFile(harness.sessionLogPath, "utf8"));
-      const lines = records.map(record => JSON.stringify(record.type === "plugin-event" &&
-        record.eventType === "browser-session-record" ? { ...record, eventType: "browser-journal" } : record));
-      await writeFile(harness.sessionLogPath, lines.join("\n") + "\n");
-    } : undefined);
+    let app = await harness.restart();
     const resumed = app.get(SessionToken);
     if (advanceRevision) {
       await resumed.configure({ ...resumed.latestConfiguration(), systemPrompt: "下一版配置" });

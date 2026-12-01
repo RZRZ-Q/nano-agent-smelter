@@ -141,10 +141,6 @@ const JEV_MODEL = "typesafe/jev-1.13";
 const limitDefaults = { maxSteps: 8, maxChoices: 16, maxWriter: 4, timeoutMs: 180_000, settleGraceMs: 1000 };
 const browserSessionRecordEvent = "browser-session-record";
 
-function isBrowserSessionRecordEvent(eventType: string): boolean {
-  return eventType === browserSessionRecordEvent || eventType === "browser-journal";
-}
-
 function errorText(error: unknown): string {
   return error instanceof Error ? error.message : String(error);
 }
@@ -256,7 +252,7 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
       // 子会话记录先保存在父会话事件中，等工具批次闭合后再投影，供 summarizeUsage 读取。
       let mirror = Promise.resolve();
       let publishNeeded = session.records().some(record =>
-        record.type === "plugin-event" && record.owner === owner && isBrowserSessionRecordEvent(record.eventType));
+        record.type === "plugin-event" && record.owner === owner && record.eventType === browserSessionRecordEvent);
       function publish() {
         const task = mirror.then(async () => {
           if (!publishNeeded || session.interruptedToolBatch() || session.pendingCheckpoints().length) return;
@@ -275,7 +271,7 @@ export function browserPlugin(options: BrowserPluginOptions = {}): Plugin {
             else if (record.type === "aux-response") responses.add(record.callId);
             else if (record.type === "plugin-event" && record.owner === owner) {
               if (record.eventType === "browser-projection-interrupted" && record.runId) ended.add(record.runId);
-              if (isBrowserSessionRecordEvent(record.eventType)) {
+              if (record.eventType === browserSessionRecordEvent) {
                 const { childRunId, record: entry } = record.payload as { childRunId: string; record: SessionRecord };
                 const entries = children.get(childRunId) ?? [];
                 entries.push(entry);

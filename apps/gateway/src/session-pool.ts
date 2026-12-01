@@ -22,8 +22,8 @@ export type SessionEvent =
   | { type: "supplement"; supplement: SupplementRecord };
 
 export type SessionConfig = Partial<Pick<CliConfig,
-  "cwd" | "provider" | "baseUrl" | "model" | "apiKeyEnv" | "thinking" | "budget" | "approval" | "review" |
-  "system" | "memory" | "skills" | "loadIdentity" | "maxRequests" | "maxTurns" | "maxContextTokens" | "maxOutputTokens"
+  "cwd" | "provider" | "baseUrl" | "model" | "apiKeyEnv" | "thinking" | "budget" | "approval" |
+  "system" | "memory" | "skills" | "loadIdentity" | "maxRequests" | "maxContextTokens" | "maxOutputTokens"
 >>;
 
 export interface SessionPoolOptions {
@@ -529,7 +529,7 @@ export class SessionPool {
       const env = this.options.env ?? process.env;
       const config: CliConfig = {
         ...parseArgs([]), ...this.options.config, cwd,
-        approval: this.options.config?.approval ?? this.options.config?.review ?? "checkpoint",
+        approval: this.options.config?.approval ?? "checkpoint",
         continue: false, plugins: [], replacements: [],
         resume: resume ? path : undefined,
         provider: this.options.config?.provider ?? (env.SMELTER_PROVIDER === undefined ? "vllm" : undefined),

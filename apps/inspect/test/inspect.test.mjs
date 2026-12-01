@@ -437,7 +437,6 @@ test("新旧浏览器事件均可读取，已投影的辅助响应只计量一�
   ]));
   const report = analyze("browser-session-record");
   assert.equal(report.usage.roles.judge.responses, 1);
-  assert.deepEqual(analyze("browser-journal"), report);
 });
 
 async function dispatch(server, url, method = "GET") {

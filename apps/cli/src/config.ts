@@ -44,12 +44,10 @@ export interface CliConfig {
   loadIdentity: boolean;
   budget?: BudgetPolicy | BudgetLimits;
   approval?: "deny" | "checkpoint";
-  review?: "deny" | "checkpoint";
   plain: boolean;
   print?: boolean;
   prompt?: string;
   maxRequests?: number;
-  maxTurns?: number;
   maxContextTokens?: number;
   maxOutputTokens?: number;
   help: boolean;
@@ -81,12 +79,10 @@ const options = {
   "load-identity": { type: "boolean" },
   budget: { type: "string" },
   approval: { type: "string" },
-  review: { type: "string" },
   plain: { type: "boolean" },
   print: { type: "boolean", short: "p" },
   prompt: { type: "string" },
   "max-requests": { type: "string" },
-  "max-turns": { type: "string" },
   "max-context-tokens": { type: "string" },
   "max-output-tokens": { type: "string" },
   help: { type: "boolean", short: "h" },
@@ -143,15 +139,9 @@ function readBudget(value: string | undefined): CliConfig["budget"] {
 }
 
 export function parseArgs(argv: readonly string[]): CliConfig {
-  const endOfOptions = argv.indexOf("--");
-  const args = argv.map((arg, index) => {
-    const next = argv[index + 1];
-    return arg === "--review" && (endOfOptions < 0 || index < endOfOptions)
-      && (next === undefined || next.startsWith("-")) ? "--review=deny" : arg;
-  });
   let values, positionals, tokens;
   try {
-    ({ values, positionals, tokens } = parseNodeArgs({ args, options, strict: true, allowPositionals: true, tokens: true }));
+    ({ values, positionals, tokens } = parseNodeArgs({ args: [...argv], options, strict: true, allowPositionals: true, tokens: true }));
   } catch (cause) {
     const message = (cause as Error).message;
     const option = message.match(/-{1,2}[\w-]+/)?.[0];
@@ -172,15 +162,6 @@ export function parseArgs(argv: readonly string[]): CliConfig {
   if (values.prompt !== undefined && positionals.length) {
     throw new Error("--prompt 与位置参数提示词只能使用一种");
   }
-  if (values.approval !== undefined && values.review !== undefined) {
-    throw new Error("--approval 与 --review 只能使用一个");
-  }
-  if (values["max-requests"] !== undefined && values["max-turns"] !== undefined) {
-    throw new Error("--max-requests 与 --max-turns 只能使用一个");
-  }
-  const approval = values.approval ?? values.review;
-  const approvalOption = values.approval !== undefined ? "--approval" : "--review";
-  const requestsOption = values["max-requests"] !== undefined ? "max-requests" : "max-turns";
 
   let provider = values.provider === undefined ? undefined : readChoice(values.provider, providers, "--provider");
   let model = values.model;
@@ -230,11 +211,11 @@ export function parseArgs(argv: readonly string[]): CliConfig {
     skills: values.skill ?? [],
     loadIdentity: values["load-identity"] ?? false,
     budget: readBudget(values.budget),
-    approval: approval === undefined ? undefined : readChoice(approval, ["deny", "checkpoint"] as const, approvalOption),
+    approval: values.approval === undefined ? undefined : readChoice(values.approval, ["deny", "checkpoint"] as const, "--approval"),
     plain: values.plain ?? false,
     ...(values.print ? { print: true } : {}),
     prompt: values.prompt ?? (positionals.length ? positionals.join(" ") : undefined),
-    maxRequests: readPositiveInt(values[requestsOption], `--${requestsOption}`),
+    maxRequests: readPositiveInt(values["max-requests"], "--max-requests"),
     maxContextTokens: readPositiveInt(values["max-context-tokens"], "--max-context-tokens"),
     maxOutputTokens: readPositiveInt(values["max-output-tokens"], "--max-output-tokens"),
     help: values.help ?? false,
@@ -368,9 +349,9 @@ export const cliHelp = `用法：smelter [选项] [提示词…]
   --plain                      使用纯文本前端
   -p, --print                  执行一条提示词后退出，省略提示词时读取管道输入
   --prompt <文本|->            提交一条提示词，使用 - 读取标准输入
-  --max-requests <N>           单次运行最多请求模型的次数，含压缩，兼容 --max-turns
+  --max-requests <N>           单次运行最多请求模型的次数，含压缩
   --budget <配置>              maxUsd=0.5,maxRequests=20 或完整预算 JSON
-  --approval <deny|checkpoint> 工具审批，默认不启用，兼容 --review
+  --approval <deny|checkpoint> 工具审批，默认不启用
                                deny 仅允许只读工具，checkpoint 对其他工具调用挂起待批
   -e, --extension <路径[#导出名]>  加载插件，可重复，兼容 --plugin
   --replace <内置插件名=路径[#导出名]>  替换内置插件，可重复

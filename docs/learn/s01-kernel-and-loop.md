@@ -82,7 +82,7 @@ core          input --> [request] --> model --> [assistant]
   }
 ```
 
-内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 也只是换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。见 [CLI 装配](../../apps/cli/src/composition.ts#L257-L279)。
+内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 也只是换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。见 [CLI 装配](../../apps/cli/src/composition.ts#L253-L273)。
 
 ### 助手消息先于工具批次
 
@@ -111,7 +111,7 @@ core          input --> [request] --> model --> [assistant]
 
 `request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。执行器的串行循环等待每条结果提交，再通知对应的 `afterTool` 或 `onDenied` Hook。见[提交请求](../../packages/core/src/loop.ts#L127-L152)、[追加请求与 blob](../../packages/core/src/session.ts#L133-L146)和[提交工具结果](../../packages/core/src/executor.ts#L138-L157)。
 
-CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。参见[持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172)和[追加与回滚](../../packages/core/src/store.ts#L160-L184)。
+CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。参见[持久会话选用的 Store](../../apps/cli/src/composition.ts#L168-L170)和[追加与回滚](../../packages/core/src/store.ts#L160-L184)。
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

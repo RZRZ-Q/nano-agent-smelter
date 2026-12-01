@@ -651,22 +651,12 @@ def export_trajectories(session_log, include_aux=False):
     return trajectories
 
 
-def export_verl_trajectory(journal=None, *, session_log=None, include_aux=False):
-    """向后兼容别名，支持位置参数或历史 journal= 关键字参数。"""
-    if journal is not None and session_log is not None:
-        raise TypeError("journal 与 session_log 不能同时传入")
-    target = session_log if session_log is not None else journal
-    if target is None:
-        raise TypeError("export_verl_trajectory() missing required argument: 'journal'")
-    return export_trajectories(target, include_aux=include_aux)
-
-
 def main():
     parser = argparse.ArgumentParser(description="检查 Smelter 会话日志或导出用量与训练轨迹")
     parser.add_argument("session_log", type=Path)
     mode = parser.add_mutually_exclusive_group()
     mode.add_argument("--usage", action="store_true")
-    mode.add_argument("--trajectories", "--verl", action="store_true",
+    mode.add_argument("--trajectories", action="store_true",
                       help="导出逐 run 的 ChatML 轨迹，供离线分析或 SFT 等下游预处理")
     args = parser.parse_args()
     try:

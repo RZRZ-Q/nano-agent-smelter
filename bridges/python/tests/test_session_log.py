@@ -20,7 +20,6 @@ from examples import local_http_judge
 from session_log import (
     active_context,
     export_trajectories,
-    export_verl_trajectory,
     parse_session_log,
     read_artifact,
     read_session_log,
@@ -345,17 +344,12 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(trace["messages"][-1], {"role": "assistant", "content": "路由内部判断"})
         self.assertEqual(expanded[0]["usage"]["roles"]["router"]["requests"], 1)
 
-    def test_trajectory_cli_and_verl_alias(self):
+    def test_trajectory_cli(self):
         path = self.write_session_log([*self.session_log_base(), start(), message(USER, "user")])
-        loaded = read_session_log(path)
-        expected = export_trajectories(loaded)
-        self.assertEqual(export_verl_trajectory(loaded), expected)
-        self.assertEqual(export_verl_trajectory(journal=loaded), expected)
+        expected = export_trajectories(read_session_log(path))
         self.assertEqual(len(expected), 1)
-        for option in ("--trajectories", "--verl"):
-            with self.subTest(option=option):
-                output = self.run_program([sys.executable, str(BRIDGE / "session_log.py"), str(path), option], "")
-                self.assertEqual(json.loads(output), expected)
+        output = self.run_program([sys.executable, str(BRIDGE / "session_log.py"), str(path), "--trajectories"], "")
+        self.assertEqual(json.loads(output), expected)
 
     def test_trajectory_budget_matches_auxiliary_filter(self):
         key = {"rootTaskId": "root", "sessionId": "fixture", "runId": "task", "modelKey": "test:cpu"}

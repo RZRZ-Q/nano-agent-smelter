@@ -106,9 +106,9 @@ test("parseArgs 解析会话、模型、插件、资源、预算、审批、运�
   for (const [args, error] of [
     [["--unknown"], /--unknown/],
     [["--prompt"], /--prompt/],
-    [["--max-turns", "0"], /--max-turns/],
+    [["--max-requests", "0"], /--max-requests/],
     [["--thinking", "wrong"], /--thinking/],
-    [["--review", "wrong"], /--review/],
+    [["--approval", "wrong"], /--approval/],
     [["--replace", "model-registry"], /--replace/],
     [["--continue", "--resume", "session.jsonl"], /--continue|--resume/],
   ]) {
@@ -223,31 +223,27 @@ test("外部模型替换同一装配槽，未知替换目标报错", async t => 
   }
 });
 
-test("host-environment 和旧 host-domain 替换同一内置插件", async t => {
+test("host-environment 替换内置执行环境插件", async t => {
   const project = await offlineProject(t);
   const plugin = join(project.cwd, "custom-environment.mjs");
   await writeFile(plugin, `
     import { hostEnvironmentPlugin } from ${JSON.stringify(import.meta.resolve("@smelter/tools"))};
     export default { ...hostEnvironmentPlugin({ root: ${JSON.stringify(project.cwd)} }), name: "custom-environment" };
   `);
-  for (const name of ["host-environment", "host-domain"]) {
-    const result = await invoke(project, [...project.modelArgs, "--replace", `${name}=${plugin}`, "--plain"], ["/plugins\n", "/exit\n"]);
-    assert.equal(result.code, 0, result.stderr);
-    assert.match(result.stdout, /custom-environment/);
-  }
+  const result = await invoke(project, [...project.modelArgs, "--replace", `host-environment=${plugin}`, "--plain"], ["/plugins\n", "/exit\n"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /custom-environment/);
 });
 
-test("新旧模型请求上限都在工具调用后阻止下一次请求", async t => {
+test("--max-requests 在工具调用后阻止下一次请求", async t => {
   const project = await offlineProject(t);
-  for (const option of ["--max-requests", "--max-turns"]) {
-    const path = join(project.cwd, `${option.slice(2)}.jsonl`);
-    const result = await invoke(project, [...project.modelArgs, "--session", path, option, "1", "--prompt", "写入文件"]);
-    assert.equal(result.code, 1, result.stderr);
-    assert.match(result.stderr, /request_limit/);
-    const sessionLog = await readSessionLog(path);
-    assert.equal(sessionLog.runs[0].status, "limited");
-    assert.equal(sessionLog.runs[0].requests, 1);
-  }
+  const path = join(project.cwd, "max-requests.jsonl");
+  const result = await invoke(project, [...project.modelArgs, "--session", path, "--max-requests", "1", "--prompt", "写入文件"]);
+  assert.equal(result.code, 1, result.stderr);
+  assert.match(result.stderr, /request_limit/);
+  const sessionLog = await readSessionLog(path);
+  assert.equal(sessionLog.runs[0].status, "limited");
+  assert.equal(sessionLog.runs[0].requests, 1);
 });
 
 test("--prompt 执行工具并写入 v4 会话日志，列表、自动续接和指定续接共享同一会话", async t => {
@@ -302,7 +298,7 @@ test("装配阶段应用临时会话、系统提示词和工具白名单", async
   const base = ["--cwd", project.cwd, ...project.modelArgs];
   const compose = (args) => composeApp(parseArgs([...base, ...args]), { env: project.env });
   const app = await compose(["--no-session", "--system-prompt", "基础", "--append-system-prompt", "第一段",
-    "--append-system-prompt", "第二段", "--tools", "bash,read,missing", "--review", "deny"]);
+    "--append-system-prompt", "第二段", "--tools", "bash,read,missing", "--approval", "deny"]);
   try {
     await app.get(LoopToken).run("临时提示词", { text() {}, notice() {} });
     const configuration = app.get(SessionToken).latestConfiguration();
@@ -421,7 +417,7 @@ test("审查两种模式均按替换工具实际声明的只读效果判断", as
     for (const mode of ["deny", "checkpoint"]) {
       const path = join(project.cwd, `${mode}-${name}.jsonl`);
       const result = await invoke(project, [...project.modelArgs, "--replace", `${slot}=${plugin}#${entry}`,
-        "--review", mode, "--session", path, "--prompt", `调用 ${name}`]);
+        "--approval", mode, "--session", path, "--prompt", `调用 ${name}`]);
       assert.equal(result.code, 0, result.stderr);
       await assert.rejects(access(join(project.cwd, `${name}.executed`)), { code: "ENOENT" });
       const { records, runs } = await readSessionLog(path);
@@ -440,7 +436,7 @@ test("审查两种模式均按替换工具实际声明的只读效果判断", as
 
 test("同一 CLI 可查询待审批工具并批准继续", async t => {
   const project = await offlineProject(t);
-  const result = await invoke(project, [...project.modelArgs, "--plain", "--review", "checkpoint"],
+  const result = await invoke(project, [...project.modelArgs, "--plain", "--approval", "checkpoint"],
     "写入文件\n/pending\n/approve\n");
   assert.equal(result.code, 0, result.stderr);
   const { records } = await readSessionLog((await onlySession(project)).path);
@@ -453,7 +449,7 @@ test("同一 CLI 可查询待审批工具并批准继续", async t => {
 
 test("/reject 恢复任务并跳过待审批工具", async t => {
   const project = await offlineProject(t);
-  const result = await invoke(project, [...project.modelArgs, "--plain", "--review", "checkpoint"],
+  const result = await invoke(project, [...project.modelArgs, "--plain", "--approval", "checkpoint"],
     "写入文件\n/reject\n");
   assert.equal(result.code, 0, result.stderr);
   assert.match(result.stdout, /写入被阻止/);
@@ -475,7 +471,7 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
   assert.equal(sessionLog.runs[0].status, "suspended");
   const configuration = sessionLog.records.find(({ type }) => type === "configuration");
   assert.equal(configuration.systemPrompt, "审批附加指令");
-  assert.equal(configuration.metadata.review, "checkpoint");
+  assert.equal(configuration.metadata.approval, "checkpoint");
   assert.ok(configuration.plugins.some(({ name, source }) => name === "host-environment" && source === "builtin"));
   const suspended = sessionLog.records.find(record => record.type === "checkpoint");
   assert.equal(suspended?.action, "suspended");
@@ -486,10 +482,6 @@ test("checkpoint 审批在重启后可查询和恢复原工具批次", { timeout
   assert.ok(pending.stdout.includes(suspended.checkpoint.id), pending.stdout);
   await assert.rejects(access(target), { code: "ENOENT" });
 
-  for (const plugin of configuration.plugins) {
-    if (plugin.name === "host-environment" && plugin.source === "builtin") plugin.name = "host-domain";
-  }
-  await writeFile(path, sessionLog.records.map(record => `${JSON.stringify(record)}\n`).join(""));
   await assert.rejects(exec(process.execPath, [...resume, "--system-prompt", "不同配置", "--prompt", "/pending"], options),
     /待审批任务的配置已改变/);
   const approved = await exec(process.execPath, [...resume, ...append, "--prompt", "/approve"], options);
