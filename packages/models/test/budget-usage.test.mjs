@@ -281,4 +281,16 @@ test("/usage 面对多根任务时单列会话累计并分别展示各根任务�
   assert.match(formatted, /会话累计，2 个根任务；单根任务上限 1 次 \/ \$0\.30000000/);
   assert.match(formatted, /根任务 root-1 · 已预留 1\/1 次，占用 \$0\.10000000\/\$0\.30000000/);
   assert.match(formatted, /根任务 root-2 · 已预留 1\/1 次，占用 \$0\.10000000\/\$0\.30000000/);
+
+  // 仅一个根任务有未结算终态调用时，冻结提示须明确限定到该根任务并提示其余根任务可继续。
+  const partialPolicy = { ...policy, maxRequests: 2, maxUsd: 1 };
+  const partialRecords = [{ type: "configuration", budgetPolicy: partialPolicy }];
+  const partialLedger = createBudgetLedger({ policy: partialPolicy, persist: (record) => partialRecords.push(record) });
+  await partialLedger.reserve({ key: { ...key("pending-a"), rootTaskId: "A" }, inputTokens: 200, outputTokens: 50, usd: 0.1 });
+  partialLedger.markUnsettled({ ...key("pending-a"), rootTaskId: "A" }, "transport");
+  await partialLedger.reserve({ key: { ...key("done-b"), rootTaskId: "B" }, inputTokens: 200, outputTokens: 50, usd: 0.1 });
+  await partialLedger.settle({ key: { ...key("done-b"), rootTaskId: "B" }, usage, usd: 0.1 });
+  const partialFormatted = formatUsage(summarizeUsage(partialRecords));
+  assert.match(partialFormatted, /根任务 A 预算已冻结（仍有终态调用待确认），其余根任务仍可按各自额度继续/);
+  assert.doesNotMatch(partialFormatted, /\n预算已冻结，仍有终态调用待确认/);
 });

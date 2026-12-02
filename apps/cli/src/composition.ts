@@ -2,9 +2,10 @@ import { realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
-  CommandsToken, ContextToken, LoopToken, ModelToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
-  hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog,
-  sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
+  BudgetLedgerToken, CommandsToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken,
+  ModelToken, ResourcesToken, SessionToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile,
+  historyReadPlugin, hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile,
+  readSessionLog, sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
 } from "@smelter/core";
 import { boot, type App, type Plugin } from "@smelter/kernel";
@@ -283,16 +284,22 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     install(plugin.name, () => plugin);
   }
   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
-  const beforeModel: typeof external = [];
-  const afterModel: typeof external = [];
-  const afterContext: typeof external = [];
-  const afterLoop: typeof external = [];
+  const preModelTokens = new Set<symbol>([
+    StoreToken.key, SessionToken.key, ExecutionEnvironmentToken.key, HooksToken.key,
+    ToolsToken.key, ResourcesToken.key, ExecutorToken.key, CommandsToken.key, BudgetLedgerToken.key,
+  ]);
+  const staged: [typeof external, typeof external, typeof external, typeof external] = [[], [], [], []];
+  let highestStage = 0;
   for (const entry of external) {
-    if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
-    else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
-    else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
-    else beforeModel.push(entry);
+    const requires = entry.plugin.requires;
+    const ownStage = requires.includes(LoopToken) ? 3
+      : requires.includes(ContextToken) ? 2
+      : requires.includes(ModelToken) ? 1
+      : requires.some((token) => !preModelTokens.has(token.key)) ? highestStage : 0;
+    if (ownStage > highestStage) highestStage = ownStage;
+    staged[ownStage].push(entry);
   }
+  const [beforeModel, afterModel, afterContext, afterLoop] = staged;
   for (const { plugin, source } of beforeModel) add(plugin, source);
   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
   for (const { plugin, source } of afterModel) add(plugin, source);

@@ -911,6 +911,35 @@ test("--extension 加载官方 Router 后，--replace model-registry 可装配 r
   assert.match(result.stdout, /路由模型已响应/);
 });
 
+test("--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动", async t => {
+  const project = await offlineProject(t);
+  const superAgentUrl = import.meta.resolve("@smelter/pack-super-agent");
+  const subagentExt = join(project.cwd, "subagent-ext.mjs");
+  const consumerExt = join(project.cwd, "subagent-consumer.mjs");
+  await writeFile(subagentExt, `
+    import { subagentPlugin } from ${JSON.stringify(superAgentUrl)};
+    export default subagentPlugin({ roles: { explorer: { systemPrompt: "只读探索", tools: ["read"] } } });
+  `);
+  await writeFile(consumerExt, `
+    import { SubagentToken } from ${JSON.stringify(superAgentUrl)};
+    export default {
+      name: "subagent-consumer",
+      requires: [SubagentToken],
+      setup(ctx) {
+        if (!ctx.get(SubagentToken)) throw new Error("Subagent 服务缺失");
+      },
+    };
+  `);
+  const result = await invoke(project, [
+    ...project.modelArgs,
+    "--extension", subagentExt,
+    "--extension", consumerExt,
+    "--prompt", "/usage",
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /会话用量/);
+});
+
 test("CLI --approval checkpoint 与 deferred MCP 及第三方 readOnlyHint 联用：不可信注解不免审，批准后正常执行", async t => {
   const project = await tempProject(t);
   const mcpServer = join(project.cwd, "mcp-server.mjs");

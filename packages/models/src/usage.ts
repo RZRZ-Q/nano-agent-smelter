@@ -139,8 +139,19 @@ export function formatUsage(summary: UsageSummary): string {
       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
     }
-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
-    else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+    if (rootEntries.length > 1) {
+      const frozenRoots = rootEntries.filter(([, root]) => root.frozen);
+      if (frozenRoots.length > 0) {
+        const ids = frozenRoots.map(([id]) => id).join("、");
+        const reason = frozenRoots.some(([, root]) => root.overrun) ? "结算超过预留或总额度" : "仍有终态调用待确认";
+        const suffix = frozenRoots.length < rootEntries.length ? "，其余根任务仍可按各自额度继续" : "";
+        lines.push(`根任务 ${ids} 预算已冻结（${reason}）${suffix}`);
+      }
+    } else if (budget.overrun) {
+      lines.push("预算已冻结，结算超过预留或总额度");
+    } else if (budget.frozen) {
+      lines.push("预算已冻结，仍有终态调用待确认");
+    }
   }
   for (const [role, usage] of Object.entries(summary.roles)) {
     const { input, output, cacheRead, cacheWrite } = usage.tokens;
