@@ -252,7 +252,7 @@ export function editPlugin(): Plugin {
           const atomic = environment as ExecutionEnvironment & {
             writeBytesAtomic?(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
           };
-          if (edits !== undefined && atomic.writeBytesAtomic) {
+          if (atomic.writeBytesAtomic) {
             await atomic.writeBytesAtomic(target, source, replacement, signal);
           } else {
             await environment.writeBytes(target, replacement, signal);

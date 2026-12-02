@@ -144,6 +144,24 @@ function preview(output: OutputCapture): { text: string; truncated: boolean } {
   };
 }
 
+const atomicQueues = new Map<string, Promise<void>>();
+
+async function serializeAtomicWrite<T>(key: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
+  const previous = atomicQueues.get(key) ?? Promise.resolve();
+  let release!: () => void;
+  const current = new Promise<void>((resolve) => { release = resolve; });
+  const tail = previous.then(() => current);
+  atomicQueues.set(key, tail);
+  try {
+    await previous;
+    signal.throwIfAborted();
+    return await work();
+  } finally {
+    release();
+    if (atomicQueues.get(key) === tail) atomicQueues.delete(key);
+  }
+}
+
 export function createHostEnvironment(options: HostEnvironmentOptions): ExecutionEnvironment & {
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
   writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
@@ -409,52 +427,54 @@ export function createHostEnvironment(options: HostEnvironmentOptions): Executio
       signal.throwIfAborted();
       const requested = resolve(root, path);
       const target = await realpath(requested);
-      const original = await open(target, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
-      try {
-        const before = await original.stat({ bigint: true });
-        if (!before.isFile()) throw new Error("edit 仅支持普通文件");
-        if (before.nlink !== 1n) throw new Error("edit 的原子批量替换不支持有多个硬链接的文件");
-        const changed = "edit 源文件在读取后发生变化，未修改";
-        if (before.size !== BigInt(expected.length)) throw new Error(changed);
-        const temporary = resolve(dirname(target), `.smelter-edit-${randomUUID()}.tmp`);
-        signal.throwIfAborted();
-        const staged = await open(temporary, "wx", 0o600);
-        let committed = false;
+      await serializeAtomicWrite(target, signal, async () => {
+        const original = await open(target, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
         try {
-          try {
-            await staged.writeFile(content);
-            const { uid, gid } = await staged.stat({ bigint: true });
-            if (uid !== before.uid || gid !== before.gid) await staged.chown(Number(before.uid), Number(before.gid));
-            await staged.chmod(Number(before.mode & 0o777n));
-          } finally {
-            await staged.close();
-          }
-
-          const snapshot = Buffer.alloc(expected.length + 1);
-          let size = 0;
-          while (size < snapshot.length) {
-            signal.throwIfAborted();
-            const { bytesRead } = await original.read(snapshot, size, snapshot.length - size, size);
-            if (bytesRead === 0) break;
-            size += bytesRead;
-          }
-          if (size !== expected.length || !snapshot.subarray(0, size).equals(expected) || await realpath(requested) !== target) {
-            throw new Error(changed);
-          }
-          const current = await lstat(target, { bigint: true });
-          if (current.dev !== before.dev || current.ino !== before.ino ||
-              current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
-            throw new Error(changed);
-          }
+          const before = await original.stat({ bigint: true });
+          if (!before.isFile()) throw new Error("edit 仅支持普通文件");
+          if (before.nlink !== 1n) throw new Error("edit 的原子替换不支持有多个硬链接的文件");
+          const changed = "edit 源文件在读取后发生变化，未修改";
+          if (before.size !== BigInt(expected.length)) throw new Error(changed);
+          const temporary = resolve(dirname(target), `.smelter-edit-${randomUUID()}.tmp`);
           signal.throwIfAborted();
-          await rename(temporary, target);
-          committed = true;
+          const staged = await open(temporary, "wx", 0o600);
+          let committed = false;
+          try {
+            try {
+              await staged.writeFile(content);
+              const { uid, gid } = await staged.stat({ bigint: true });
+              if (uid !== before.uid || gid !== before.gid) await staged.chown(Number(before.uid), Number(before.gid));
+              await staged.chmod(Number(before.mode & 0o777n));
+            } finally {
+              await staged.close();
+            }
+
+            const snapshot = Buffer.alloc(expected.length + 1);
+            let size = 0;
+            while (size < snapshot.length) {
+              signal.throwIfAborted();
+              const { bytesRead } = await original.read(snapshot, size, snapshot.length - size, size);
+              if (bytesRead === 0) break;
+              size += bytesRead;
+            }
+            if (size !== expected.length || !snapshot.subarray(0, size).equals(expected) || await realpath(requested) !== target) {
+              throw new Error(changed);
+            }
+            const current = await lstat(target, { bigint: true });
+            if (current.dev !== before.dev || current.ino !== before.ino ||
+                current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
+              throw new Error(changed);
+            }
+            signal.throwIfAborted();
+            await rename(temporary, target);
+            committed = true;
+          } finally {
+            if (!committed) await rm(temporary, { force: true });
+          }
         } finally {
-          if (!committed) await rm(temporary, { force: true });
+          await original.close();
         }
-      } finally {
-        await original.close();
-      }
+      });
     },
     async spawn(spec, signal) {
       const controller = new AbortController();

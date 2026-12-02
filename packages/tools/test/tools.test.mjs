@@ -244,6 +244,38 @@ test("宿主批量 edit 经符号链接更新原文件，并拒绝覆盖已经�
   assert.deepEqual((await readdir(cwd)).sort(), [".git", "link.txt", "target.txt"]);
 });
 
+test("两个独立宿主会话并发对同一文件执行单项 edit 时，恰有一方成功且不静默丢修改", async (t) => {
+  const first = await setup(t);
+  const secondApp = await boot([
+    toolsPlugin(),
+    hostEnvironmentPlugin({ root: first.cwd, artifactsDir: first.scratchDir }),
+    editPlugin(),
+  ]);
+  t.after(() => secondApp.close());
+  const secondTools = secondApp.get(ToolsToken);
+  const secondEnv = secondApp.get(ExecutionEnvironmentToken);
+  const runSecond = (args) => secondTools.get("edit").execute(args, {
+    cwd: first.cwd, signal: new AbortController().signal, environment: secondEnv,
+    scope: { rootTaskId: "r2", sessionId: "s2", runId: "run2", signal: new AbortController().signal, environment: secondEnv },
+  });
+
+  const file = join(first.cwd, "shared.txt");
+  for (let trial = 0; trial < 8; trial++) {
+    await writeFile(file, "one\ntwo\n");
+    const [a, b] = await Promise.allSettled([
+      first.run("edit", { path: "shared.txt", oldText: "one", newText: "ONE" }),
+      runSecond({ path: "shared.txt", oldText: "two", newText: "TWO" }),
+    ]);
+    const fulfilled = [a, b].filter((item) => item.status === "fulfilled");
+    const rejected = [a, b].filter((item) => item.status === "rejected");
+    assert.equal(fulfilled.length, 1, `第 ${trial + 1} 轮应恰有一方成功`);
+    assert.equal(rejected.length, 1, `第 ${trial + 1} 轮另一方应被拒绝`);
+    assert.match(rejected[0].reason.message, /发生变化/);
+    const content = await readFile(file, "utf8");
+    assert.equal(content, a.status === "fulfilled" ? "ONE\ntwo\n" : "one\nTWO\n");
+  }
+});
+
 test("bash 接受以秒表示的超时，保留毫秒参数并检查冲突", async (t) => {
   const { tools, run } = await setup(t);
   const args = { command: "printf ok", timeout: 1.001, timeout_ms: 1001 };
