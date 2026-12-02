@@ -6,7 +6,7 @@ import { basename, dirname, isAbsolute, join, relative, resolve, sep } from "nod
 import { promisify } from "node:util";
 import { ExecutionEnvironmentToken, type ExecutionEnvironment } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
-import { createHostEnvironment } from "@smelter/tools";
+import { createHostEnvironment, overwriteVerifiedFile, withFileWriteLock } from "@smelter/tools";
 
 export interface GitWorktreeEnvironmentOptions {
   repoRoot: string;
@@ -23,6 +23,7 @@ export interface GitWorktreeEnvironmentOptions {
 export interface GitWorktreeEnvironment extends ExecutionEnvironment {
   readonly worktreePath: string;
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
+  writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
   dispose(): Promise<void>;
 }
 
@@ -123,7 +124,7 @@ export async function createGitWorktreeEnvironment(options: GitWorktreeEnvironme
       return target;
     }
 
-    async function openFile(path: string, signal: AbortSignal, write = false) {
+    async function openFile(path: string, signal: AbortSignal, mode: "read" | "write" | "readwrite" = "read") {
       signal.throwIfAborted();
       const target = await resolvePath(path);
       const parent = dirname(target);
@@ -138,13 +139,14 @@ export async function createGitWorktreeEnvironment(options: GitWorktreeEnvironme
       }
       const before = await checkedParent();
       signal.throwIfAborted();
-      const flags = (write ? constants.O_WRONLY : constants.O_RDONLY) | constants.O_NOFOLLOW | constants.O_NONBLOCK;
+      const accessMode = mode === "write" ? constants.O_WRONLY : mode === "readwrite" ? constants.O_RDWR : constants.O_RDONLY;
+      const flags = accessMode | constants.O_NOFOLLOW | constants.O_NONBLOCK;
       let file;
       let created = false;
       try {
         file = await open(target, flags);
       } catch (error) {
-        if (!write || !missing(error)) throw error;
+        if (mode !== "write" || !missing(error)) throw error;
         const current = await checkedParent();
         if (before.dev !== current.dev || before.ino !== current.ino) {
           throw new Error(`Worktree 文件父目录在创建前发生变化：${parent}`);
@@ -226,13 +228,39 @@ export async function createGitWorktreeEnvironment(options: GitWorktreeEnvironme
       },
       writeBytes(path, content, signal) {
         return fileOperation((async () => {
-          const file = await openFile(path, AbortSignal.any([signal, closing.signal]), true);
+          const file = await openFile(path, AbortSignal.any([signal, closing.signal]), "write");
           try {
             await file.writeFile(content);
             await file.truncate(content.length);
           } finally {
             await file.close();
           }
+        })());
+      },
+      writeBytesAtomic(path, expected, content, signal) {
+        return fileOperation((async () => {
+          const interrupted = AbortSignal.any([signal, closing.signal]);
+          interrupted.throwIfAborted();
+          const target = await resolvePath(path);
+          const pre = await lstat(target, { bigint: true });
+          if (!pre.isFile()) throw new Error(`Worktree 仅支持读写普通文件：${target}`);
+          await withFileWriteLock(pre.dev, pre.ino, interrupted, async () => {
+            const file = await openFile(path, interrupted, "readwrite");
+            try {
+              await overwriteVerifiedFile(file, expected, content, interrupted, async (before) => {
+                const changed = "edit 源文件在读取后发生变化，未修改";
+                if (before.dev !== pre.dev || before.ino !== pre.ino) throw new Error(changed);
+                if (await resolvePath(path) !== target) throw new Error(changed);
+                const current = await lstat(target, { bigint: true });
+                if (current.dev !== before.dev || current.ino !== before.ino ||
+                    current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
+                  throw new Error(changed);
+                }
+              });
+            } finally {
+              await file.close();
+            }
+          });
         })());
       },
       async spawn(spec, signal) {

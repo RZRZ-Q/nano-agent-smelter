@@ -1,9 +1,10 @@
 import assert from "node:assert/strict";
-import { execFileSync } from "node:child_process";
+import { execFile, execFileSync, spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmod, lstat, mkdir, open, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
+import { chmod, link, lstat, mkdir, open, readFile, readdir, realpath, stat, symlink, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
+import { promisify } from "node:util";
 import { test } from "node:test";
 import { ExecutionEnvironmentToken, ResourcesToken, ToolsToken, hooksPlugin, memoryStorePlugin, sessionPlugin, toolsPlugin, validateToolArguments } from "@smelter/core";
 import { boot } from "@smelter/kernel";
@@ -17,7 +18,7 @@ async function setup(t, { withResources = false, bashOptions } = {}) {
     toolsPlugin(),
     hostEnvironmentPlugin({ root: project.cwd, artifactsDir: project.scratchDir }),
     ...(withResources ? [memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hooksPlugin(),
-      resourcesPlugin({ userDir: join(project.home, ".smelter") })] : []),
+      resourcesPlugin({ env: project.env, userDir: join(project.home, ".smelter") })] : []),
     readPlugin({ withResources }), editPlugin(), writePlugin(), bashPlugin(bashOptions),
   ]);
   t.after(() => app.close());
@@ -273,6 +274,150 @@ test("两个独立宿主会话并发对同一文件执行单项 edit 时，恰�
     assert.match(rejected[0].reason.message, /发生变化/);
     const content = await readFile(file, "utf8");
     assert.equal(content, a.status === "fulfilled" ? "ONE\ntwo\n" : "one\nTWO\n");
+  }
+});
+
+test("两个独立 Node 进程并发对同一文件执行单项 edit 时严格互斥，不静默丢修改", async (t) => {
+  const project = await tempProject(t, "smelter-edit-mp-");
+  const toolsUrl = new URL("../dist/index.js", import.meta.url).href;
+  const coreUrl = import.meta.resolve("@smelter/core");
+  const kernelUrl = import.meta.resolve("@smelter/kernel");
+  const tmpA = join(project.scratchDir, "tmp-a");
+  const tmpB = join(project.scratchDir, "tmp-b");
+  await Promise.all([mkdir(tmpA, { recursive: true }), mkdir(tmpB, { recursive: true })]);
+  const worker = join(project.scratchDir, "worker.mjs");
+  await writeFile(worker, `
+    import { createInterface } from "node:readline";
+    import { createHostEnvironment, editPlugin } from ${JSON.stringify(toolsUrl)};
+    import { ToolsToken, toolsPlugin } from ${JSON.stringify(coreUrl)};
+    import { boot } from ${JSON.stringify(kernelUrl)};
+    const [cwd] = process.argv.slice(2);
+    const app = await boot([toolsPlugin(), editPlugin()]);
+    const edit = app.get(ToolsToken).get("edit");
+    const env = createHostEnvironment({ root: cwd });
+    const rl = createInterface({ input: process.stdin, crlfDelay: Infinity });
+    let pendingGo;
+    const waitGo = () => new Promise((resolve) => { pendingGo = resolve; });
+    try {
+      for await (const line of rl) {
+        if (!line.trim()) continue;
+        const cmd = JSON.parse(line);
+        if (cmd.type === "go") {
+          pendingGo?.();
+          pendingGo = undefined;
+          continue;
+        }
+        if (cmd.type === "quit") break;
+        const signal = new AbortController().signal;
+        const wrappedEnv = cmd.sync ? {
+          ...env,
+          async writeBytesAtomic(...args) {
+            process.stdout.write(JSON.stringify({ type: "ready", round: cmd.round }) + "\\n");
+            await waitGo();
+            return env.writeBytesAtomic(...args);
+          },
+        } : env;
+        const run = edit.execute({ path: cmd.path, oldText: cmd.oldText, newText: cmd.newText }, {
+          cwd, signal, environment: wrappedEnv,
+          scope: { rootTaskId: "r", sessionId: "s", runId: "run", signal, environment: wrappedEnv },
+        }).then(
+          () => process.stdout.write(JSON.stringify({ type: "done", round: cmd.round, ok: true }) + "\\n"),
+          (error) => process.stdout.write(JSON.stringify({ type: "done", round: cmd.round, ok: false, error: String(error.message ?? error) }) + "\\n"),
+        );
+        if (!cmd.sync) await run;
+      }
+    } finally {
+      await app.close();
+    }
+  `);
+
+  function startWorker(tmpDir) {
+    const child = spawn(process.execPath, [worker, project.cwd], {
+      env: { ...project.env, TMPDIR: tmpDir },
+      stdio: ["pipe", "pipe", "pipe"],
+    });
+    const queue = [];
+    const waiters = [];
+    let buffer = "";
+    let stderr = "";
+    child.stderr.on("data", (chunk) => { stderr += chunk; });
+    child.stdout.on("data", (chunk) => {
+      buffer += chunk;
+      for (let nl = buffer.indexOf("\n"); nl !== -1; nl = buffer.indexOf("\n")) {
+        const msg = JSON.parse(buffer.slice(0, nl));
+        buffer = buffer.slice(nl + 1);
+        const waiter = waiters.shift();
+        if (waiter) waiter(msg);
+        else queue.push(msg);
+      }
+    });
+    const next = () => queue.length ? Promise.resolve(queue.shift()) : new Promise((resolve) => waiters.push(resolve));
+    const send = (payload) => { child.stdin.write(`${JSON.stringify(payload)}\n`); };
+    const close = () => new Promise((resolve, reject) => {
+      child.once("error", reject);
+      child.once("exit", (code) => (code === 0 ? resolve() : reject(new Error(`worker exit ${code}: ${stderr}`))));
+      send({ type: "quit" });
+      child.stdin.end();
+    });
+    return { next, send, close };
+  }
+
+  const file = join(project.cwd, "shared.txt");
+  const first = startWorker(tmpA);
+  const second = startWorker(tmpB);
+  try {
+    // 1. 40 轮同步碰撞：两进程同时读完初态后在同一刻进入 writeBytesAtomic（且 TMPDIR 不同）。
+    for (let round = 0; round < 40; round++) {
+      await writeFile(file, "one\ntwo\n");
+      first.send({ type: "edit", round, sync: true, path: "shared.txt", oldText: "one", newText: "ONE" });
+      second.send({ type: "edit", round, sync: true, path: "shared.txt", oldText: "two", newText: "TWO" });
+      const [readyA, readyB] = await Promise.all([first.next(), second.next()]);
+      assert.equal(readyA.type, "ready");
+      assert.equal(readyB.type, "ready");
+      first.send({ type: "go" });
+      second.send({ type: "go" });
+      const [resA, resB] = await Promise.all([first.next(), second.next()]);
+      assert.equal(Number(resA.ok) + Number(resB.ok), 1, `同步碰撞第 ${round + 1} 轮应恰有一进程成功`);
+      const loser = resA.ok ? resB : resA;
+      assert.match(loser.error, /发生变化/);
+      assert.equal(await readFile(file, "utf8"), resA.ok ? "ONE\ntwo\n" : "one\nTWO\n");
+    }
+
+    // 2. 20 轮无屏障并发：无论串行完成还是并发冲突，所有报告成功的修改都必须真实留在磁盘上。
+    for (let round = 0; round < 20; round++) {
+      await writeFile(file, "one\ntwo\n");
+      first.send({ type: "edit", round: 100 + round, sync: false, path: "shared.txt", oldText: "one", newText: "ONE" });
+      second.send({ type: "edit", round: 100 + round, sync: false, path: "shared.txt", oldText: "two", newText: "TWO" });
+      const [resA, resB] = await Promise.all([first.next(), second.next()]);
+      assert.ok(resA.ok || resB.ok, `无屏障第 ${round + 1} 轮至少应有一进程成功`);
+      if (!resA.ok) assert.match(resA.error, /发生变化/);
+      if (!resB.ok) assert.match(resB.error, /发生变化/);
+      const expected = `${resA.ok ? "ONE" : "one"}\n${resB.ok ? "TWO" : "two"}\n`;
+      assert.equal(await readFile(file, "utf8"), expected, `无屏障第 ${round + 1} 轮磁盘内容与成功回报不一致`);
+    }
+  } finally {
+    await Promise.all([first.close(), second.close()]);
+  }
+});
+
+test("单项 edit 保留硬链接别名同步更新与文件扩展属性", async (t) => {
+  const { cwd, run, env } = await setup(t);
+  const origin = join(cwd, "origin.txt");
+  const alias = join(cwd, "alias.txt");
+  await writeFile(origin, "draft line\n");
+  await link(origin, alias);
+  await run("edit", { path: "origin.txt", oldText: "draft", newText: "final" });
+  assert.equal(await readFile(origin, "utf8"), "final line\n");
+  assert.equal(await readFile(alias, "utf8"), "final line\n");
+  assert.equal((await stat(origin)).nlink, 2);
+
+  if (process.platform === "darwin") {
+    const metaFile = join(cwd, "meta.txt");
+    await writeFile(metaFile, "before\n");
+    execFileSync("/usr/bin/xattr", ["-w", "user.smelter.tag", "review", metaFile], { env });
+    await run("edit", { path: "meta.txt", oldText: "before", newText: "after" });
+    assert.equal(await readFile(metaFile, "utf8"), "after\n");
+    assert.equal(execFileSync("/usr/bin/xattr", ["-p", "user.smelter.tag", metaFile], { env, encoding: "utf8" }).trim(), "review");
   }
 });
 

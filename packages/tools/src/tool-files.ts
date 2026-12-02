@@ -250,10 +250,11 @@ export function editPlugin(): Plugin {
           const replacement = Buffer.from(updated);
           signal.throwIfAborted();
           const atomic = environment as ExecutionEnvironment & {
-            writeBytesAtomic?(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
+            writeBytesAtomic?(path: string, expected: Buffer, content: Buffer, signal: AbortSignal,
+              options?: { replace?: boolean }): Promise<void>;
           };
           if (atomic.writeBytesAtomic) {
-            await atomic.writeBytesAtomic(target, source, replacement, signal);
+            await atomic.writeBytesAtomic(target, source, replacement, signal, { replace: edits !== undefined });
           } else {
             await environment.writeBytes(target, replacement, signal);
           }

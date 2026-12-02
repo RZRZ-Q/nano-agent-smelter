@@ -7,9 +7,10 @@ import { join } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
 import test from "node:test";
-import { ExecutionEnvironmentToken } from "@smelter/core";
+import { ExecutionEnvironmentToken, ToolsToken, toolsPlugin } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { tempProject } from "@smelter/test-kit";
+import { editPlugin } from "@smelter/tools";
 import { createGitWorktreeEnvironment, worktreeEnvironmentPlugin } from "../dist/worktree-environment.js";
 
 const run = promisify(execFile);
@@ -211,4 +212,36 @@ test("初始化拒绝仓库内指向外部的工件链接并回滚登记和目�
   await assert.rejects(createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir, artifactsDir: "out/logs", env }), /越出 Worktree/);
   await assert.rejects(lstat(worktreeDir), { code: "ENOENT" });
   assert.equal((await git("worktree", "list", "--porcelain")).split("worktree ").length - 1, 1);
+});
+
+test("Worktree 环境并发执行单项 edit 时恰有一方成功，不丢失修改", async (t) => {
+  const { cwd, scratchDir, env } = await repository(t);
+  const worktree = await createGitWorktreeEnvironment({ repoRoot: cwd, worktreeDir: join(scratchDir, "concurrent-wt"), env });
+  const app = await boot([toolsPlugin(), editPlugin()]);
+  try {
+    const edit = app.get(ToolsToken).get("edit");
+    const execEdit = (oldText, newText) => edit.execute(
+      { path: "tracked.txt", oldText, newText },
+      {
+        cwd: worktree.worktreePath,
+        signal: new AbortController().signal,
+        environment: worktree,
+        scope: { rootTaskId: "r", sessionId: "s", runId: "run", signal: new AbortController().signal, environment: worktree },
+      },
+    );
+    const target = join(worktree.worktreePath, "tracked.txt");
+    for (let round = 0; round < 8; round++) {
+      await writeFile(target, "one\ntwo\n");
+      const [a, b] = await Promise.allSettled([execEdit("one", "ONE"), execEdit("two", "TWO")]);
+      const ok = [a, b].filter(item => item.status === "fulfilled");
+      const err = [a, b].filter(item => item.status === "rejected");
+      assert.equal(ok.length, 1, `Worktree 第 ${round + 1} 轮应恰有一方成功`);
+      assert.equal(err.length, 1, `Worktree 第 ${round + 1} 轮另一方应被冲突拒绝`);
+      assert.match(err[0].reason.message, /发生变化/);
+      assert.equal(await readFile(target, "utf8"), a.status === "fulfilled" ? "ONE\ntwo\n" : "one\nTWO\n");
+    }
+  } finally {
+    await app.close();
+    await worktree.dispose();
+  }
 });

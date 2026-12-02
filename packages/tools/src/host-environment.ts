@@ -1,8 +1,9 @@
 import { execFile, spawn, type ChildProcessByStdio } from "node:child_process";
-import { randomUUID } from "node:crypto";
-import { constants } from "node:fs";
-import { lstat, mkdir, open, realpath, rename, rm, type FileHandle } from "node:fs/promises";
-import { dirname, resolve } from "node:path";
+import { createHash, randomUUID } from "node:crypto";
+import { constants, type BigIntStats } from "node:fs";
+import { lstat, mkdir, open, readFile, realpath, rename, rm, unlink, type FileHandle } from "node:fs/promises";
+import { hostname, tmpdir } from "node:os";
+import { dirname, join, resolve } from "node:path";
 import type { Readable } from "node:stream";
 import { setTimeout as delay } from "node:timers/promises";
 import { promisify } from "node:util";
@@ -144,27 +145,148 @@ function preview(output: OutputCapture): { text: string; truncated: boolean } {
   };
 }
 
-const atomicQueues = new Map<string, Promise<void>>();
+const editLockQueues = new Map<string, Promise<void>>();
+const editLockTimeoutMs = 10_000;
+const staleLockAgeMs = 1_000;
 
-async function serializeAtomicWrite<T>(key: string, signal: AbortSignal, work: () => Promise<T>): Promise<T> {
-  const previous = atomicQueues.get(key) ?? Promise.resolve();
+async function ensureEditLockDir(): Promise<string> {
+  const uid = typeof process.getuid === "function" ? process.getuid() : undefined;
+  const candidates = process.platform === "win32" ? [tmpdir()] : ["/tmp", tmpdir()];
+  let lastError: unknown;
+  for (let index = 0; index < candidates.length; index++) {
+    try {
+      const base = await realpath(candidates[index]);
+      const dir = join(base, `smelter-edit-locks-${uid ?? "user"}`);
+      await mkdir(dir, { recursive: true, mode: 0o700 });
+      const info = await lstat(dir);
+      if (info.isSymbolicLink() || !info.isDirectory() || (uid !== undefined && info.uid !== uid)) {
+        throw new Error(`编辑锁目录状态异常：${dir}`);
+      }
+      return dir;
+    } catch (error) {
+      lastError = error;
+      const code = (error as NodeJS.ErrnoException).code;
+      if (index === candidates.length - 1 || (code !== "EACCES" && code !== "EROFS" && code !== "EPERM" && code !== "ENOENT")) {
+        throw error;
+      }
+    }
+  }
+  throw lastError;
+}
+
+function pidGone(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return false;
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ESRCH";
+  }
+}
+
+async function tryCleanStaleLock(lockPath: string): Promise<void> {
+  const info = await lstat(lockPath, { bigint: true }).catch(() => undefined);
+  if (!info || !info.isFile()) return;
+  if (Date.now() - Number(info.mtimeMs) < staleLockAgeMs) return;
+  const raw = await readFile(lockPath, "utf8").catch(() => undefined);
+  if (raw === undefined) return;
+  try {
+    const parsed = JSON.parse(raw) as { pid?: unknown; hostname?: unknown };
+    if (parsed.hostname === hostname() && typeof parsed.pid === "number" && Number.isInteger(parsed.pid) &&
+        parsed.pid > 0 && pidGone(parsed.pid)) {
+      const current = await lstat(lockPath, { bigint: true }).catch(() => undefined);
+      if (current && current.dev === info.dev && current.ino === info.ino) {
+        await unlink(lockPath).catch(() => {});
+      }
+    }
+  } catch {
+    // 锁文件正在写入或格式不完整时不强行移除。
+  }
+}
+
+export async function withFileWriteLock<T>(
+  dev: bigint,
+  ino: bigint,
+  signal: AbortSignal,
+  work: () => Promise<T>,
+): Promise<T> {
+  signal.throwIfAborted();
+  const key = createHash("sha256").update(`${dev}:${ino}`).digest("hex");
+  const previous = editLockQueues.get(key) ?? Promise.resolve();
   let release!: () => void;
   const current = new Promise<void>((resolve) => { release = resolve; });
   const tail = previous.then(() => current);
-  atomicQueues.set(key, tail);
+  editLockQueues.set(key, tail);
   try {
     await previous;
     signal.throwIfAborted();
-    return await work();
+    const lockDir = await ensureEditLockDir();
+    const lockPath = join(lockDir, `${key}.lock`);
+    const deadline = performance.now() + editLockTimeoutMs;
+    for (;;) {
+      signal.throwIfAborted();
+      let handle: FileHandle;
+      try {
+        handle = await open(lockPath, constants.O_CREAT | constants.O_EXCL | constants.O_WRONLY, 0o600);
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code !== "EEXIST") throw error;
+        if (performance.now() >= deadline) throw new Error("edit 等待并发写入锁超时，未修改");
+        await tryCleanStaleLock(lockPath);
+        await delay(2 + Math.floor(Math.random() * 6), undefined, { signal });
+        continue;
+      }
+      try {
+        try {
+          await handle.writeFile(`${JSON.stringify({ pid: process.pid, hostname: hostname(), createdAt: Date.now() })}\n`);
+        } finally {
+          await handle.close();
+        }
+        return await work();
+      } finally {
+        await unlink(lockPath).catch(() => {});
+      }
+    }
   } finally {
     release();
-    if (atomicQueues.get(key) === tail) atomicQueues.delete(key);
+    if (editLockQueues.get(key) === tail) editLockQueues.delete(key);
   }
+}
+
+export async function overwriteVerifiedFile(
+  file: FileHandle,
+  expected: Buffer,
+  content: Buffer,
+  signal: AbortSignal,
+  verify?: (before: BigIntStats) => Promise<void>,
+): Promise<void> {
+  const changed = "edit 源文件在读取后发生变化，未修改";
+  const before = await file.stat({ bigint: true });
+  if (!before.isFile()) throw new Error("edit 仅支持普通文件");
+  if (before.size !== BigInt(expected.length)) throw new Error(changed);
+  const snapshot = Buffer.alloc(expected.length + 1);
+  let size = 0;
+  while (size < snapshot.length) {
+    signal.throwIfAborted();
+    const { bytesRead } = await file.read(snapshot, size, snapshot.length - size, size);
+    if (bytesRead === 0) break;
+    size += bytesRead;
+  }
+  if (size !== expected.length || !snapshot.subarray(0, size).equals(expected)) {
+    throw new Error(changed);
+  }
+  await verify?.(before);
+  signal.throwIfAborted();
+  let written = 0;
+  while (written < content.length) {
+    const { bytesWritten } = await file.write(content, written, content.length - written, written);
+    if (bytesWritten === 0) throw new Error("edit 写入未推进");
+    written += bytesWritten;
+  }
+  await file.truncate(content.length);
 }
 
 export function createHostEnvironment(options: HostEnvironmentOptions): ExecutionEnvironment & {
   readChunks(path: string, signal: AbortSignal): AsyncIterable<Buffer>;
-  writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal): Promise<void>;
+  writeBytesAtomic(path: string, expected: Buffer, content: Buffer, signal: AbortSignal, options?: { replace?: boolean }): Promise<void>;
 } {
   if (process.platform === "win32") throw new Error("HostEnvironment 仅支持 POSIX 系统");
   const root = resolve(options.root);
@@ -423,17 +545,33 @@ export function createHostEnvironment(options: HostEnvironmentOptions): Executio
         await file.close();
       }
     },
-    async writeBytesAtomic(path, expected, content, signal) {
+    async writeBytesAtomic(path, expected, content, signal, { replace = false } = {}) {
       signal.throwIfAborted();
       const requested = resolve(root, path);
       const target = await realpath(requested);
-      await serializeAtomicWrite(target, signal, async () => {
+      const pre = await lstat(target, { bigint: true });
+      if (!pre.isFile()) throw new Error("edit 仅支持普通文件");
+      await withFileWriteLock(pre.dev, pre.ino, signal, async () => {
         const original = await open(target, constants.O_RDWR | constants.O_NONBLOCK | constants.O_NOFOLLOW);
         try {
+          const changed = "edit 源文件在读取后发生变化，未修改";
+          const verifyTarget = async (before: BigIntStats) => {
+            if (before.dev !== pre.dev || before.ino !== pre.ino || await realpath(requested) !== target) {
+              throw new Error(changed);
+            }
+            const current = await lstat(target, { bigint: true });
+            if (current.dev !== before.dev || current.ino !== before.ino ||
+                current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
+              throw new Error(changed);
+            }
+          };
+          if (!replace) {
+            await overwriteVerifiedFile(original, expected, content, signal, verifyTarget);
+            return;
+          }
           const before = await original.stat({ bigint: true });
           if (!before.isFile()) throw new Error("edit 仅支持普通文件");
-          if (before.nlink !== 1n) throw new Error("edit 的原子替换不支持有多个硬链接的文件");
-          const changed = "edit 源文件在读取后发生变化，未修改";
+          if (before.nlink !== 1n) throw new Error("edit 的原子批量替换不支持有多个硬链接的文件");
           if (before.size !== BigInt(expected.length)) throw new Error(changed);
           const temporary = resolve(dirname(target), `.smelter-edit-${randomUUID()}.tmp`);
           signal.throwIfAborted();
@@ -448,7 +586,6 @@ export function createHostEnvironment(options: HostEnvironmentOptions): Executio
             } finally {
               await staged.close();
             }
-
             const snapshot = Buffer.alloc(expected.length + 1);
             let size = 0;
             while (size < snapshot.length) {
@@ -457,14 +594,10 @@ export function createHostEnvironment(options: HostEnvironmentOptions): Executio
               if (bytesRead === 0) break;
               size += bytesRead;
             }
-            if (size !== expected.length || !snapshot.subarray(0, size).equals(expected) || await realpath(requested) !== target) {
+            if (size !== expected.length || !snapshot.subarray(0, size).equals(expected)) {
               throw new Error(changed);
             }
-            const current = await lstat(target, { bigint: true });
-            if (current.dev !== before.dev || current.ino !== before.ino ||
-                current.mtimeNs !== before.mtimeNs || current.ctimeNs !== before.ctimeNs) {
-              throw new Error(changed);
-            }
+            await verifyTarget(before);
             signal.throwIfAborted();
             await rename(temporary, target);
             committed = true;
