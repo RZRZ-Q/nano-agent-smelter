@@ -38,7 +38,7 @@ Webhook 重试还可能把同一条消息送进来两次，因此接收层要先
 ```
 
 1. **会话归属**。`SessionPool` 按 Gateway 的路由会话 ID 复用 App。路由 ID 对应日志文件名 `<id>.jsonl`，日志头的 `header.sessionId` 由 `Session` 服务独立生成 UUID。不同会话可以并行。同一会话在 run 或审批续跑期间收到的普通消息走 `loop.supplement`。会话空闲后，池可关闭 App 并释放写锁，下一次再从 JSONL 续接。 [路由 ID 与文件名](../../apps/gateway/src/session-pool.ts#L509-L517) · [日志头](../../packages/core/src/session.ts#L100-L109) · [驱逐与续接测试](../../apps/gateway/test/gateway.test.mjs#L246-L263)
-2. **通道入口**。Gateway 将 `ChannelMessage.conversationId` 映射为会话 ID。Webhook 按原始字节验签，通道默认只能投递普通消息，显式授权的发送者可处理审批。管理 HTTP API 可独立设置 Bearer Token，两种凭据分别保护各自入口。 [通道投递](../../apps/gateway/src/gateway.ts#L255-L266) · [Webhook 验签](../../packs/personal/src/channels.ts#L175-L187) · [管理 API 鉴权](../../apps/gateway/src/gateway.ts#L320-L324)
+2. **通道入口**。Gateway 将 `ChannelMessage.conversationId` 映射为会话 ID。Webhook 按原始字节验签，通道默认只能投递普通消息，显式授权的发送者可处理审批。管理 HTTP API 可独立设置 Bearer Token，两种凭据分别保护各自入口。 [通道投递](../../apps/gateway/src/gateway.ts#L269-L300) · [Webhook 验签](../../packs/personal/src/channels.ts#L175-L187) · [管理 API 鉴权](../../apps/gateway/src/gateway.ts#L354-L358)
 3. **主动唤醒**。Heartbeat 用 `intervalMs`，Cron 用五字段的 UTC 表达式，两者都先做资格检查和任务预筛（`preFilter`）。调度器按会话抑制重叠，用轮转顺序分配并发容量。冷却与运行次数上限把高频信号挡在主循环入口外。 [Cron 解析](../../packs/personal/src/scheduler.ts#L75-L107) · [运行资格](../../packs/personal/src/scheduler.ts#L176-L178) · [调度时间与并发](../../packs/personal/src/scheduler.ts#L271-L308)
 
 独立进程通过 `createGateway({ channels, jobs })` 配装通道和任务。Personal pack 的 `schedulerPlugin` 还支持通过 HTTP Judge 执行定时任务预筛，Judge 需要目标会话的 Session 服务和根账本。Gateway 的 `GatewayJob.preFilter` 接受函数，语义过滤的声明式配置属于 pack 的调度接口。 [Gateway 配置接口](../../apps/gateway/src/gateway.ts#L14-L28) · [调度插件](../../packs/personal/src/scheduler.ts#L379-L410)

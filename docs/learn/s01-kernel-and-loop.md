@@ -40,7 +40,7 @@ core          input --> [request] --> model --> [assistant]
 
 `Token` 的名字便于诊断，服务身份由它的 `Symbol` 决定。应用传入提供方在前、消费者在后的顺序，内核按该顺序检查依赖。插件内部分配资源后即可登记清理，方便在 `setup` 尚未结束时失败回滚。
 
-会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L554-L567) · [运行时会话服务](../../packages/core/src/contracts.ts#L577-L604) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
+会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L555-L567) · [运行时会话服务](../../packages/core/src/contracts.ts#L578-L604) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
 
 `Session` 递归冻结从 Store 加载的记录，也在新记录写入成功后冻结记录及其嵌套数据。`records()` 和 `snapshot()` 分别返回日志记录和对话消息的浅数组副本，调用方可以调整返回数组，里面的记录和消息仍是冻结的。 [加载时冻结](../../packages/core/src/session.ts#L36-L52) · [写入时冻结](../../packages/core/src/session.ts#L73-L85) · [数组读接口](../../packages/core/src/session.ts#L126-L133)
 
@@ -96,7 +96,7 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
 
 循环收到模型回复后先提交助手消息，接下来才处理停止原因或进入工具批次。
 
-[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L296-L307)
+[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L298-L309)
 
 ```ts
             await commit(response);
@@ -113,7 +113,7 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
             }
 ```
 
-`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L127-L152) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L138-L157) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
+`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L129-L154) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L182-L207) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
 
 CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。 [持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172) · [追加与回滚](../../packages/core/src/store.ts#L160-L184)
 

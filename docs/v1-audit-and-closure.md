@@ -105,7 +105,7 @@
 3. **Phase 4（Personal Agent 与 Gateway）**：修复审查发现的 **12 项缺陷**（含非回环监听强制要求非空 Bearer Token、通道投递权限与审批特权默认物理隔离、同频定时任务轮转防饥饿、语义预过滤 Judge 先落盘请求、Webhook 业务提交前失败允许原签名重试、HTTP 提前断连取消运行、记忆崩溃死锁安全回收等）。
 4. **Phase 5（演化、显微镜与 Python 桥）**：修复审查发现的 **13 项缺陷**（含选择记录持久化 `versionHash` 防同 UUID 篡改、Forge 重开会话恢复首次固定版本、只读宏默认拒绝未授信远程 MCP、Inspect 缓存命中率统一纳入 `cacheWrite` 与已知辅助响应、Prefix Diff 仅比对真实请求消息、Python v4 Blob SHA-256 防伪造校验、ECMAScript 空白对齐、`verl` 默认过滤辅助预算、G0 门禁纳入 `.jsonl` 扫描等）。
 
-最终全仓离线验收指标：
+Phase 5 结项时的全仓离线验收基线（后续加固与回归测试在此基础上持续追加）：
 - `npm run check:boundaries`：**PASS**（AST + 文本与 `.jsonl` 扫描，0 违规）
 - `npm test`：**329 / 329 PASS**（0 失败，0 跳过）
 - `npm run test:python`：**13 / 13 PASS**（0 失败，0 跳过，含 TS↔Python 逐字段黄金一致断言）

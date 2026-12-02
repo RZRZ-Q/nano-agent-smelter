@@ -44,7 +44,7 @@ ToolsToken --> validate --> ToolDefinition.execute(args, context)
 
 - **Host**（`host`）以启动 CLI 的用户权限访问宿主文件并运行子进程，支持输出捕获、超时和中止清理。
 - **Worktree**（`git-worktree`）从指定提交创建独立的 Git checkout。文件接口约束在该工作树内，命令在其中启动，工件路径也受检查。Shell 继承宿主权限。
-- **Docker**（`docker`）将只读挂载的源目录复制到容器的可写临时工作区。工具通过执行环境接口在容器内读写文件和运行命令。Docker 默认关闭容器网络，使用非零 UID/GID，限制进程数、内存和 CPU，并核验创建及启动后的配置。使用时需准备本地镜像。见[默认配置](../../packs/sandbox-security/src/docker-environment.ts#L129-L153)、[容器初始化](../../packs/sandbox-security/src/docker-environment.ts#L236-L260)和[容器内操作](../../packs/sandbox-security/src/docker-environment.ts#L315-L357)。
+- **Docker**（`docker`）将只读挂载的源目录复制到容器的可写临时工作区。工具通过执行环境接口在容器内读写文件和运行命令。Docker 默认关闭容器网络，使用非零 UID/GID，限制进程数、内存和 CPU，并核验创建及启动后的配置。使用时需准备本地镜像。见[默认配置](../../packs/sandbox-security/src/docker-environment.ts#L140-L163)、[容器初始化](../../packs/sandbox-security/src/docker-environment.ts#L248-L268)和[容器内操作](../../packs/sandbox-security/src/docker-environment.ts#L329-L370)。
 
 ## 源码拆解
 

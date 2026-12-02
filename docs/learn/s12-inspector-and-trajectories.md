@@ -45,9 +45,9 @@ Session 加载或提交记录时递归冻结记录。读取 `snapshot()` 或 `re
     browser / JSON             verl preprocessing
 ```
 
-1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L295-L309) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L128-L134)
-2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对相邻请求求 UTF-8 共同前缀。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L118-L131) · [字节差异](../../apps/inspect/src/analyzer.ts#L144-L163) · [相邻请求对照](../../apps/inspect/src/analyzer.ts#L307-L309)
-3. **保留工具对应关系**。`export_trajectories` 基于会话日志为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。默认导出主轨迹，Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。 [ChatML 消息](../../bridges/python/session_log.py#L649-L675) · [训练轨迹组装与计量](../../bridges/python/session_log.py#L705-L757) · [辅助调用](../../bridges/python/session_log.py#L758-L772)
+1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L295-L310) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L128-L134)
+2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对同角色的相邻请求求 UTF-8 共同前缀（避免穿插 `judge`、`compact` 等辅助请求冲散主循环前缀对照）。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L118-L131) · [字节差异](../../apps/inspect/src/analyzer.ts#L144-L163) · [同角色相邻请求对照](../../apps/inspect/src/analyzer.ts#L307-L310)
+3. **保留工具对应关系**。`export_trajectories` 基于会话日志为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。默认导出主轨迹，Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。 [ChatML 消息](../../bridges/python/session_log.py#L665-L691) · [训练轨迹组装与计量](../../bridges/python/session_log.py#L740-L792) · [辅助调用](../../bridges/python/session_log.py#L793-L808)
 
 Python bridge 对 v4 逐条校验。`message.id` 必须非空且在日志中唯一。`toolResult` 要与当前 run 工具批次内尚未提交结果的调用匹配 ID 和工具名，有待审批断点时须先完成决议。发出下一次模型请求或追加普通对话消息前，要补齐该批次的工具结果。审批参数按 JSON 类型严格匹配，每个断点 ID 只能挂起和决议各一次。补充只能写入活动 run，记录了待审批断点的 run 可在写入挂起的 `run-end` 前接收补充。`lead` 或 `subagent` 请求通过 `supplementIds` 按接收顺序消费已物化且未消费的补充，请求也须按相同顺序包含对应用户原文和时间戳。 [消息和批次校验](../../bridges/python/session_log.py#L181-L214) · [请求与补充校验](../../bridges/python/session_log.py#L215-L262) · [审批校验](../../bridges/python/session_log.py#L263-L302)
 
@@ -95,7 +95,7 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
 结果同时带有 `status`、`outcome`、用量和工具调用清单。辅助调用根据选项单独挂在 `auxiliary`，里面可看到角色、请求消息、响应或错误。
 下游预处理可以按 run 状态与任务验收结果筛选，也可以依据 `tool_call_id` 检查一轮工具结果是否齐全。
 
-[`bridges/python/session_log.py`](../../bridges/python/session_log.py#L751-L774)
+[`bridges/python/session_log.py`](../../bridges/python/session_log.py#L786-L809)
 
 ```python
         trajectory = {
@@ -124,7 +124,7 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
     return trajectories
 ```
 
-`--trajectories` 输出 JSON 数组，从每个 run 首个主请求的系统消息与已提交消息重建 ChatML 风格轨迹，适合离线分析或 SFT 预处理。它不包含逐请求尾部观察、工具声明或原始 rollout token ID；若要构建 verl 的 token-in/token-out `AgentLoopOutput`，需在 rollout 侧保留原始 token ID 与请求输入，不能仅靠对导出 JSON 重新分词还原。一个已结束的 run 仍可能含失败的工具结果或未达成的任务目标。 [导出参数](../../bridges/python/session_log.py#L777-L793)
+`--trajectories` 输出 JSON 数组，从每个 run 首个主请求的系统消息与已提交消息重建 ChatML 风格轨迹，适合离线分析或 SFT 预处理。它不包含逐请求尾部观察、工具声明或原始 rollout token ID；若要构建 verl 的 token-in/token-out `AgentLoopOutput`，需在 rollout 侧保留原始 token ID 与请求输入，不能仅靠对导出 JSON 重新分词还原。一个已结束的 run 仍可能含失败的工具结果或未达成的任务目标。 [导出参数](../../bridges/python/session_log.py#L812-L830)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

@@ -8,6 +8,9 @@ const ignoredDirs = new Set([".git", "node_modules", "dist", "tmp", "__pycache__
 const textExts = new Set([".ts", ".mts", ".js", ".mjs", ".cjs", ".json", ".jsonl", ".md", ".py", ".yml", ".yaml", ".html", ".css", ".txt"]);
 const kernelSrcDir = join(root, "packages/kernel/src");
 const coreSrcDir = join(root, "packages/core/src");
+const runtimePkgMatch = /^packages\/(models|resources|tools)\/src\/.+\.ts$/;
+const packSrcMatch = /^packs\/([^/]+)\/src\/.+\.ts$/;
+const appPackages = new Set(["@smelter/cli", "@smelter/gateway", "@smelter/inspect"]);
 
 const forbiddenPatterns = [
   { label: "personal-home-path", regex: /\/Users\/[a-zA-Z0-9._-]+\// },
@@ -114,14 +117,43 @@ for (const file of files) {
         }
       } else if (
         spec.startsWith("@smelter/pack-") ||
-        spec.startsWith("@smelter/cli") ||
-        spec.startsWith("@smelter/gateway") ||
-        spec.startsWith("@smelter/inspect") ||
+        appPackages.has(spec) ||
         spec.startsWith("@smelter/models") ||
         spec.startsWith("@smelter/resources") ||
         spec.startsWith("@smelter/tools")
       ) {
         errors.push(`packages/core 禁止反向导入上层包 (${spec}): ${rel}`);
+      }
+    }
+  }
+  const runtimeMatch = runtimePkgMatch.exec(rel);
+  if (runtimeMatch) {
+    const pkgDir = join(root, "packages", runtimeMatch[1], "src");
+    const { refs, hasDynamicNonLiteral } = extractModuleReferences(file, content);
+    if (hasDynamicNonLiteral) errors.push(`packages/${runtimeMatch[1]} 禁止动态非常量导入: ${rel}`);
+    for (const spec of refs) {
+      if (spec.startsWith(".")) {
+        const target = resolve(dirname(file), spec);
+        if (!insideDir(pkgDir, target)) {
+          errors.push(`packages/${runtimeMatch[1]} 禁止相对路径越界导入 (${spec}): ${rel}`);
+        }
+      } else if (spec.startsWith("@smelter/pack-") || appPackages.has(spec)) {
+        errors.push(`packages/${runtimeMatch[1]} 禁止反向导入上层包 (${spec}): ${rel}`);
+      }
+    }
+  }
+  const packMatch = packSrcMatch.exec(rel);
+  if (packMatch) {
+    const packDir = join(root, "packs", packMatch[1]);
+    const { refs } = extractModuleReferences(file, content);
+    for (const spec of refs) {
+      if (spec.startsWith(".")) {
+        const target = resolve(dirname(file), spec);
+        if (!insideDir(packDir, target)) {
+          errors.push(`packs/${packMatch[1]} 禁止相对路径越界导入 (${spec}): ${rel}`);
+        }
+      } else if (appPackages.has(spec)) {
+        errors.push(`packs/${packMatch[1]} 禁止反向导入应用包 (${spec}): ${rel}`);
       }
     }
   }

@@ -66,22 +66,22 @@ HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一�
 
 视觉输入使用两套估算。窗口检查对结构化图片每张加 2,000 token。兼容适配器做费用预留时，将去掉图片 Base64 数据后的请求载荷字节数除以二并向上取整，再加每张 5,000 token。这部分以模型窗口为上限，再加 2,048 token 的余量。传给主模型的图片保留完整数据，结算使用有效的响应计量。 [窗口估算](../../packages/core/src/context.ts#L22-L36) · [请求与图片预留](../../packages/models/src/compat.ts#L222-L264) · [响应结算](../../packages/models/src/compat.ts#L323-L335)
 
-如果所有已发尝试均以 HTTP 400、401、403、404、413、422、429、503 或 529 拒绝，适配器按零 token、零费用结算，并保留该次请求计数。HTTP 500、502、504、网络断连或流中断等计费不明的错误会冻结根账本。因此，`429 → 400 context_length_exceeded` 后仍可在剩余额度内尝试一次强制压缩，再用新投影重试。压缩和重新发起的模型请求各自占用请求额度。 [拒绝状态](../../packages/models/src/compat.ts#L165-L166) · [预算更新](../../packages/models/src/compat.ts#L344-L354) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L263-L295)
+如果所有已发尝试均以 HTTP 400、401、403、404、413、422、429、503 或 529 拒绝，适配器按零 token、零费用结算，并保留该次请求计数。HTTP 500、502、504、网络断连或流中断等计费不明的错误会冻结根账本。因此，`429 → 400 context_length_exceeded` 后仍可在剩余额度内尝试一次强制压缩，再用新投影重试。压缩和重新发起的模型请求各自占用请求额度。 [拒绝状态](../../packages/models/src/compat.ts#L165-L166) · [预算更新](../../packages/models/src/compat.ts#L344-L354) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L265-L297)
 
 token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate`、`explicit-zero`、`unknown` 四种。一个本地端点的费率明确为零时，费用可以已知，同时 token 仍可能因为响应遗漏而未知。有费率的端点优先按 `endpointRef:modelRef` 匹配，换端点后要重新确认费率。
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285-L287) · [账本持久化接口](../../packages/models/src/budget.ts#L296-L309)
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285-L298) · [账本持久化接口](../../packages/models/src/budget.ts#L359-L372)
 
-[packages/models/src/budget.ts](../../packages/models/src/budget.ts#L244-L274)
+[packages/models/src/budget.ts](../../packages/models/src/budget.ts#L307-L337)
 
 ```ts
     reserve(input) {
       return enqueue(async () => {
         const root = getRoot(roots, input.key.rootTaskId);
         const { calls } = root;
-        const current = readState([root], policy);
+        const { state: current, occupiedExact } = readStateWithExact([root], policy);
         if (current.overrun) throw new TaskBudgetLimitError("task_budget_overrun：实际费用或 token 超出预留");
         if (current.frozen) throw new TaskBudgetLimitError("task_budget_unsettled：预算账本已冻结，仍有预留或写入待确认");
         const id = callId(input.key);
@@ -91,7 +91,7 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
           || input.outputTokens > policy.maxOutputTokens) {
           throw new TaskBudgetLimitError("task_budget_tokens：输入或输出预留超出合同");
         }
-        if (!isAmount(input.usd) || current.occupiedUsd + input.usd > policy.maxUsd) {
+        if (!isAmount(input.usd) || compareDecimal(addDecimal(occupiedExact, toDecimal(input.usd)), toDecimal(policy.maxUsd)) > 0) {
           throw new TaskBudgetLimitError("task_budget_usd：余额不足以预留本次请求");
         }
         const record: BudgetReservationRecord = {

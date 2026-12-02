@@ -44,40 +44,35 @@
                                             allow -> execute -> Session Log
 ```
 
-- **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程，只继承 `PATH`、`HOME` 等白名单中的基础环境变量。服务配置的 `env` 可显式补充或覆盖变量。宿主的 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等凭据默认不传入子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 环境白名单](../../packs/ecosystem/src/mcp-client.ts#L61-L65) · [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L137-L146) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L207-L254) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L317-L360) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L265-L309) · [握手](../../packs/ecosystem/src/mcp-client.ts#L412-L427)
-- **发现**。`eager` 启动时枚举并注册工具。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L612-L644) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L682-L693)
-- **派发**。延迟模式把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`。目标有自己的 Hook 调用标识，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标派发](../../packs/ecosystem/src/mcp-client.ts#L645-L676) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L472-L485)
+- **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程，只继承 `PATH`、`HOME` 等白名单中的基础环境变量。服务配置的 `env` 可显式补充或覆盖变量。宿主的 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等凭据默认不传入子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 环境白名单](../../packs/ecosystem/src/mcp-client.ts#L68-L72) · [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L144-L153) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L214-L261) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L324-L367) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L272-L316) · [握手](../../packs/ecosystem/src/mcp-client.ts#L419-L434)
+- **发现**。`eager` 启动时枚举并注册工具，默认按非只读登记，仅在宿主显式配置 `readOnlyTools` 或 `trustReadOnlyAnnotations` 时赋予只读豁免。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L624-L656) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L674-L685)
+- **派发**。延迟模式通过 `resolveHookTarget` 把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`，由执行器统一完成目标级前置策略审查、审批挂起与恢复、以及后置审计，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标委派](../../packs/ecosystem/src/mcp-client.ts#L657-L669) · [执行器目标级钩子](../../packages/core/src/executor.ts#L120-L157) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L483-L496)
 - **来源**。CaMeL 在宿主的 `CapabilityLedger` 中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类](../../packs/sandbox-security/src/camel.ts#L169-L180)
 
-`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L591-L602) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L241-L244)
+`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L603-L613) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L241-L244)
 
 ## 源码拆解
 
 ### 让策略看见实际工具名
 
-延迟派发在网络调用之前构造规范工具名，将参数交给 Hook。这个目标调用即使经由外层通用工具发起，其他策略也能根据同一个名字审查。
+延迟派发通过 `resolveHookTarget` 在执行前构造规范工具名和参数交回执行器。执行器用同一套 Hook 与审批断点机制审查目标工具，因此经由 `mcp_call` 发起的调用同样能挂起审批并在批准后恢复执行。
 
-[`packs/ecosystem/src/mcp-client.ts`](../../packs/ecosystem/src/mcp-client.ts#L645-L662)
+[`packs/ecosystem/src/mcp-client.ts`](../../packs/ecosystem/src/mcp-client.ts#L657-L669)
 
 ```ts
+          resolveHookTarget(args) {
+            if (!isObject(args)) return undefined;
+            const { server, tool, arguments: toolArgs } = args;
+            if (typeof server !== "string" || typeof tool !== "string" || !isObject(toolArgs)) return undefined;
+            const connection = connections.get(server);
+            if (!connection || !connection.allows(tool)) return undefined;
+            return { name: toolName(server, tool), args: toolArgs };
+          },
           async execute(args, context) {
             const target = args as { server: string; tool: string; arguments: JsonObject };
             const dispatch = connectionFor(target.server).prepareCall(target.tool, target.arguments, context.signal);
-            const name = toolName(target.server, target.tool);
-            const { cwd, signal, scope } = context;
-            // 目标调用单独关联 Hook，外层 mcp_call 仍负责会话结果提交。
-            const input = { name, callId: randomUUID(), args: target.arguments, cwd, signal, scope };
-            const decision = await hooks.checkTool(input);
-            if (decision.decision !== "allow") {
-              const { blockedBy, reason } = decision;
-              await hooks.notifyDenied({ ...input, blockedBy: blockedBy!, reason: reason! });
-              const requiresApproval = decision.decision === "suspend";
-              const action = requiresApproval ? "要求审批" : "拒绝";
-              return {
-                content: [{ type: "text", text: `未执行：插件 ${blockedBy} ${action}工具 ${name}：${reason}` }],
-                isError: true, details: { blockedBy, reason, ...(requiresApproval ? { requiresApproval } : {}) },
-              };
-            }
+            return callOutput(await dispatch(), context);
+          },
 ```
 
 ### 合并标签时保留限制
