@@ -33,7 +33,7 @@ Session Log       result A -> result B -> result write -> result A'
                    +------ summary ------+
 ```
 
-CLI 默认装配 `concurrentExecutorPlugin`，最多同时执行四个显式标记 `readOnly` 和 `concurrencySafe` 的工具调用。写工具和未声明并发安全的工具形成屏障，已启动的读取结清后才开始。较快的结果也要等到自己的提交位置，审批挂起和取消沿用同一套执行语义。宿主可用 `--replace "executor=路径[#导出名]"` 替换执行器，`executor` 是默认插件名 `executor-concurrent` 的别名。 [CLI 装配与替换入口](../../apps/cli/src/composition.ts#L189-L208) · [默认并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L33)
+CLI 默认装配 `concurrentExecutorPlugin`，最多同时执行四个显式标记 `readOnly` 和 `concurrencySafe` 的工具调用。写工具和未声明并发安全的工具形成屏障，已启动的读取结清后才开始。较快的结果也要等到自己的提交位置，审批挂起和取消沿用同一套执行语义。宿主可用 `--replace "executor=路径[#导出名]"` 替换执行器，`executor` 是默认插件名 `executor-concurrent` 的别名。 [CLI 装配与替换入口](../../apps/cli/src/composition.ts#L190-L209) · [默认并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L33)
 
 每个子 App 有独立上下文和会话日志，默认用内存记录，也可用 `sessionPath` 指定持久化路径。`explorer` 与 `verifier` 通过只读的 `ExecutionEnvironment` 访问父环境。`worker` 默认继承父环境，也可用 `workerEnvironment` 提供独立环境，由子 App 在关闭时清理。 [子任务装配](../../packs/super-agent/src/subagent.ts#L135-L173)
 
@@ -41,7 +41,7 @@ CLI 默认装配 `concurrentExecutorPlugin`，最多同时执行四个显式标�
 
 ### 分支、交接和投机
 
-CLI 默认装配 `/fork` 和 `/handoff`。TUI 续接时显示活动上下文历史。用 `--plain` 交互时，生成期间按一次 `Ctrl-C` 取消当前轮，随后可继续输入。 [会话命令装配](../../apps/cli/src/composition.ts#L189-L190) · [插件安装](../../apps/cli/src/composition.ts#L278-L284) · [CLI 交互](../../apps/cli/src/cli.ts)
+CLI 默认装配 `/fork` 和 `/handoff`。TUI 续接时显示活动上下文历史。用 `--plain` 交互时，生成期间按一次 `Ctrl-C` 取消当前轮，随后可继续输入。 [会话命令装配](../../apps/cli/src/composition.ts#L190-L191) · [插件安装](../../apps/cli/src/composition.ts#L279-L285) · [CLI 交互](../../apps/cli/src/cli.ts)
 
 - `/fork [分支名] [目标路径]` 由 `sessionBranchPlugin` 注册，复制当前已提交记录，生成带 `parentSessionId` 和 `forkAtCursor` 的新会话日志。直接调用 `forkSession` 可指定记录游标，只读源文件的完整记录，目标文件已存在时失败。
 - `/handoff [目标]` 由 `handoffPlugin` 注册，从会话日志整理目标、活跃上下文、待审批、工件引用和按角色计量。缺少目标时会显示「未记录」，交接命令本身无需请求模型。

@@ -72,7 +72,7 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285-L298) · [账本持久化接口](../../packages/models/src/budget.ts#L359-L372)
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L286-L305) · [账本持久化接口](../../packages/models/src/budget.ts#L359-L372)
 
 [packages/models/src/budget.ts](../../packages/models/src/budget.ts#L307-L337)
 

@@ -77,9 +77,9 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 检查净缩减，再提交新的历史投影
 
-压缩只选旧历史中可截断的区间，切点会保留完整工具批次。候选投影保留当前目标及受保护的补充消息，包括本次被拒请求刚消费的旧 run 补充原文。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色，其中历史、目标和补充里的图片只携带类型、MIME 类型和 Base64 长度。 [切点计算](../../packages/core/src/context-history.ts#L25-L36) · [补充保护](../../packages/core/src/context-history.ts#L3-L23) · [图片占位](../../packages/core/src/context.ts#L17-L20) · [构造压缩请求](../../packages/core/src/context.ts#L165-L188)
+压缩只选旧历史中可截断的区间，切点会保留完整工具批次。候选投影保留当前目标及受保护的补充消息，包括本次被拒请求刚消费的旧 run 补充原文。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色，其中历史、目标和补充里的图片只携带类型、MIME 类型和 Base64 长度。 [切点计算](../../packages/core/src/context-history.ts#L25-L36) · [补充保护](../../packages/core/src/context-history.ts#L3-L23) · [图片占位](../../packages/core/src/context.ts#L17-L20) · [构造压缩请求](../../packages/core/src/context.ts#L180-L196)
 
-[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L196-L212)
+[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L204-L220)
 
 ```ts
           const preservedUserMessages = supplements.filter(index => index < firstRetainedMessage);
@@ -105,7 +105,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 用 read_history 对照原话和原始工具输出
 
-投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。[摘要提示](../../packages/core/src/context-history.ts#L58-L70) · [回读工具](../../packages/core/src/context.ts#L219-L262)
+投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。[摘要提示](../../packages/core/src/context-history.ts#L58-L70) · [回读工具](../../packages/core/src/context.ts#L227-L270)
 
 例如摘要写了“旧测试有一条失败”，可以按原始消息下标回读那条 `toolResult` 并核对失败文本。原消息及其下标来自会话日志，项目当前文件可能已经变化。
 

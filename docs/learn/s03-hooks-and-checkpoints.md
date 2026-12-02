@@ -47,7 +47,7 @@ CLI 的 `--approval checkpoint` 启用 `approvalPresetPlugin`，插件名为 `pr
 
 到达这一分支时，执行器已完成参数验证，前置 Hook 返回了挂起决定。返回前，执行器等待循环提供的 `onSuspend` 回调，该回调追加 `checkpoint` 记录。
 
-[`packages/core/src/executor.ts`](../../packages/core/src/executor.ts#L106-L118)
+[`packages/core/src/executor.ts`](../../packages/core/src/executor.ts#L114-L126)
 
 ```ts
               } else if (decision.decision === "suspend") {
@@ -69,7 +69,7 @@ CLI 的 `--approval checkpoint` 启用 `approvalPresetPlugin`，插件名为 `pr
 
 ### 恢复时重新过现行 Hook
 
-执行器先核对批次位置、调用身份和原参数。下面这段只消费与当前 Hook 所有者、调用 ID 和策略哈希匹配的单次批准，后续的 Hook 仍会继续检查。 [核对原调用](../../packages/core/src/executor.ts#L44-L59)
+执行器先核对批次位置、调用身份和原参数。下面这段只消费与当前 Hook 所有者、调用 ID 和策略哈希匹配的单次批准，后续的 Hook 仍会继续检查。 [核对原调用](../../packages/core/src/executor.ts#L52-L67)
 
 [`packages/core/src/hooks.ts`](../../packages/core/src/hooks.ts#L89-L102)
 

@@ -45,7 +45,7 @@ Session 加载或提交记录时递归冻结记录。读取 `snapshot()` 或 `re
     browser / JSON             verl preprocessing
 ```
 
-1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L295-L310) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L128-L134)
+1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L295-L310) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L129-L135)
 2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对同角色的相邻请求求 UTF-8 共同前缀（避免穿插 `judge`、`compact` 等辅助请求冲散主循环前缀对照）。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L118-L131) · [字节差异](../../apps/inspect/src/analyzer.ts#L144-L163) · [同角色相邻请求对照](../../apps/inspect/src/analyzer.ts#L307-L310)
 3. **保留工具对应关系**。`export_trajectories` 基于会话日志为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。默认导出主轨迹，Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。 [ChatML 消息](../../bridges/python/session_log.py#L665-L691) · [训练轨迹组装与计量](../../bridges/python/session_log.py#L740-L792) · [辅助调用](../../bridges/python/session_log.py#L793-L808)
 

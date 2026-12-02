@@ -19,7 +19,7 @@ Pi 的常规终端入口把子代理和计划模式留给扩展。隔离可由�
 | 设置系统提示词 | 两者都提供 `--system-prompt` 与 `--append-system-prompt` | `--system-prompt`（兼容 `--system`）指定文本，`--append-system-prompt` 追加内容。它们在会话配置阶段组装静态前缀 |
 | 加载扩展和选择工具 | Pi 有 `-e/--extension`、`-t/--tools`、`--no-tools`。Claude Code 用 `--plugin-dir` 等入口，工具选择有自己的权限模型 | `-e/--extension`（兼容 `--plugin`）加载 JavaScript 模块，模块提供 Smelter `Plugin` 或插件工厂。`-t/--tools` 接逗号分隔名称，`--no-tools` 关闭工具 |
 
-Smelter CLI 的 `--max-requests` 限制单次运行的模型请求次数，含压缩。新会话默认关闭预设审批与记忆。`--approval` 的两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--memory` 接受 `off`、`read` 或 `project`。用 `--replace 'model-registry=./model.mjs#factory'` 替换内置模型插件，执行环境和执行器的替换目标分别为 `host-environment` 和 `executor`。 [CLI 帮助](../apps/cli/src/config.ts#L352-L365) · [CLI 替换目标](../apps/cli/src/composition.ts#L189-L208)
+Smelter CLI 的 `--max-requests` 限制单次运行的模型请求次数，含压缩。新会话默认关闭预设审批与记忆。`--approval` 的两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--memory` 接受 `off`、`read` 或 `project`。用 `--replace 'model-registry=./model.mjs#factory'` 替换内置模型插件，执行环境和执行器的替换目标分别为 `host-environment` 和 `executor`。 [CLI 帮助](../apps/cli/src/config.ts#L352-L365) · [CLI 替换目标](../apps/cli/src/composition.ts#L190-L209)
 
 TUI 续接时显示活动上下文历史。`--plain` 交互生成期间按一次 `Ctrl-C` 取消当前轮，随后可以继续输入。 [CLI 交互](../apps/cli/src/cli.ts) · [TUI 历史渲染](../apps/cli/src/tui.ts)
 

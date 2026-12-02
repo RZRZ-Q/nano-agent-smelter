@@ -50,7 +50,7 @@ ToolsToken --> validate --> ToolDefinition.execute(args, context)
 
 ### 一份执行环境合同
 
-同一工具通过 `ExecutionEnvironment` 解析路径、读写文件和启动进程。CLI 默认装配 `hostEnvironmentPlugin`，也可以用 `--replace host-environment=路径[#导出名]` 装入提供 `ExecutionEnvironmentToken` 的插件。 [CLI 装配与替换槽](../../apps/cli/src/composition.ts#L191-L208)
+同一工具通过 `ExecutionEnvironment` 解析路径、读写文件和启动进程。CLI 默认装配 `hostEnvironmentPlugin`，也可以用 `--replace host-environment=路径[#导出名]` 装入提供 `ExecutionEnvironmentToken` 的插件。 [CLI 装配与替换槽](../../apps/cli/src/composition.ts#L192-L209)
 
 [`packages/core/src/contracts.ts`](../../packages/core/src/contracts.ts#L161-L170)
 
@@ -67,7 +67,7 @@ export interface ExecutionEnvironment {
 }
 ```
 
-文件工具通过 `resolvePath` 确定目标，再用执行环境提供的接口读取或写入。若 `edit` 找到多处匹配，工具会把错误交回模型，可以缩小编辑片段再试。传入 `edits` 时，所有匹配与重叠检查都通过后才会写入。参见 [edit 的实现](../../packages/tools/src/tool-files.ts#L224-L260)。
+文件工具通过 `resolvePath` 确定目标，再用执行环境提供的接口读取或写入。若 `edit` 找到多处匹配，工具会把错误交回模型，可以缩小编辑片段再试。传入 `edits` 时，所有匹配与重叠检查都通过后才会写入。参见 [edit 的实现](../../packages/tools/src/tool-files.ts#L224-L261)。
 
 ### Bash 把命令和取消信号一起交给执行环境
 
@@ -92,9 +92,9 @@ export interface ExecutionEnvironment {
           };
 ```
 
-对 Worktree 来说，`spawn` 先核验工作目录与工件路径，再交给 Host，关闭时先终止运行中的进程，再移除工作树。这个顺序能避免活着的进程继续写入马上要被回收的目录。见 [Worktree 关闭流程](../../packs/sandbox-security/src/worktree-environment.ts#L247-L255)。
+对 Worktree 来说，`spawn` 先核验工作目录与工件路径，再交给 Host，关闭时先终止运行中的进程，再移除工作树。这个顺序能避免活着的进程继续写入马上要被回收的目录。见 [Worktree 关闭流程](../../packs/sandbox-security/src/worktree-environment.ts#L275-L283)。
 
-[`packs/sandbox-security/src/worktree-environment.ts`](../../packs/sandbox-security/src/worktree-environment.ts#L238-L246)
+[`packs/sandbox-security/src/worktree-environment.ts`](../../packs/sandbox-security/src/worktree-environment.ts#L266-L274)
 
 ```ts
       async spawn(spec, signal) {

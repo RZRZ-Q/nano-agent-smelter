@@ -46,10 +46,10 @@
 
 - **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程，只继承 `PATH`、`HOME` 等白名单中的基础环境变量。服务配置的 `env` 可显式补充或覆盖变量。宿主的 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等凭据默认不传入子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 环境白名单](../../packs/ecosystem/src/mcp-client.ts#L68-L72) · [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L144-L153) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L214-L261) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L324-L367) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L272-L316) · [握手](../../packs/ecosystem/src/mcp-client.ts#L419-L434)
 - **发现**。`eager` 启动时枚举并注册工具，默认按非只读登记，仅在宿主显式配置 `readOnlyTools` 或 `trustReadOnlyAnnotations` 时赋予只读豁免。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L624-L656) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L674-L685)
-- **派发**。延迟模式通过 `resolveHookTarget` 把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`，由执行器统一完成目标级前置策略审查、审批挂起与恢复、以及后置审计，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标委派](../../packs/ecosystem/src/mcp-client.ts#L657-L669) · [执行器目标级钩子](../../packages/core/src/executor.ts#L120-L157) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L483-L496)
-- **来源**。CaMeL 在宿主的 `CapabilityLedger` 中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类](../../packs/sandbox-security/src/camel.ts#L169-L180)
+- **派发**。延迟模式通过 `resolveHookTarget` 把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`，由执行器统一完成目标级前置策略审查、审批挂起与恢复、以及后置审计，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标委派](../../packs/ecosystem/src/mcp-client.ts#L657-L669) · [执行器目标级钩子](../../packages/core/src/executor.ts#L128-L165) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L483-L496)
+- **来源**。CaMeL 在宿主的 `CapabilityLedger` 中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类](../../packs/sandbox-security/src/camel.ts#L170-L181)
 
-`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L603-L613) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L241-L244)
+`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L603-L613) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L243-L246)
 
 ## 源码拆解
 
@@ -100,9 +100,9 @@ export function mergeLabels(labels: readonly SourceLabel[]): SourceLabel {
 }
 ```
 
-参数扫描识别嵌套在结构里的 `valueRef` 和字符串中的 `camel:…` 引用。受保护工具始终通过 `CapabilityLedger` 审查这些引用，跨 run 使用旧引用也沿用该值的汇点限制。单模型把外部结果改写成不含引用的普通文本时，默认配置不会因这段文本的来源拦截调用。 [引用扫描与默认选项](../../packs/sandbox-security/src/camel.ts#L112-L146) · [汇点审查](../../packs/sandbox-security/src/camel.ts#L241-L271)
+参数扫描识别嵌套在结构里的 `valueRef` 和字符串中的 `camel:…` 引用。受保护工具始终通过 `CapabilityLedger` 审查这些引用，跨 run 使用旧引用也沿用该值的汇点限制。单模型把外部结果改写成不含引用的普通文本时，默认配置不会因这段文本的来源拦截调用。 [引用扫描与默认选项](../../packs/sandbox-security/src/camel.ts#L112-L146) · [汇点审查](../../packs/sandbox-security/src/camel.ts#L244-L273)
 
-`propagateControlFlow: true` 在会话内累积控制流污点，参数未携带引用的受保护调用也会被审查。后续 run 仍可能看到旧结果或摘要，可配合 `onViolation: "checkpoint"` 逐次审批。`propagateControlFlow: "run"` 将传播范围限定为同一 `runId`，适合由调用方保证跨轮隔离的场景。显式值引用在两种模式下都受汇点约束。检查结果可从会话日志的 `camel-intent`、`camel-denied` 和 `camel-receipt` 核对。 [记录污点](../../packs/sandbox-security/src/camel.ts#L182-L189) · [决策与回执](../../packs/sandbox-security/src/camel.ts#L253-L300) · [按 run 测试](../../packs/sandbox-security/test/camel.test.mjs#L157-L183) · [会话级传播与恢复审批测试](../../packs/sandbox-security/test/camel.test.mjs#L185-L228)
+`propagateControlFlow: true` 在会话内累积控制流污点，参数未携带引用的受保护调用也会被审查。后续 run 仍可能看到旧结果或摘要，可配合 `onViolation: "checkpoint"` 逐次审批。`propagateControlFlow: "run"` 将传播范围限定为同一 `runId`，适合由调用方保证跨轮隔离的场景。显式值引用在两种模式下都受汇点约束。检查结果可从会话日志的 `camel-intent`、`camel-denied` 和 `camel-receipt` 核对。 [记录污点](../../packs/sandbox-security/src/camel.ts#L183-L190) · [决策与回执](../../packs/sandbox-security/src/camel.ts#L254-L301) · [按 run 测试](../../packs/sandbox-security/test/camel.test.mjs#L157-L183) · [会话级传播与恢复审批测试](../../packs/sandbox-security/test/camel.test.mjs#L185-L228)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 
