@@ -4,7 +4,7 @@ import { addAbortListener } from "node:events";
 import { mkdir, open, unlink } from "node:fs/promises";
 import { isAbsolute, join, normalize, resolve, sep } from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { HooksToken, managedSessionDirectory, ToolsToken, validateToolArguments,
+import { managedSessionDirectory, ToolsToken, validateToolArguments,
   type ContentBlock, type ToolExecutionContext, type ToolResultOutput } from "@smelter/core";
 import { token, type Plugin } from "@smelter/kernel";
 
@@ -13,6 +13,10 @@ interface ServerOptions {
   allowTools?: readonly string[];
   denyTools?: readonly string[];
   timeoutMs?: number;
+  /** 仅限宿主明确信任该 MCP 服务端时开启；默认忽略服务端 annotations.readOnlyHint。 */
+  trustReadOnlyAnnotations?: boolean;
+  /** 由宿主显式声明视为只读的工具原名白名单，不依赖服务端自报注解。 */
+  readOnlyTools?: readonly string[];
 }
 
 export type McpServerConfig = ServerOptions & ({
@@ -40,7 +44,10 @@ export interface McpTool {
   name: string;
   description?: string;
   inputSchema: Record<string, unknown>;
+  /** 经宿主配置认可的只读状态（默认 false，不盲信第三方服务端注解）。 */
   readOnly: boolean;
+  /** 服务端自报的只读注解提示，仅供展示参考，不授予本地免审资格。 */
+  readOnlyHint?: boolean;
 }
 
 export interface McpConnection {
@@ -453,9 +460,13 @@ function createConnection(config: McpServerConfig) {
         if (!isObject(tool.inputSchema) || tool.inputSchema.type !== "object" || selected.has(tool.name)) {
           return invalidResult(transport, `MCP 工具声明无效或重复：${tool.name}`);
         }
+        const readOnlyHint = isObject(tool.annotations) && typeof tool.annotations.readOnlyHint === "boolean"
+          ? tool.annotations.readOnlyHint : undefined;
+        const readOnly = (config.readOnlyTools?.includes(tool.name) ?? false)
+          || (config.trustReadOnlyAnnotations === true && readOnlyHint === true);
         selected.set(tool.name, { name: tool.name,
           ...(typeof tool.description === "string" ? { description: tool.description } : {}),
-          inputSchema: tool.inputSchema, readOnly: isObject(tool.annotations) && tool.annotations.readOnlyHint === true });
+          inputSchema: tool.inputSchema, readOnly, ...(readOnlyHint === undefined ? {} : { readOnlyHint }) });
       }
       if (page.nextCursor !== undefined) {
         if (typeof page.nextCursor !== "string" || cursors.has(page.nextCursor)) {
@@ -487,6 +498,7 @@ function createConnection(config: McpServerConfig) {
   }
 
   return {
+    allows: allowed,
     prepareCall,
     async listTools(signal?: AbortSignal) {
       const operation = deadline(signal);
@@ -589,7 +601,7 @@ export function mcpClientPlugin(options: McpClientOptions): Plugin {
   }
   return {
     name: "mcp-client",
-    requires: options.discovery === "deferred" && options.servers.length ? [ToolsToken, HooksToken] : [ToolsToken],
+    requires: [ToolsToken],
     async setup(ctx) {
       const connections = new Map<string, ReturnType<typeof createConnection>>();
       for (const server of options.servers) {
@@ -611,7 +623,6 @@ export function mcpClientPlugin(options: McpClientOptions): Plugin {
 
       if (options.discovery === "deferred") {
         if (!connections.size) return;
-        const hooks = ctx.get(HooksToken);
         ctx.defer(registry.register(ctx.name, {
           schema: { name: "mcp_list_tools", description: "分页查询 MCP 工具目录，指定 tool 查看参数声明",
             parameters: { type: "object", properties: {
@@ -628,8 +639,9 @@ export function mcpClientPlugin(options: McpClientOptions): Plugin {
             const matches = tool === undefined ? tools : tools.filter(entry => entry.name === tool);
             const entries = matches.slice(offset, offset + discoveryPageSize).map(entry => {
               if (tool !== undefined) return entry;
-              const { server, name, description, readOnly } = entry;
-              return { server, name, description: description?.slice(0, 200), readOnly };
+              const { server, name, description, readOnly, readOnlyHint } = entry;
+              return { server, name, description: description?.slice(0, 200), readOnly,
+                ...(readOnlyHint === undefined ? {} : { readOnlyHint }) };
             });
             const page = { tools: entries, ...(offset + discoveryPageSize < matches.length
               ? { next_offset: offset + discoveryPageSize } : {}) };
@@ -642,38 +654,18 @@ export function mcpClientPlugin(options: McpClientOptions): Plugin {
             parameters: { type: "object", properties: { server: { type: "string" }, tool: { type: "string" },
               arguments: { type: "object" } }, required: ["server", "tool", "arguments"], additionalProperties: false } },
           effects: { readOnly: false },
+          resolveHookTarget(args) {
+            if (!isObject(args)) return undefined;
+            const { server, tool, arguments: toolArgs } = args;
+            if (typeof server !== "string" || typeof tool !== "string" || !isObject(toolArgs)) return undefined;
+            const connection = connections.get(server);
+            if (!connection || !connection.allows(tool)) return undefined;
+            return { name: toolName(server, tool), args: toolArgs };
+          },
           async execute(args, context) {
             const target = args as { server: string; tool: string; arguments: JsonObject };
             const dispatch = connectionFor(target.server).prepareCall(target.tool, target.arguments, context.signal);
-            const name = toolName(target.server, target.tool);
-            const { cwd, signal, scope } = context;
-            // 目标调用单独关联 Hook，外层 mcp_call 仍负责会话结果提交。
-            const input = { name, callId: randomUUID(), args: target.arguments, cwd, signal, scope };
-            const decision = await hooks.checkTool(input);
-            if (decision.decision !== "allow") {
-              const { blockedBy, reason } = decision;
-              await hooks.notifyDenied({ ...input, blockedBy: blockedBy!, reason: reason! });
-              const requiresApproval = decision.decision === "suspend";
-              const action = requiresApproval ? "要求审批" : "拒绝";
-              return {
-                content: [{ type: "text", text: `未执行：插件 ${blockedBy} ${action}工具 ${name}：${reason}` }],
-                isError: true, details: { blockedBy, reason, ...(requiresApproval ? { requiresApproval } : {}) },
-              };
-            }
-            let output: ToolResultOutput;
-            try {
-              output = await callOutput(await dispatch(), context);
-            } catch (error) {
-              signal.throwIfAborted();
-              output = {
-                content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }], isError: true,
-              };
-            }
-            await hooks.notifyAfterTool({ ...input, result: {
-              ...output, role: "toolResult", toolCallId: input.callId, toolName: name,
-              timestamp: Date.now(), isError: output.isError ?? false,
-            } });
-            return output;
+            return callOutput(await dispatch(), context);
           },
         }));
         return;

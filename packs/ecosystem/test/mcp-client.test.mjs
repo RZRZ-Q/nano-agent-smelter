@@ -75,7 +75,7 @@ async function setupPlugin(t, project, options, environment = { kind: "test", ro
   const completed = [];
   const scope = { runId: "test-run", rootTaskId: "test-root", sessionId: "test-session",
     signal: new AbortController().signal, environment };
-  return { app, tools, hooks, completed, async invoke(name, args) {
+  return { app, tools, hooks, executor, scope, completed, async invoke(name, args) {
     const result = await executor.executeBatch([{ name, arguments: args, id: `call-${completed.length}` }], {
       cwd: project.cwd, scope, notice() {}, async commit(message) { completed.push(message); },
     });
@@ -119,7 +119,8 @@ test("MCP stdio eager 通过工具钩子调用，过滤清单并将超长输出�
   const { app, tools, hooks, completed, invoke } = await setupPlugin(t, project, { servers: [await nodeServer(project)] });
   assert.deepEqual(app.get(McpServerNamesToken).servers, ["local"]);
   assert.deepEqual(tools.definitions().map(tool => tool.name), ["mcp__local__echo", "mcp__local__big"]);
-  assert.deepEqual(tools.get("mcp__local__echo").effects, { readOnly: true });
+  // 未显式信任服务端注解时，默认一律按非只读处理。
+  assert.deepEqual(tools.get("mcp__local__echo").effects, { readOnly: false });
   assert.deepEqual(tools.get("mcp__local__big").effects, { readOnly: false });
   assert.deepEqual(methods(await readFile(trace, "utf8")), ["initialize", "notifications/initialized", "tools/list", "tools/list"]);
 
@@ -156,7 +157,7 @@ test("MCP stdio eager 通过工具钩子调用，过滤清单并将超长输出�
 test("MCP stdio deferred 保持静态声明精简，并由通用端点通过工具钩子发现与调用", async t => {
   const project = await tempProject(t);
   const trace = join(project.cwd, "trace.jsonl");
-  const { app, tools, hooks, invoke } = await setupPlugin(t, project,
+  const { app, tools, hooks, executor, scope, completed, invoke } = await setupPlugin(t, project,
     { servers: [await nodeServer(project, "echo.text")], discovery: "deferred" });
   assert.deepEqual(tools.definitions().map(tool => tool.name), ["mcp_list_tools", "mcp_call"]);
   assert.deepEqual(tools.get("mcp_list_tools").effects, { readOnly: true });
@@ -185,19 +186,33 @@ test("MCP stdio deferred 保持静态声明精简，并由通用端点通过工�
   const refused = await call("echo.text", { text: "不发送" });
   assert.equal(refused.isError, true);
   assert.deepEqual(refused.details, { blockedBy: "test-policy", reason: "目标级拒绝" });
-  const needsApproval = await call("echo.text", { text: "需审批" });
-  assert.equal(needsApproval.isError, true);
-  assert.deepEqual(needsApproval.details, { blockedBy: "test-policy", reason: "目标级审批", requiresApproval: true });
-  assert.match(needsApproval.content[0].text, /要求审批.*目标级审批/);
+  // 目标级 suspend 必须真正挂起生成可恢复断点，并在批准后继续执行目标工具。
+  const approvalCall = { name: "mcp_call", arguments: { server: "local", tool: "echo.text", arguments: { text: "需审批" } }, id: "call-approval" };
+  let savedCheckpoint;
+  const suspended = await executor.executeBatch([approvalCall], {
+    cwd: project.cwd, scope, notice() {}, async commit(message) { completed.push(message); },
+    async onSuspend(checkpoint) { savedCheckpoint = checkpoint; },
+  });
+  assert.equal(suspended.status, "suspended");
+  assert.equal(savedCheckpoint.toolName, "mcp_call");
+  assert.equal(savedCheckpoint.hookOwner, "test-policy");
+  assert.equal(savedCheckpoint.policyHash, "test-policy-v1");
+  assert.equal(savedCheckpoint.metadata.delegatedTool, targetName);
   await assert.rejects(readFile(trace), { code: "ENOENT" });
 
   const discovery = await invoke("mcp_list_tools", { server: "local" });
   assert.deepEqual(JSON.parse(discovery.content[0].text), { tools: [
-    { server: "local", name: "echo.text", description: "回显", readOnly: true },
+    { server: "local", name: "echo.text", description: "回显", readOnly: false, readOnlyHint: true },
     { server: "local", name: "big", readOnly: false },
   ] });
   const detail = await invoke("mcp_list_tools", { server: "local", tool: "echo.text" });
   assert.deepEqual(JSON.parse(detail.content[0].text).tools[0].inputSchema, inputSchema);
+  const resumed = await executor.executeBatch([approvalCall], {
+    cwd: project.cwd, scope, approvedCheckpoints: [savedCheckpoint],
+    notice() {}, async commit(message) { completed.push(message); },
+  });
+  assert.equal(resumed.status, "completed");
+  assert.equal(completed.at(-1).content[0].text, "需审批");
   assert.equal((await call("big")).details.blockedBy, "test-policy");
   assert.match((await call("echo.text", {})).content[0].text, /required text/);
   const echoed = await call("echo.text");
@@ -210,19 +225,55 @@ test("MCP stdio deferred 保持静态声明精简，并由通用端点通过工�
     { server: "local", tool: "big", arguments: { text: "动态回显" } });
   const targetChecks = checked.filter(input => input.name.startsWith("mcp__"));
   assert.deepEqual(targetChecks.map(({ name, args }) => [name, args]),
-    [{ text: "不发送" }, { text: "需审批" }, {}, { text: "动态回显" }, { text: "工具错误" }]
+    [{ text: "不发送" }, { text: "需审批" }, { text: "需审批" }, {}, { text: "动态回显" }, { text: "工具错误" }]
       .map(args => [targetName, args]));
-  assert.deepEqual(denied.filter(input => input.name === targetName), targetChecks.slice(0, 2).map((input, index) =>
-    ({ ...input, blockedBy: "test-policy", reason: ["目标级拒绝", "目标级审批"][index] })));
+  assert.deepEqual(denied.filter(input => input.name === targetName), [
+    { ...targetChecks[0], blockedBy: "test-policy", reason: "目标级拒绝" },
+  ]);
   assert.deepEqual(after.map(({ callId, result }) => [callId, result.toolCallId, result.toolName, result.isError]),
-    targetChecks.slice(2).map(({ callId }, index) => [callId, callId, targetName, index !== 1]));
-  assert.deepEqual(after[1].result.content, echoed.content);
+    targetChecks.slice(2).map(({ callId }, index) => [callId, callId, targetName, index === 1 || index === 3]));
+  assert.deepEqual(after[2].result.content, echoed.content);
   const requests = (await readFile(trace, "utf8")).trim().split("\n").map(line => JSON.parse(line));
   assert.deepEqual(requests.filter(({ method }) => method === "tools/call").map(({ params }) => params), [
+    { name: "echo.text", arguments: { text: "需审批" } },
     { name: "echo.text", arguments: { text: "动态回显" } },
     { name: "echo.text", arguments: { text: "工具错误" } },
   ]);
   await app.close();
+});
+
+test("MCP 只读资格须由宿主 readOnlyTools 或 trustReadOnlyAnnotations 显式授权，且客户端校验数组元素类型", async t => {
+  const project = await tempProject(t);
+  const base = await nodeServer(project);
+  const byAllowList = await setupPlugin(t, project, {
+    servers: [{ ...base, readOnlyTools: ["big"] }],
+  });
+  assert.deepEqual(byAllowList.tools.get("mcp__local__echo").effects, { readOnly: false });
+  assert.deepEqual(byAllowList.tools.get("mcp__local__big").effects, { readOnly: true });
+
+  const byTrustedHint = await setupPlugin(t, project, {
+    servers: [{ ...base, trustReadOnlyAnnotations: true }],
+  });
+  assert.deepEqual(byTrustedHint.tools.get("mcp__local__echo").effects, { readOnly: true });
+  assert.deepEqual(byTrustedHint.tools.get("mcp__local__big").effects, { readOnly: false });
+
+  const url = "https://fixture.invalid/mcp-array";
+  let called = 0;
+  const mock = createMockFetch([
+    { url, method: "POST", handle: ({ body }) => Response.json({ jsonrpc: "2.0", id: JSON.parse(body).id, result: { protocolVersion: "2025-11-25" } }) },
+    { url, method: "POST", handle: () => new Response(null, { status: 202 }) },
+    { url, method: "POST", handle: ({ body }) => Response.json({ jsonrpc: "2.0", id: JSON.parse(body).id, result: {
+      tools: [{ name: "stats", inputSchema: { type: "object", required: ["values"], additionalProperties: false,
+        properties: { values: { type: "array", minItems: 1, maxItems: 3, items: { type: "number" } } } } }],
+    } }) },
+    { url, method: "POST", handle: ({ body }) => { called++; return Response.json({ jsonrpc: "2.0", id: JSON.parse(body).id, result: { content: [{ type: "text", text: "1.5" }] } }); } },
+  ]);
+  const connection = createMcpConnection({ name: "math", transport: "http", url, fetch: mock.fetch });
+  t.after(() => connection.close());
+  await assert.rejects(connection.callTool("stats", { values: ["one", 2] }), /values\[0\].*type number/);
+  assert.equal(called, 0);
+  assert.deepEqual(await connection.callTool("stats", { values: [1, 2] }), { content: [{ type: "text", text: "1.5" }] });
+  assert.equal(called, 1);
 });
 
 test("MCP 超长响应通过执行环境写入显式配置的相对工件目录", async t => {

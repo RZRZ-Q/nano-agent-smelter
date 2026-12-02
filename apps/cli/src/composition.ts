@@ -2,7 +2,7 @@ import { realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
-  CommandsToken, LoopToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
+  CommandsToken, ContextToken, LoopToken, ModelToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
   hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog,
   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
@@ -283,9 +283,21 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     install(plugin.name, () => plugin);
   }
   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
+  const beforeModel: typeof external = [];
+  const afterModel: typeof external = [];
+  const afterContext: typeof external = [];
+  const afterLoop: typeof external = [];
+  for (const entry of external) {
+    if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+    else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
+    else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+    else beforeModel.push(entry);
+  }
+  for (const { plugin, source } of beforeModel) add(plugin, source);
   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+  for (const { plugin, source } of afterModel) add(plugin, source);
   install("context", () => contextPlugin(activeLimits));
-  for (const { plugin, source } of external) if (!plugin.requires.includes(LoopToken)) add(plugin, source);
+  for (const { plugin, source } of afterContext) add(plugin, source);
   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
   if (toolNames !== undefined) add({
     name: "cli-tool-filter", requires: [ToolsToken],
@@ -303,7 +315,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
       endpointHash,
     },
   }, { ...activeLimits, bindBudgetLedger }));
-  for (const { plugin, source } of external) if (plugin.requires.includes(LoopToken)) add(plugin, source);
+  for (const { plugin, source } of afterLoop) add(plugin, source);
   const app = await boot(plugins, { signal });
   booted = true;
   return app;

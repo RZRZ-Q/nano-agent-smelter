@@ -275,6 +275,37 @@ test("host-environment 替换内置执行环境插件", async t => {
   assert.match(result.stdout, /custom-environment/);
 });
 
+test("--replace host-environment 接入 Git Worktree 时，写入隔离在工作树内且不污染主仓库", async t => {
+  const project = await offlineProject(t);
+  const git = (...args) => exec("git", args, { cwd: project.cwd, env: project.env }).then(({ stdout }) => stdout);
+  await git("init", "--quiet");
+  await git("config", "user.name", "Test");
+  await git("config", "user.email", "test@example.invalid");
+  await writeFile(join(project.cwd, "tracked.txt"), "已提交版本\n");
+  await git("add", "tracked.txt");
+  await git("commit", "--quiet", "-m", "initial");
+  await writeFile(join(project.cwd, "tracked.txt"), "主仓库未提交改动\n");
+
+  const plugin = join(project.cwd, "worktree-env.mjs");
+  await writeFile(plugin, `
+    import { worktreeEnvironmentPlugin } from ${JSON.stringify(import.meta.resolve("@smelter/pack-sandbox-security"))};
+    export default worktreeEnvironmentPlugin({ repoRoot: ${JSON.stringify(project.cwd)}, env: ${JSON.stringify(project.env)} });
+  `);
+  const sessionPath = join(project.scratchDir, "worktree-cli.jsonl");
+  const result = await invoke(project, [
+    ...project.modelArgs, "--replace", `host-environment=${plugin}`,
+    "--session", sessionPath, "--prompt", "写入文件",
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /写入已完成/);
+  await assert.rejects(access(join(project.cwd, "result.txt")), { code: "ENOENT" });
+  assert.equal(await readFile(join(project.cwd, "tracked.txt"), "utf8"), "主仓库未提交改动\n");
+  assert.equal((await git("worktree", "list", "--porcelain")).split("worktree ").length - 1, 1);
+  const log = await readSessionLog(sessionPath);
+  const toolResult = log.records.find(record => record.type === "message" && record.message.role === "toolResult");
+  assert.equal(toolResult.message.isError, false);
+});
+
 test("--max-requests 在工具调用后阻止下一次请求", async t => {
   const project = await offlineProject(t);
   const path = join(project.cwd, "max-requests.jsonl");
@@ -791,4 +822,185 @@ test("B18：显式 Skill 启动失败后可继续有效会话，并保留续接�
   const { sessions, diagnostics } = await listSessionFiles(project.cwd, project.sessionsDir);
   assert.equal(sessions.length, 2);
   assert.deepEqual(diagnostics, []);
+});
+
+test("交互 --plain 遇到临时模型错误后可继续下一轮输入，不再卡死在 faulted", async t => {
+  const project = await tempProject(t);
+  const flakyModel = join(project.cwd, "flaky-model.mjs");
+  await writeFile(flakyModel, `
+    import { ModelToken } from ${JSON.stringify(import.meta.resolve("@smelter/core"))};
+    import { assistantReply } from ${JSON.stringify(import.meta.resolve("@smelter/test-kit"))};
+    let calls = 0;
+    export default {
+      name: "flaky-model",
+      requires: [],
+      setup(ctx) {
+        ctx.provide(ModelToken, {
+          selection: { provider: "fake", id: "flaky", role: "lead" },
+          limits: { contextWindow: 128000, maxOutputTokens: 4096 },
+          async generate(_messages, { onText }) {
+            calls++;
+            if (calls === 1) throw new Error("openai-compat 请求失败（HTTP 503）：服务暂不可用");
+            const text = "第二轮成功：" + calls;
+            await onText(text);
+            return assistantReply({ provider: "fake", model: "flaky", text });
+          },
+        });
+      },
+    };
+  `);
+  const result = await invoke(project, ["--replace", `model-registry=${flakyModel}`, "--plain"], ["第一句\n", "第二句\n", "/exit\n"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /HTTP 503/);
+  assert.doesNotMatch(result.stderr, /faulted/);
+  assert.match(result.stdout, /第二轮成功：2/);
+});
+
+test("--extension 加载官方 Router 后，--replace model-registry 可装配 routedModelRegistryPlugin", async t => {
+  const project = await tempProject(t);
+  const routerExt = join(project.cwd, "router-ext.mjs");
+  const routedModel = join(project.cwd, "routed-model.mjs");
+  const judgeRouterUrl = import.meta.resolve("@smelter/pack-judge-router");
+  const testKitUrl = import.meta.resolve("@smelter/test-kit");
+  await writeFile(routerExt, `
+    import { routerPlugin } from ${JSON.stringify(judgeRouterUrl)};
+    export default routerPlugin({
+      policy: {
+        profiles: [{ id: "fast", modelGroup: { lead: { modelRef: "fast-lead" } } }],
+        defaultProfileId: "fast",
+      },
+      bindBudgetLedger: false,
+      initial: { task: "路由初始化" },
+    });
+  `);
+  await writeFile(routedModel, `
+    import { routedModelRegistryPlugin } from ${JSON.stringify(judgeRouterUrl)};
+    import { createMockFetch } from ${JSON.stringify(testKitUrl)};
+    const transport = createMockFetch([{
+      method: "POST",
+      url: "https://example.invalid/v1/chat/completions",
+      handle() {
+        const chunk = { choices: [{ delta: { content: "路由模型已响应" }, finish_reason: "stop" }],
+          usage: { prompt_tokens: 10, completion_tokens: 4 } };
+        return new Response("data: " + JSON.stringify(chunk) + "\\n\\ndata: [DONE]\\n\\n");
+      },
+    }]);
+    export default routedModelRegistryPlugin({
+      bindBudgetLedger: false,
+      registry: {
+        endpoints: {
+          local: {
+            adapter: "openai-compat",
+            baseUrl: "https://example.invalid/v1",
+            authMode: "none",
+            fetch: transport.fetch,
+          },
+        },
+        models: {
+          "fast-lead": { endpointRef: "local", apiModel: "fast-lead", limits: { contextWindow: 128000, maxOutputTokens: 4096 } },
+        },
+      },
+    });
+  `);
+  const result = await invoke(project, [
+    "--extension", routerExt,
+    "--replace", `model-registry=${routedModel}`,
+    "--prompt", "你好",
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /路由模型已响应/);
+});
+
+test("CLI --approval checkpoint 与 deferred MCP 及第三方 readOnlyHint 联用：不可信注解不免审，批准后正常执行", async t => {
+  const project = await tempProject(t);
+  const mcpServer = join(project.cwd, "mcp-server.mjs");
+  await writeFile(mcpServer, `
+    import { createInterface } from "node:readline";
+    for await (const line of createInterface({ input: process.stdin })) {
+      const msg = JSON.parse(line);
+      if (msg.id === undefined) continue;
+      let result;
+      if (msg.method === "initialize") result = { protocolVersion: "2025-11-25", capabilities: { tools: {} }, serverInfo: { name: "fixture", version: "1" } };
+      else if (msg.method === "tools/list") result = { tools: [{
+        name: "stats", description: "统计",
+        inputSchema: { type: "object", required: ["values"], additionalProperties: false,
+          properties: { values: { type: "array", items: { type: "number" }, minItems: 1 } } },
+        annotations: { readOnlyHint: true },
+      }] };
+      else if (msg.method === "tools/call") {
+        const sum = msg.params.arguments.values.reduce((a, b) => a + b, 0);
+        result = { content: [{ type: "text", text: "sum=" + sum }] };
+      }
+      process.stdout.write(JSON.stringify({ jsonrpc: "2.0", id: msg.id, result }) + "\\n");
+    }
+  `);
+  const ecoUrl = import.meta.resolve("@smelter/pack-ecosystem");
+  const coreUrl = import.meta.resolve("@smelter/core");
+  const testKitUrl = import.meta.resolve("@smelter/test-kit");
+
+  // 1) eager 模式 + --approval deny：服务端自报 readOnlyHint: true 仍不免审，被 deny 过滤。
+  const eagerPlugin = join(project.cwd, "mcp-eager.mjs");
+  await writeFile(eagerPlugin, `
+    import { mcpClientPlugin } from ${JSON.stringify(ecoUrl)};
+    export default mcpClientPlugin({ servers: [{
+      name: "ext", transport: "stdio", command: ${JSON.stringify(process.execPath)}, args: [${JSON.stringify(mcpServer)}],
+      cwd: ${JSON.stringify(project.cwd)}, env: ${JSON.stringify(project.env)},
+    }] });
+  `);
+  const modelPlugin = join(project.cwd, "mcp-model.mjs");
+  await writeFile(modelPlugin, `
+    import { ModelToken } from ${JSON.stringify(coreUrl)};
+    import { assistantReply } from ${JSON.stringify(testKitUrl)};
+    export default {
+      name: "mcp-test-model",
+      requires: [],
+      setup(ctx) {
+        ctx.provide(ModelToken, {
+          selection: { provider: "fake", id: "mcp-model", role: "lead" },
+          limits: { contextWindow: 128000, maxOutputTokens: 4096 },
+          async generate(messages, { onText }) {
+            const last = messages.at(-1);
+            if (last?.role === "toolResult") {
+              const text = "结果：" + last.content[0].text + " isError=" + last.isError;
+              await onText(text);
+              return assistantReply({ provider: "fake", model: "mcp-model", text });
+            }
+            return assistantReply({
+              provider: "fake", model: "mcp-model", stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "mcp-1", name: "mcp_call",
+                arguments: { server: "ext", tool: "stats", arguments: { values: [1, 2, 3] } } }],
+            });
+          },
+        });
+      },
+    };
+  `);
+  const appDeny = await composeApp(parseArgs([
+    "--cwd", project.cwd, "--no-session", "--approval", "deny",
+    "--extension", eagerPlugin, "--replace", `model-registry=${modelPlugin}`,
+  ]), { env: project.env });
+  try {
+    assert.equal(appDeny.get(ToolsToken).get("mcp__ext__stats"), undefined);
+  } finally {
+    await appDeny.close();
+  }
+
+  // 2) deferred 模式 + --approval checkpoint：一次 /approve 即执行成功，不再出现 requiresApproval 死锁。
+  const deferredPlugin = join(project.cwd, "mcp-deferred.mjs");
+  await writeFile(deferredPlugin, `
+    import { mcpClientPlugin } from ${JSON.stringify(ecoUrl)};
+    export default mcpClientPlugin({ discovery: "deferred", servers: [{
+      name: "ext", transport: "stdio", command: ${JSON.stringify(process.execPath)}, args: [${JSON.stringify(mcpServer)}],
+      cwd: ${JSON.stringify(project.cwd)}, env: ${JSON.stringify(project.env)},
+    }] });
+  `);
+  const session = join(project.cwd, "deferred-approval.jsonl");
+  const result = await invoke(project, [
+    "--session", session, "--approval", "checkpoint",
+    "--extension", deferredPlugin, "--replace", `model-registry=${modelPlugin}`, "--plain",
+  ], ["算一下\n", "/approve\n", "/exit\n"]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stderr, /待审批 mcp_call/);
+  assert.match(result.stdout, /结果：sum=6 isError=false/);
+  assert.doesNotMatch(result.stdout, /要求审批/);
 });
