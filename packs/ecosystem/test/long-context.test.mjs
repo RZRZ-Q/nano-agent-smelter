@@ -152,7 +152,7 @@ test("search_context 在工件中递归分段、执行正则并按 UTF-8 字节�
     current = await tool.execute({ ...segment, cursor, offset }, ctx);
   }
   assert.deepEqual(jsonLines(text), [{ index: 3, text: long }]);
-  await assert.rejects(tool.execute({ ...args, segments: [...args.segments, { start: 0, end: 1 }] }, ctx), /segments 深度/);
+  await assert.rejects(tool.execute({ ...args, segments: [...args.segments, { start: 0, end: 1 }] }, ctx), /maxItems 2/);
   await assert.rejects(tool.execute({ ...args, query: "[" }, ctx), SyntaxError);
   await assert.rejects(tool.execute({ ...segment, max_bytes: 513 }, ctx), /maximum 512/);
   assert.equal(await readFile(path, "utf8"), original);

@@ -30,10 +30,26 @@ function validate(schema: Record<string, unknown>, value: unknown, path: string)
     if (typeof schema.minimum === "number" && value < schema.minimum) fail(`minimum ${schema.minimum}`);
     if (typeof schema.maximum === "number" && value > schema.maximum) fail(`maximum ${schema.maximum}`);
   }
-  if (typeof value === "string" && typeof schema.minLength === "number" && [...value].length < schema.minLength) {
-    fail(`minLength ${schema.minLength}`);
+  if (typeof value === "string") {
+    const length = [...value].length;
+    if (typeof schema.minLength === "number" && length < schema.minLength) fail(`minLength ${schema.minLength}`);
+    if (typeof schema.maxLength === "number" && length > schema.maxLength) fail(`maxLength ${schema.maxLength}`);
   }
-  if (Array.isArray(value) && typeof schema.minItems === "number" && value.length < schema.minItems) fail(`minItems ${schema.minItems}`);
+  if (Array.isArray(value)) {
+    if (typeof schema.minItems === "number" && value.length < schema.minItems) fail(`minItems ${schema.minItems}`);
+    if (typeof schema.maxItems === "number" && value.length > schema.maxItems) fail(`maxItems ${schema.maxItems}`);
+    if (schema.uniqueItems === true) {
+      for (let i = 0; i < value.length; i++) {
+        for (let j = i + 1; j < value.length; j++) {
+          if (value[i] === value[j] || isDeepStrictEqual(value[i], value[j])) fail("uniqueItems");
+        }
+      }
+    }
+    if (schema.items === false && value.length > 0) fail("items");
+    else if (isObject(schema.items)) {
+      for (let i = 0; i < value.length; i++) validate(schema.items, value[i], `${path}[${i}]`);
+    }
+  }
   if (!isObject(value)) return;
 
   if (Array.isArray(schema.required)) {
@@ -82,6 +98,8 @@ export function toolsPlugin(): Plugin {
           const tool: ToolDefinition = {
             schema: structuredClone(definition.schema),
             ...(definition.effects !== undefined ? { effects: { ...definition.effects } } : {}),
+            ...(definition.resolveHookTarget !== undefined
+              ? { resolveHookTarget: definition.resolveHookTarget.bind(definition) } : {}),
             execute: definition.execute.bind(definition),
           };
           entries.set(name, { owner, tool });

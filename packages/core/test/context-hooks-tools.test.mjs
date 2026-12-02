@@ -217,14 +217,37 @@ test("不净缩减的摘要响应不会改变已提交历史或投影", async t 
   assert.equal(session.latestCompaction(), undefined);
 });
 
+test("尾部观察撑满上下文预算时自动压缩可压缩历史，不直接 context_limit", async t => {
+  const { app, scope, session, configuration, context, fake, requestCompact } =
+    await setup(t, [assistantReply({ text: "旧轮次摘要。" })]);
+  const hooks = app.get(HooksToken);
+  await session.appendMessage(scope.runId, user("请保留主目标"));
+  await session.appendMessage(scope.runId, assistantReply({ text: "A".repeat(1600) }));
+  await session.appendMessage(scope.runId, user("补充背景"));
+  await session.appendMessage(scope.runId, assistantReply({ text: "最近回复" }));
+  // 静态前缀 + 已提交消息本身低于预算（1022），但叠加尾部观察后超过预算。
+  hooks.tailContext("large-tail", () => observation("large-tail", "尾".repeat(900)));
+  const prepared = await context.prepare({ scope, configuration, requestCompact });
+  assert.equal(fake.calls.length, 1);
+  assert.equal(session.latestCompaction()?.reason, "auto");
+  assert.equal(prepared.projectionVersion, 1);
+  assert.equal(prepared.tailObservations.length, 1);
+  assert.ok(estimateTokens(contextMessages(prepared)) <= context.inspect(configuration).inputBudget);
+});
+
 test("工具限制同时约束调用查找和模型声明，保留效果元数据及严格参数验证", async t => {
   await tempProject(t);
   const app = await boot([toolsPlugin()]);
   t.after(() => app.close());
   const tools = app.get(ToolsToken);
   const schema = { name: "kept", description: "测试", parameters: { type: "object", required: ["id"],
-    additionalProperties: false, properties: { id: { type: "integer", minimum: 1, maximum: 4 },
-      label: { type: "string", minLength: 2 }, tags: { type: "array", minItems: 1 }, mode: { enum: ["read"] } } } };
+    additionalProperties: false, properties: {
+      id: { type: "integer", minimum: 1, maximum: 4 },
+      label: { type: "string", minLength: 2, maxLength: 4 },
+      tags: { type: "array", minItems: 1, maxItems: 2, uniqueItems: true, items: { type: "string", minLength: 1 } },
+      scores: { type: "array", items: { type: "number" } },
+      mode: { enum: ["read"] },
+    } } };
   const effects = { readOnly: true, concurrencySafe: true, speculative: true };
   const execute = async () => ({ content: [] });
   const dispose = tools.register("plugin", { schema, effects, execute });
@@ -236,9 +259,12 @@ test("工具限制同时约束调用查找和模型声明，保留效果元数�
   assert.equal(tools.get("hidden"), undefined);
   assert.deepEqual(tools.get("kept").effects, effects);
   assert.throws(() => tools.restrict(["hidden"]), /已封闭/);
-  validateToolArguments(tools.get("kept").schema, { id: 2, label: "中🙂", tags: ["tag"], mode: "read" });
+  validateToolArguments(tools.get("kept").schema, { id: 2, label: "中🙂", tags: ["tag"], scores: [1, 2.5], mode: "read" });
   for (const [args, rule] of [[[], /type/], [{}, /required/], [{ id: "2" }, /type/], [{ id: 0 }, /minimum/],
-    [{ id: 5 }, /maximum/], [{ id: 1, label: "🙂" }, /minLength/], [{ id: 1, tags: [] }, /minItems/],
+    [{ id: 5 }, /maximum/], [{ id: 1, label: "🙂" }, /minLength/], [{ id: 1, label: "中🙂123" }, /maxLength/],
+    [{ id: 1, tags: [] }, /minItems/], [{ id: 1, tags: ["a", "b", "c"] }, /maxItems/],
+    [{ id: 1, tags: ["a", "a"] }, /uniqueItems/], [{ id: 1, tags: [""] }, /minLength/],
+    [{ id: 1, scores: ["one", 2] }, /scores\[0\].*type number/],
     [{ id: 1, mode: "write" }, /enum/], [{ id: 1, extra: 0 }, /additionalProperties/]]) {
     assert.throws(() => validateToolArguments(schema, args), rule);
   }

@@ -19,13 +19,13 @@ const toolSuccess = { content: [{ type: "text", text: "工具完成" }] };
 const provide = (name, token, service) => ({ name, requires: [], setup(ctx) { ctx.provide(token, service); } });
 
 async function harness(t, {
-  turns = [], store, initial, install, context = contextPlugin(), limits, singleStep = false, cwd, execute, ledger, modelRoutes,
+  turns = [], store, initial, install, context = contextPlugin(), limits, singleStep = false, cwd, environmentRoot, execute, ledger, modelRoutes,
 } = {}) {
   cwd ??= (await tempProject(t)).cwd;
   const model = createFakeModel(turns);
   Object.assign(model.service, modelRoutes);
   const executions = [];
-  const environment = { kind: "test", root: cwd };
+  const environment = { kind: "test", root: environmentRoot ?? cwd };
   const registration = {
     name: "test-registration",
     requires: [ToolsToken, HooksToken],
@@ -585,4 +585,63 @@ test("每次批准只放行一个匹配的挂起，后续安全 Hook 仍可拒�
   const result = runtime.model.calls[1].messages.at(-1);
   assert.equal(result.toolCallId, "blocked");
   assert.deepEqual(result.details, { blockedBy: "safety", reason: "禁止此调用" });
+});
+
+test("执行环境根目录独立于会话 cwd 时，工具与 Hook 使用 environment.root，子目录会话仍保留原 cwd", async t => {
+  const project = await tempProject(t);
+  const isolatedRoot = `${project.scratchDir}/isolated-worktree`;
+  const hookCwds = [];
+  const isolated = await harness(t, {
+    cwd: project.cwd,
+    environmentRoot: isolatedRoot,
+    turns: [toolTurn(toolCall("in-worktree")), assistantReply({ text: "完成" })],
+    install(hooks) {
+      hooks.beforeTool("observe", input => { hookCwds.push(["before", input.cwd]); return { allow: true }; });
+      hooks.afterTool("observe", input => { hookCwds.push(["after", input.cwd]); });
+    },
+  });
+  assert.equal((await isolated.loop.run("开始", observer)).status, "completed");
+  assert.equal(isolated.session.header.cwd, project.cwd);
+  assert.equal(isolated.executions[0].context.cwd, isolatedRoot);
+  assert.deepEqual(hookCwds, [["before", isolatedRoot], ["after", isolatedRoot]]);
+
+  const subCwd = `${project.cwd}/packages/sub`;
+  const nested = await harness(t, {
+    cwd: subCwd,
+    environmentRoot: project.cwd,
+    turns: [toolTurn(toolCall("in-subdir")), assistantReply({ text: "完成" })],
+  });
+  assert.equal((await nested.loop.run("开始", observer)).status, "completed");
+  assert.equal(nested.executions[0].context.cwd, subCwd);
+});
+
+test("临时模型错误在安全提交失败终态后可继续下一轮，日志写坏仍进入 faulted 停机保护", async t => {
+  const transient = await harness(t, {
+    turns: [
+      () => { throw new Error("openai-compat 请求失败（HTTP 503）：服务暂不可用"); },
+      assistantReply({ text: "恢复后正常回答" }),
+    ],
+  });
+  await assert.rejects(transient.loop.run("第一轮", observer), /HTTP 503/);
+  assert.equal(transient.session.writable, true);
+  assert.equal(transient.session.records().filter(record => record.type === "run-end").at(-1)?.result.status, "failed");
+  const recovered = await transient.loop.run("第二轮", observer);
+  assert.equal(recovered.status, "completed");
+  assert.equal(transient.model.calls.length, 2);
+
+  const records = [];
+  const broken = await harness(t, {
+    store: provide("broken-store", StoreToken, {
+      async load() { return records; },
+      async append(record) {
+        if (record.type === "request") throw new Error("磁盘已满");
+        records.push(structuredClone(record));
+      },
+      async close() {},
+    }),
+    turns: [assistantReply({ text: "不会到达" })],
+  });
+  await assert.rejects(broken.loop.run("写坏", observer), /磁盘已满/);
+  assert.equal(broken.session.writable, false);
+  await assert.rejects(broken.loop.run("再次尝试", observer), /faulted/);
 });

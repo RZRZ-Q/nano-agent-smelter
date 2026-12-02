@@ -92,12 +92,16 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
         if (tokens > budget) throw new ContextLimitError(`context_limit: 最终输入估算 ${tokens} 超过预算 ${budget}，请缩小输入或尾部观察`);
       }
 
-      async function prepareTail(assembly: ContextAssembly, scope: RunScope, budget: number): Promise<ContextAssembly> {
+      async function collectTail(assembly: ContextAssembly, scope: RunScope): Promise<ContextAssembly> {
         const { observations, owners, notes } = await hooks.prepareTail({
           cwd: session.header.cwd, scope, signal: scope.signal,
           committedMessages: assembly.committedMessages, tailObservations: assembly.tailObservations,
         });
-        const prepared = { ...assembly, tailObservations: observations, notes, contextHooks: owners };
+        return { ...assembly, tailObservations: observations, notes, contextHooks: owners };
+      }
+
+      async function prepareTail(assembly: ContextAssembly, scope: RunScope, budget: number): Promise<ContextAssembly> {
+        const prepared = await collectTail(assembly, scope);
         assertWithinBudget(contextMessages(prepared), budget);
         return prepared;
       }
@@ -126,7 +130,13 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const projectionVersion = currentProjectionVersion();
           const active = assemblyFor(configuration, session.activeContext(), projectionVersion);
           const tokensBefore = estimateTokens(contextMessages(active));
-          if (!force && tokensBefore <= budget) return prepareTail(active, scope, budget);
+          let tailOverhead = 0;
+          if (!force && tokensBefore <= budget) {
+            const prepared = await collectTail(active, scope);
+            const totalBefore = estimateTokens(contextMessages(prepared));
+            if (totalBefore <= budget) return prepared;
+            tailOverhead = totalBefore - tokensBefore;
+          }
 
           const raw = session.snapshot();
           const previous = session.latestCompaction();
@@ -138,11 +148,12 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const cuts = historyCutPoints(raw).filter(index => index > fromMessage && index <= cutLimit);
           let firstRetainedMessage = cuts.at(-1);
           if (!force) {
+            const available = Math.max(0, budget - tailOverhead);
             let suffixTokens = 0;
             let suffix = raw.length;
             while (suffix > fromMessage) {
               suffixTokens += estimateMessage(raw[suffix - 1]);
-              if (suffixTokens > budget * 0.2) break;
+              if (suffixTokens > available * 0.2) break;
               suffix--;
             }
             firstRetainedMessage = cuts.find(index => index >= suffix) ?? firstRetainedMessage;

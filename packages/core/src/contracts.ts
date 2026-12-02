@@ -194,6 +194,7 @@ export interface ToolResultOutput {
 export interface ToolDefinition {
   schema: ToolSchema;
   effects?: ToolEffects;
+  resolveHookTarget?(args: unknown): { name: string; args: unknown } | undefined;
   execute(args: unknown, ctx: ToolExecutionContext): Promise<ToolResultOutput>;
 }
 

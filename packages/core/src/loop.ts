@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { isAbsolute, relative, resolve, sep } from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import type { Awaitable, Plugin } from "@smelter/kernel";
 import {
@@ -41,6 +42,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
       const environment = ctx.get(ExecutionEnvironmentToken);
       const defaultLedger = bindBudgetLedger ? ctx.get(BudgetLedgerToken) : undefined;
       const { cwd, sessionId } = session.header;
+      const toolCwd = toolWorkingDirectory(cwd, environment.root);
       const previousConfiguration = session.latestConfiguration();
       const values = typeof config === "function" ? await config(cwd, previousConfiguration) : config;
       hooks.seal();
@@ -169,7 +171,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
 
         async function batch(calls: ToolCallBlock[], startIndex = 0, approvedCheckpoints?: readonly ApprovalCheckpoint[]) {
           const result = await executor.executeBatch(calls, {
-            cwd, scope, startIndex, approvedCheckpoints, toolTimeoutMs: limits.toolTimeoutMs,
+            cwd: toolCwd, scope, startIndex, approvedCheckpoints, toolTimeoutMs: limits.toolTimeoutMs,
             notice: (owner, text) => observe.notice(owner, text), commit,
             onSuspend: async suspended => { await session.appendCheckpoint({ action: "suspended", checkpoint: suspended }); },
           });
@@ -204,7 +206,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             const calls = toolCalls(assistant.message);
             if (decision.decision === "rejected") {
               await executor.rejectTool(calls[checkpoint.batchIndex], {
-                cwd, scope, blockedBy: checkpoint.hookOwner ?? "approval", reason: decision.reason ?? checkpoint.reason, commit,
+                cwd: toolCwd, scope, blockedBy: checkpoint.hookOwner ?? "approval", reason: decision.reason ?? checkpoint.reason, commit,
               });
               const terminal = await batch(calls, checkpoint.batchIndex + 1);
               if (terminal) return terminal;
@@ -336,9 +338,12 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
           }
         }
         state = "finalizing";
+        let endRunCommitted = !started;
+        let finalizingError = false;
         try {
           await received();
         } catch (error) {
+          finalizingError = true;
           if (!failure || failure.error !== error) {
             failure = { error: failure ? new AggregateError([failure.error, error], "任务失败，补充接收也有错误") : error };
           }
@@ -347,13 +352,16 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
         try {
           if (started && session.writable) {
             await session.endRun(result);
+            endRunCommitted = true;
             await observe.end?.(structuredClone(result));
           }
         } catch (error) {
+          finalizingError = true;
           failure = { error: failure ? new AggregateError([failure.error, error], "任务失败，收束也有错误") : error };
         }
         if (result.status === "suspended") suspendedLedger = scope.ledger;
-        state = closeTask ? "closing" : failure ? "faulted" : "finalizing";
+        const faulted = !session.writable || !endRunCommitted || finalizingError;
+        state = closeTask ? "closing" : faulted ? "faulted" : "finalizing";
         if (failure) throw failure.error;
         return result;
       }
@@ -453,4 +461,12 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
       return () => loop.close();
     },
   };
+}
+
+function toolWorkingDirectory(sessionCwd: string, environmentRoot: string): string {
+  if (!environmentRoot) return sessionCwd;
+  const root = resolve(environmentRoot);
+  const current = resolve(sessionCwd);
+  const rel = relative(root, current);
+  return rel !== ".." && !rel.startsWith(`..${sep}`) && !isAbsolute(rel) ? sessionCwd : environmentRoot;
 }

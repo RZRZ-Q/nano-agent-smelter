@@ -2,7 +2,7 @@ import { randomUUID } from "node:crypto";
 import { isDeepStrictEqual } from "node:util";
 import type { Plugin } from "@smelter/kernel";
 import { ExecutorToken, HooksToken, ToolsToken, type ApprovalCheckpoint, type ToolDenial,
-  type ToolDefinition, type ToolResultMessage, type ToolResultOutput } from "./contracts.js";
+  type ToolDefinition, type ToolHookInput, type ToolResultMessage, type ToolResultOutput } from "./contracts.js";
 import { validateToolArguments } from "./tools.js";
 
 export function serialExecutorPlugin(): Plugin {
@@ -77,6 +77,7 @@ export function serialExecutorPlugin(): Plugin {
             let output: ToolResultOutput | undefined;
             let denial: ToolDenial | undefined;
             let deniedNotices: { owner: string; text: string }[] = [];
+            let targetInput: ToolHookInput | undefined;
             const failure = (error: unknown): ToolResultOutput => ({
               content: [{ type: "text", text: error instanceof Error ? error.message : String(error) }],
               isError: true,
@@ -89,7 +90,8 @@ export function serialExecutorPlugin(): Plugin {
               output = failure(error);
             }
             if (tool && !output) {
-              const decision = await hooks.checkTool(input, index === startIndex ? approvals : undefined);
+              const callApprovals = index === startIndex ? approvals : undefined;
+              const decision = await hooks.checkTool(input, callApprovals);
               signal.throwIfAborted();
               if (decision.decision === "deny") {
                 const blockedBy = decision.blockedBy!;
@@ -101,29 +103,71 @@ export function serialExecutorPlugin(): Plugin {
                   isError: true,
                   details: { blockedBy, reason },
                 };
-              } else {
+              } else if (decision.decision === "suspend") {
                 await showNotices(decision.notices);
                 signal.throwIfAborted();
-                if (decision.decision === "suspend") {
-                  const checkpoint: ApprovalCheckpoint = {
-                    id: randomUUID(), runId: scope.runId, callId: call.id, toolName: call.name,
-                    args, batchIndex: index, hookOwner: decision.blockedBy!,
-                    policyHash: decision.policyHash!, reason: decision.reason!,
-                    createdAt: Date.now(),
-                    ...(decision.metadata === undefined ? {} : { metadata: decision.metadata }),
+                const checkpoint: ApprovalCheckpoint = {
+                  id: randomUUID(), runId: scope.runId, callId: call.id, toolName: call.name,
+                  args, batchIndex: index, hookOwner: decision.blockedBy!,
+                  policyHash: decision.policyHash!, reason: decision.reason!,
+                  createdAt: Date.now(),
+                  ...(decision.metadata === undefined ? {} : { metadata: decision.metadata }),
+                };
+                await onSuspend?.(checkpoint);
+                return { status: "suspended", checkpoint };
+              } else {
+                const notices = [...decision.notices];
+                const target = tool.resolveHookTarget?.(structuredClone(args));
+                let suspended: ApprovalCheckpoint | undefined;
+                if (target) {
+                  const targetCallId = randomUUID();
+                  const resolvedTarget: ToolHookInput = {
+                    name: target.name, callId: targetCallId, args: structuredClone(target.args), cwd, signal, scope,
                   };
-                  await onSuspend?.(checkpoint);
-                  return { status: "suspended", checkpoint };
+                  targetInput = resolvedTarget;
+                  const targetApprovals = callApprovals?.map(approval => ({ ...approval, callId: targetCallId }));
+                  const targetDecision = await hooks.checkTool(resolvedTarget, targetApprovals);
+                  signal.throwIfAborted();
+                  notices.push(...targetDecision.notices);
+                  if (targetDecision.decision === "deny") {
+                    const blockedBy = targetDecision.blockedBy!;
+                    const reason = targetDecision.reason!;
+                    denial = { ...resolvedTarget, blockedBy, reason };
+                    deniedNotices = notices;
+                    output = {
+                      content: [{ type: "text", text: `未执行：插件 ${blockedBy} 拒绝工具 ${target.name}：${reason}` }],
+                      isError: true,
+                      details: { blockedBy, reason },
+                    };
+                  } else if (targetDecision.decision === "suspend") {
+                    await showNotices(notices);
+                    signal.throwIfAborted();
+                    suspended = {
+                      id: randomUUID(), runId: scope.runId, callId: call.id, toolName: call.name,
+                      args, batchIndex: index, hookOwner: targetDecision.blockedBy!,
+                      policyHash: targetDecision.policyHash!, reason: targetDecision.reason!,
+                      createdAt: Date.now(),
+                      metadata: { ...(targetDecision.metadata ?? {}), delegatedTool: target.name },
+                    };
+                  }
                 }
-                const toolSignal = toolTimeoutMs === undefined ? signal
-                  : AbortSignal.any([signal, AbortSignal.timeout(toolTimeoutMs)]);
-                const toolScope = toolSignal === signal ? scope : { ...scope, signal: toolSignal };
-                try {
-                  output = await tool.execute(structuredClone(args), { cwd, signal: toolSignal, scope: toolScope, environment: scope.environment });
-                  toolSignal.throwIfAborted();
-                } catch (error) {
-                  if (signal.aborted && error === signal.reason) throw error;
-                  output = failure(error);
+                if (suspended) {
+                  await onSuspend?.(suspended);
+                  return { status: "suspended", checkpoint: suspended };
+                }
+                if (!denial) {
+                  await showNotices(notices);
+                  signal.throwIfAborted();
+                  const toolSignal = toolTimeoutMs === undefined ? signal
+                    : AbortSignal.any([signal, AbortSignal.timeout(toolTimeoutMs)]);
+                  const toolScope = toolSignal === signal ? scope : { ...scope, signal: toolSignal };
+                  try {
+                    output = await tool.execute(structuredClone(args), { cwd, signal: toolSignal, scope: toolScope, environment: scope.environment });
+                    toolSignal.throwIfAborted();
+                  } catch (error) {
+                    if (signal.aborted && error === signal.reason) throw error;
+                    output = failure(error);
+                  }
                 }
               }
             }
@@ -150,6 +194,12 @@ export function serialExecutorPlugin(): Plugin {
             if (denial) await commitDenial(denial, snapshot, commit);
             else {
               await commit(snapshot);
+              if (targetInput) {
+                await hooks.notifyAfterTool({
+                  ...targetInput,
+                  result: { ...snapshot, toolCallId: targetInput.callId, toolName: targetInput.name },
+                });
+              }
               await hooks.notifyAfterTool({ ...input, result: snapshot });
             }
             if (stopReason !== undefined) throw new Error(stopReason);
