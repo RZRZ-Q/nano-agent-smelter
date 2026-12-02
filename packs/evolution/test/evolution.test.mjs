@@ -23,7 +23,7 @@ const ref = ({ kind, name, versionId }) => ({ kind, name, versionId });
 async function install(t, project, options, storePlugin = memoryStorePlugin()) {
   const app = await boot([
     storePlugin, sessionPlugin({ cwd: project.cwd }), hooksPlugin(),
-    resourcesPlugin({ memory: "off", userDir: project.env.SMELTER_HOME }), commandsPlugin(), evolutionPlugin(options),
+    resourcesPlugin({ env: project.env, memory: "off", userDir: project.env.SMELTER_HOME }), commandsPlugin(), evolutionPlugin(options),
   ]);
   t.after(() => app.close());
   const session = app.get(SessionToken);

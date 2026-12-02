@@ -22,7 +22,7 @@ async function put(path, text) {
 async function install(t, project, options, cwd = project.cwd) {
   const app = await boot([
     memoryStorePlugin(), sessionPlugin({ cwd }), hooksPlugin(),
-    resourcesPlugin({ userDir: join(project.home, ".smelter"), ...options }),
+    resourcesPlugin({ env: project.env, userDir: join(project.home, ".smelter"), ...options }),
   ]);
   t.after(() => app.close());
   const resources = app.get(ResourcesToken);
@@ -47,7 +47,28 @@ test("从真实路径选择最近的项目根，兼容 worktree .git 文件及�
   const alias = join(project.root, "alias");
   await symlink(nested, alias);
   assert.equal(await findProjectRoot(alias), await realpath(inner));
-  assert.equal(await findProjectRoot(project.scratchDir), await realpath(project.scratchDir));
+
+  // 即使运行环境将 TMPDIR 置于 Git 仓库内部，也能可靠验证无 Git 祖先的目录返回自身。
+  const scratch = await realpath(project.scratchDir);
+  const originalLstat = fs.lstat;
+  const mocked = t.mock.method(fs, "lstat", async (target, ...args) => {
+    if (basename(String(target)) === ".git") {
+      const parent = dirname(String(target));
+      if (scratch === parent || scratch.startsWith(`${parent}/`)) {
+        const missing = new Error(`ENOENT: ${target}`);
+        missing.code = "ENOENT";
+        throw missing;
+      }
+    }
+    return originalLstat(target, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    assert.equal(await findProjectRoot(project.scratchDir), scratch);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("AGENTS 和 Skill 索引进入静态前缀，身份与项目、历次工作记忆刷新到尾部", async (t) => {
