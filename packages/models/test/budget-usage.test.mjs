@@ -240,3 +240,45 @@ test("主响应与辅助响应按七种模型角色汇总，费用和 token 独�
   assert.match(formatUsage(summary), /目录估算 \$0\.12500000/);
   assert.match(formatUsage(summary), /显式零费率 1 次/);
 });
+
+test("美元预算按十进制精确累计比较，允许刚好等于上限的合法预留且不误判 overrun", async () => {
+  const exactPolicy = { ...policy, maxRequests: 4, maxUsd: 0.3 };
+  const records = [{ type: "configuration", budgetPolicy: exactPolicy }];
+  const ledger = createBudgetLedger({ policy: exactPolicy, persist: (record) => records.push(record) });
+  const exactKey = (callId) => ({ ...key(callId), rootTaskId: "exact" });
+  await ledger.reserve({ key: exactKey("first"), inputTokens: 200, outputTokens: 50, usd: 0.1 });
+  await ledger.settle({ key: exactKey("first"), usage, usd: 0.1 });
+  await ledger.reserve({ key: exactKey("second"), inputTokens: 200, outputTokens: 50, usd: 0.2 });
+  await ledger.settle({ key: exactKey("second"), usage, usd: 0.2 });
+  assert.equal(ledger.state("exact").occupiedUsd, 0.3);
+  assert.equal(ledger.state("exact").overrun, false);
+  assert.equal(ledger.state("exact").frozen, false);
+  await assert.rejects(
+    ledger.reserve({ key: exactKey("third"), inputTokens: 200, outputTokens: 50, usd: 0.000001 }),
+    /task_budget_usd/,
+  );
+  const summary = summarizeUsage(records);
+  assert.equal(summary.budget.occupiedUsd, 0.3);
+  assert.equal(summary.budget.overrun, false);
+});
+
+test("/usage 面对多根任务时单列会话累计并分别展示各根任务用量与上限", async () => {
+  const singleCapPolicy = { ...policy, maxRequests: 1, maxUsd: 0.3 };
+  const records = [{ type: "configuration", budgetPolicy: singleCapPolicy }];
+  const ledger = createBudgetLedger({ policy: singleCapPolicy, persist: (record) => records.push(record) });
+  for (const rootTaskId of ["root-1", "root-2"]) {
+    const callKey = { ...key(`call-${rootTaskId}`), rootTaskId };
+    await ledger.reserve({ key: callKey, inputTokens: 200, outputTokens: 50, usd: 0.1 });
+    await ledger.settle({ key: callKey, usage, usd: 0.1 });
+  }
+  const summary = summarizeUsage(records);
+  assert.equal(summary.budget.requests, 2);
+  assert.equal(summary.budget.roots["root-1"].requests, 1);
+  assert.equal(summary.budget.roots["root-2"].requests, 1);
+  assert.equal(summary.budget.roots["root-1"].occupiedUsd, 0.1);
+  const formatted = formatUsage(summary);
+  assert.doesNotMatch(formatted, /2\/1/);
+  assert.match(formatted, /会话累计，2 个根任务；单根任务上限 1 次 \/ \$0\.30000000/);
+  assert.match(formatted, /根任务 root-1 · 已预留 1\/1 次，占用 \$0\.10000000\/\$0\.30000000/);
+  assert.match(formatted, /根任务 root-2 · 已预留 1\/1 次，占用 \$0\.10000000\/\$0\.30000000/);
+});

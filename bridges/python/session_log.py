@@ -565,31 +565,47 @@ def _budget(records):
         return None
 
     requests = unsettled = 0
-    reserved = settled = 0.0
+    reserved = settled = Decimal(0)
     overrun = False
-    for calls in roots.values():
-        root_reserved = root_settled = 0.0
+    max_usd = Decimal(str(policy["maxUsd"])) if policy is not None else None
+    roots_state = {}
+    for root_id, calls in roots.items():
+        root_requests = root_unsettled = 0
+        root_reserved = root_settled = Decimal(0)
+        root_overrun = False
         for reservation, settlement in calls.values():
             if settlement is not None and settlement.get("unissued") is True:
                 continue
-            requests += 1
+            root_requests += 1
             if settlement is None:
-                unsettled += 1
-                root_reserved += reservation["usd"]
+                root_unsettled += 1
+                root_reserved += Decimal(str(reservation["usd"]))
             else:
-                root_settled += settlement["usd"]
+                settled_dec = Decimal(str(settlement["usd"]))
+                root_settled += settled_dec
                 usage = settlement["usage"]
-                overrun |= (settlement["usd"] > reservation["usd"]
-                            or usage["output"] > reservation["outputTokens"]
-                            or float(usage["input"]) + usage["cacheRead"] + usage.get("cacheWrite", 0)
-                            > reservation["inputTokens"])
+                root_overrun |= (settled_dec > Decimal(str(reservation["usd"]))
+                                 or usage["output"] > reservation["outputTokens"]
+                                 or float(usage["input"]) + usage["cacheRead"] + usage.get("cacheWrite", 0)
+                                 > reservation["inputTokens"])
+        root_overrun |= max_usd is not None and root_reserved + root_settled > max_usd
+        requests += root_requests
+        unsettled += root_unsettled
         reserved += root_reserved
         settled += root_settled
-        overrun |= policy is not None and root_reserved + root_settled > policy["maxUsd"]
+        overrun |= root_overrun
+        if root_id is not None:
+            roots_state[root_id] = {
+                "requests": root_requests, "activeInFlight": 0, "unsettledTerminal": root_unsettled,
+                "reservedUsd": float(root_reserved), "settledUsd": float(root_settled),
+                "occupiedUsd": float(root_reserved + root_settled),
+                "overrun": root_overrun, "frozen": root_overrun or root_unsettled > 0,
+            }
     result = {
         "requests": requests, "activeInFlight": 0, "unsettledTerminal": unsettled,
-        "reservedUsd": reserved, "settledUsd": settled, "occupiedUsd": reserved + settled,
+        "reservedUsd": float(reserved), "settledUsd": float(settled), "occupiedUsd": float(reserved + settled),
         "overrun": overrun, "frozen": overrun or unsettled > 0,
+        "roots": roots_state,
     }
     if policy is not None:
         result.update(maxRequests=policy["maxRequests"], maxUsd=policy["maxUsd"])
@@ -682,6 +698,22 @@ def export_trajectories(session_log, include_aux=False):
     """
     records = list(_metering_records(session_log["records"], session_log["isLegacy"]))
     records_by_run = {run["runId"]: [] for run in session_log["runs"]}
+    header_session_id = session_log["header"]["sessionId"]
+    parent_session_id = session_log["header"].get("parentSessionId")
+    requests_by_run = {run_id: set() for run_id in records_by_run}
+    for record in records:
+        if record["type"] == "request" and record["runId"] in requests_by_run:
+            requests_by_run[record["runId"]].add(record["callId"])
+    run_sessions = {run_id: {header_session_id} for run_id in records_by_run}
+    if parent_session_id is not None:
+        for sessions in run_sessions.values():
+            sessions.add(parent_session_id)
+    for record in records:
+        if record["type"] in ("budget-reservation", "budget-settlement") and "key" in record:
+            key = record["key"]
+            run_id = key["runId"]
+            if run_id in requests_by_run and key["callId"] in requests_by_run[run_id]:
+                run_sessions[run_id].add(key["sessionId"])
     configurations = {}
     aux = {}
     for record in records:
@@ -692,9 +724,12 @@ def export_trajectories(session_log, include_aux=False):
             aux[_request_id(record)] = record
         if kind in ("budget-reservation", "budget-settlement"):
             ref = record.get("key") or record["request"]
-            if ref.get("sessionId", session_log["header"]["sessionId"]) != session_log["header"]["sessionId"]:
-                continue
             run_id = ref["runId"]
+            if run_id not in records_by_run:
+                continue
+            ref_session = ref.get("sessionId")
+            if ref_session is not None and ref_session not in run_sessions[run_id]:
+                continue
         elif kind == "run-end":
             run_id = record["result"]["runId"]
         else:

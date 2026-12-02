@@ -504,6 +504,97 @@ class BridgeTests(unittest.TestCase):
                 self.assertEqual(budget["settledUsd"], 0.25 * len(roles))
                 self.assertEqual(budget["reservedUsd"], reserved)
 
+    def test_forked_trajectory_preserves_inherited_budget_and_excludes_subagent_session(self):
+        policy = {
+            "maxRequests": 4, "maxUsd": 0.3, "maxOutputTokens": 16,
+            "ratesByModel": {"test:cpu": {"input": 1, "output": 1, "cacheRead": 1, "cacheWrite": 1}},
+            "rateSource": "fixture", "verifiedAt": "2026-01-01",
+        }
+        _, config = self.session_log_base(budgetPolicy=policy)
+        grand_header = {
+            "type": "session", "version": 4, "sessionId": "fork-child",
+            "parentSessionId": "parent-sess", "forkAtCursor": 9,
+            "createdAt": "2026-01-01T00:00:00Z", "cwd": str(self.cwd),
+        }
+        key1 = {"rootTaskId": "root-1", "sessionId": "grand-sess", "runId": "run-1", "callId": "c1", "role": "lead", "modelKey": "test:cpu"}
+        key2 = {"rootTaskId": "root-2", "sessionId": "parent-sess", "runId": "run-2", "callId": "c2", "role": "lead", "modelKey": "test:cpu"}
+        sub_key = {"rootTaskId": "root-1", "sessionId": "subagent-sess", "runId": "run-1", "callId": "sub-1", "role": "subagent", "modelKey": "test:cpu"}
+        key3 = {"rootTaskId": "root-3", "sessionId": "fork-child", "runId": "run-3", "callId": "c3", "role": "lead", "modelKey": "test:cpu"}
+        records = [
+            grand_header, config,
+            start("run-1", rootTaskId="root-1"), message(USER, "u1", "run-1"), request(1, "c1", "lead", "run-1"),
+            {"type": "budget-reservation", "key": key1, "inputTokens": 20, "outputTokens": 16, "usd": 0.1, "timestamp": 4},
+            {"type": "budget-reservation", "key": sub_key, "inputTokens": 20, "outputTokens": 16, "usd": 0.05, "timestamp": 4},
+            {"type": "budget-settlement", "key": sub_key, "usage": USAGE, "usd": 0.05, "timestamp": 4},
+            message(assistant("a1"), "m1", "run-1"),
+            {"type": "budget-settlement", "key": key1, "usage": USAGE, "usd": 0.1, "timestamp": 5},
+            {"type": "run-end", "result": {"runId": "run-1", "status": "completed", "modelRequests": 1}},
+            start("run-2", rootTaskId="root-2"), message(USER, "u2", "run-2"), request(1, "c2", "lead", "run-2"),
+            {"type": "budget-reservation", "key": key2, "inputTokens": 20, "outputTokens": 16, "usd": 0.1, "timestamp": 6},
+            message(assistant("a2"), "m2", "run-2"),
+            {"type": "budget-settlement", "key": key2, "usage": USAGE, "usd": 0.1, "timestamp": 7},
+            {"type": "run-end", "result": {"runId": "run-2", "status": "completed", "modelRequests": 1}},
+            start("run-3", rootTaskId="root-3"), message(USER, "u3", "run-3"), request(1, "c3", "lead", "run-3"),
+            {"type": "budget-reservation", "key": key3, "inputTokens": 20, "outputTokens": 16, "usd": 0.2, "timestamp": 8},
+            message(assistant("a3"), "m3", "run-3"),
+            {"type": "budget-settlement", "key": key3, "usage": USAGE, "usd": 0.2, "timestamp": 9},
+            {"type": "run-end", "result": {"runId": "run-3", "status": "completed", "modelRequests": 1}},
+        ]
+        session_log = read_session_log(self.write_session_log(records))
+        t1, t2, t3 = export_trajectories(session_log)
+        self.assertEqual((t1["usage"]["budget"]["requests"], t1["usage"]["budget"]["settledUsd"]), (1, 0.1))
+        self.assertEqual((t2["usage"]["budget"]["requests"], t2["usage"]["budget"]["settledUsd"]), (1, 0.1))
+        self.assertEqual((t3["usage"]["budget"]["requests"], t3["usage"]["budget"]["settledUsd"]), (1, 0.2))
+
+    def test_decimal_budget_exact_cap_and_multi_root_golden_match(self):
+        policy = {
+            "maxRequests": 2, "maxUsd": 0.3, "maxOutputTokens": 16,
+            "ratesByModel": {"test:cpu": {"input": 1, "output": 1, "cacheRead": 1, "cacheWrite": 1}},
+            "rateSource": "fixture", "verifiedAt": "2026-01-01",
+        }
+        k1 = {"rootTaskId": "root-1", "sessionId": "fixture", "runId": "r1", "callId": "c1", "role": "lead", "modelKey": "test:cpu"}
+        k2 = {"rootTaskId": "root-1", "sessionId": "fixture", "runId": "r1", "callId": "c2", "role": "lead", "modelKey": "test:cpu"}
+        k3 = {"rootTaskId": "root-2", "sessionId": "fixture", "runId": "r2", "callId": "c3", "role": "lead", "modelKey": "test:cpu"}
+        records = [
+            *self.session_log_base(budgetPolicy=policy),
+            start("r1", rootTaskId="root-1"), message(USER, "u1", "r1"),
+            request(1, "c1", "lead", "r1"),
+            {"type": "budget-reservation", "key": k1, "inputTokens": 20, "outputTokens": 16, "usd": 0.1, "timestamp": 4},
+            message(assistant("a1"), "m1", "r1"),
+            {"type": "budget-settlement", "key": k1, "usage": USAGE, "usd": 0.1, "timestamp": 5},
+            request(2, "c2", "lead", "r1"),
+            {"type": "budget-reservation", "key": k2, "inputTokens": 20, "outputTokens": 16, "usd": 0.2, "timestamp": 6},
+            message(assistant("a2"), "m2", "r1"),
+            {"type": "budget-settlement", "key": k2, "usage": USAGE, "usd": 0.2, "timestamp": 7},
+            {"type": "run-end", "result": {"runId": "r1", "status": "completed", "modelRequests": 2}},
+            start("r2", rootTaskId="root-2"), message(USER, "u2", "r2"),
+            request(1, "c3", "lead", "r2"),
+            {"type": "budget-reservation", "key": k3, "inputTokens": 20, "outputTokens": 16, "usd": 0.1, "timestamp": 8},
+            message(assistant("a3"), "m3", "r2"),
+            {"type": "budget-settlement", "key": k3, "usage": USAGE, "usd": 0.1, "timestamp": 9},
+            {"type": "run-end", "result": {"runId": "r2", "status": "completed", "modelRequests": 1}},
+        ]
+        path = self.write_session_log(records)
+        summary = summarize_usage(read_session_log(path))
+        self.assertEqual(summary["budget"]["roots"]["root-1"]["occupiedUsd"], 0.3)
+        self.assertIs(summary["budget"]["roots"]["root-1"]["overrun"], False)
+        self.assertIs(summary["budget"]["overrun"], False)
+        self.assertEqual(summary["budget"]["roots"]["root-2"]["requests"], 1)
+        node = shutil.which("node", path=self.env["PATH"])
+        self.run_program([
+            node, "--input-type=module", "-e", """
+import assert from "node:assert/strict";
+import { readFileSync } from "node:fs";
+const { summarizeUsage } = await import(process.argv[1]);
+const { parseSessionLogV4 } = await import(process.argv[2]);
+const sessionLog = parseSessionLogV4(readFileSync(process.argv[3], "utf8"), process.argv[3]);
+assert.deepStrictEqual(JSON.parse(readFileSync(0, "utf8")), summarizeUsage(sessionLog));
+""",
+            (REPO / "packages/models/dist/usage.js").as_uri(),
+            (REPO / "packages/core/dist/session-log.js").as_uri(),
+            str(path),
+        ], encode(summary))
+
     def test_usage_golden_matches_typescript_on_same_session_log(self):
         model_usage = REPO / "packages/models/dist/usage.js"
         core_session_log = REPO / "packages/core/dist/session-log.js"

@@ -1,5 +1,5 @@
 import type { AssistantMessage, BudgetLedgerState, BudgetPolicy, SessionRecord, ModelRole, RequestRecord } from "@smelter/core";
-import { replayBudgetState } from "./budget.js";
+import { replayBudgetRoots, replayBudgetState } from "./budget.js";
 
 const tokenKeys = ["input", "output", "cacheRead", "cacheWrite"] as const;
 
@@ -21,7 +21,9 @@ export type RoleUsage = ReturnType<typeof emptyRoleUsage>;
 
 export interface UsageSummary {
   roles: Record<ModelRole, RoleUsage>;
-  budget?: BudgetLedgerState & Partial<Pick<BudgetPolicy, "maxRequests" | "maxUsd">>;
+  budget?: BudgetLedgerState & Partial<Pick<BudgetPolicy, "maxRequests" | "maxUsd">> & {
+    roots?: Record<string, BudgetLedgerState>;
+  };
 }
 
 function addResponse(summary: RoleUsage, response: AssistantMessage): void {
@@ -106,6 +108,7 @@ export function summarizeUsage(records: readonly SessionRecord[]): UsageSummary 
   const budget = policy || hasBudgetRecords ? {
     ...replayBudgetState(records, policy),
     ...(policy ? { maxRequests: policy.maxRequests, maxUsd: policy.maxUsd } : {}),
+    roots: replayBudgetRoots(records, policy),
   } : undefined;
   return { roles, ...(budget ? { budget } : {}) };
 }
@@ -115,9 +118,27 @@ export function formatUsage(summary: UsageSummary): string {
   const lines = ["会话用量（基于已保存记录）"];
   if (summary.budget) {
     const budget = summary.budget;
-    const requests = budget.maxRequests === undefined ? `${budget.requests}` : `${budget.requests}/${budget.maxRequests}`;
-    const usd = budget.maxUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(budget.maxUsd)}`;
-    lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+    const rootEntries = Object.entries(budget.roots ?? {});
+    const limitRequests = budget.maxRequests;
+    const limitUsd = budget.maxUsd;
+    if (rootEntries.length > 1) {
+      const capParts = [
+        ...(limitRequests === undefined ? [] : [`${limitRequests} 次`]),
+        ...(limitUsd === undefined ? [] : [dollars(limitUsd)]),
+      ];
+      const capNote = capParts.length ? `；单根任务上限 ${capParts.join(" / ")}` : "";
+      lines.push(`任务预算（会话累计，${rootEntries.length} 个根任务${capNote}）· 共预留 ${budget.requests} 次，占用 ${dollars(budget.occupiedUsd)}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+      for (const [rootTaskId, root] of rootEntries) {
+        const requests = limitRequests === undefined ? `${root.requests}` : `${root.requests}/${limitRequests}`;
+        const usd = limitUsd === undefined ? dollars(root.occupiedUsd) : `${dollars(root.occupiedUsd)}/${dollars(limitUsd)}`;
+        const status = root.overrun ? " [超限冻结]" : root.frozen ? " [待确认冻结]" : "";
+        lines.push(`  根任务 ${rootTaskId} · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(root.settledUsd)}，未结算 ${dollars(root.reservedUsd)}（${root.unsettledTerminal} 次待确认）${status}`);
+      }
+    } else {
+      const requests = limitRequests === undefined ? `${budget.requests}` : `${budget.requests}/${limitRequests}`;
+      const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+      lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+    }
     if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
   }

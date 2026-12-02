@@ -74,15 +74,57 @@ export function parseBudgetPolicy(value: unknown): BudgetPolicy {
   };
 }
 
+type DecimalValue = { int: bigint; exp: number };
+const zeroDecimal: DecimalValue = { int: 0n, exp: 0 };
+
+function toDecimal(value: number): DecimalValue {
+  if (value === 0) return zeroDecimal;
+  const [mantissa, expPart] = value.toString().split(/[eE]/);
+  const exp = expPart ? Number(expPart) : 0;
+  const dot = mantissa.indexOf(".");
+  if (dot < 0) return { int: BigInt(mantissa), exp };
+  const frac = mantissa.length - dot - 1;
+  return { int: BigInt(mantissa.slice(0, dot) + mantissa.slice(dot + 1)), exp: exp - frac };
+}
+
+function addDecimal(left: DecimalValue, right: DecimalValue): DecimalValue {
+  if (left.int === 0n) return right;
+  if (right.int === 0n) return left;
+  if (left.exp === right.exp) return { int: left.int + right.int, exp: left.exp };
+  return left.exp > right.exp
+    ? { int: left.int * 10n ** BigInt(left.exp - right.exp) + right.int, exp: right.exp }
+    : { int: left.int + right.int * 10n ** BigInt(right.exp - left.exp), exp: left.exp };
+}
+
+function mulDecimal(left: DecimalValue, right: DecimalValue): DecimalValue {
+  if (left.int === 0n || right.int === 0n) return zeroDecimal;
+  return { int: left.int * right.int, exp: left.exp + right.exp };
+}
+
+function compareDecimal(left: DecimalValue, right: DecimalValue): number {
+  const diff = addDecimal(left, { int: -right.int, exp: right.exp }).int;
+  return diff < 0n ? -1 : diff > 0n ? 1 : 0;
+}
+
+function decimalToNumber(value: DecimalValue): number {
+  if (value.int === 0n) return 0;
+  const digits = value.int.toString();
+  if (value.exp >= 0) return Number(`${digits}${"0".repeat(value.exp)}`);
+  const shift = -value.exp;
+  if (digits.length <= shift) return Number(`0.${"0".repeat(shift - digits.length)}${digits}`);
+  return Number(`${digits.slice(0, digits.length - shift)}.${digits.slice(digits.length - shift)}`);
+}
+
 export function computeBudgetCost(rates: BudgetRates | undefined, usage: TokenUsage): number | undefined {
   if (!rates) return undefined;
   if (rates.explicitZero) return 0;
   if ([rates.input, rates.cacheRead, rates.cacheWrite ?? 0, rates.output].every((rate) => rate === 0)) return undefined;
   if (usage.cacheWrite > 0 && rates.cacheWrite === undefined) return undefined;
-  const usd = (
-    usage.input * rates.input + usage.output * rates.output
-    + usage.cacheRead * rates.cacheRead + usage.cacheWrite * (rates.cacheWrite ?? 0)
-  ) / 1_000_000;
+  const total = addDecimal(
+    addDecimal(mulDecimal(toDecimal(usage.input), toDecimal(rates.input)), mulDecimal(toDecimal(usage.output), toDecimal(rates.output))),
+    addDecimal(mulDecimal(toDecimal(usage.cacheRead), toDecimal(rates.cacheRead)), mulDecimal(toDecimal(usage.cacheWrite), toDecimal(rates.cacheWrite ?? 0))),
+  );
+  const usd = decimalToNumber({ int: total.int, exp: total.exp - 6 });
   return isAmount(usd) ? usd : undefined;
 }
 
@@ -144,50 +186,71 @@ function restoreRoots(records: readonly SessionRecord[]): Map<string, RootBudget
   return roots;
 }
 
-function readState(roots: Iterable<RootBudget>, policy?: BudgetPolicy): BudgetLedgerState {
+function readStateWithExact(roots: Iterable<RootBudget>, policy?: BudgetPolicy): {
+  state: BudgetLedgerState;
+  occupiedExact: DecimalValue;
+} {
   let requests = 0;
   let activeInFlight = 0;
   let unsettledTerminal = 0;
-  let reservedUsd = 0;
-  let settledUsd = 0;
+  let reservedUsd = zeroDecimal;
+  let settledUsd = zeroDecimal;
   let overrun = false;
   let writeFailed = false;
+  const maxUsd = policy === undefined ? undefined : toDecimal(policy.maxUsd);
   for (const root of roots) {
-    let rootReservedUsd = 0;
-    let rootSettledUsd = 0;
+    let rootReservedUsd = zeroDecimal;
+    let rootSettledUsd = zeroDecimal;
     for (const { reservation, settlement, terminal } of root.calls.values()) {
       if (settlement?.unissued === true) continue;
       requests++;
       if (settlement) {
-        rootSettledUsd += settlement.usd;
+        const settled = toDecimal(settlement.usd);
+        rootSettledUsd = addDecimal(rootSettledUsd, settled);
         const { usage } = settlement;
-        overrun ||= settlement.usd > reservation.usd || usage.output > reservation.outputTokens
+        overrun ||= compareDecimal(settled, toDecimal(reservation.usd)) > 0 || usage.output > reservation.outputTokens
           || usage.input + usage.cacheRead + usage.cacheWrite > reservation.inputTokens;
       } else {
-        rootReservedUsd += reservation.usd;
+        rootReservedUsd = addDecimal(rootReservedUsd, toDecimal(reservation.usd));
         if (terminal) unsettledTerminal++;
         else activeInFlight++;
       }
     }
-    reservedUsd += rootReservedUsd;
-    settledUsd += rootSettledUsd;
-    overrun ||= policy !== undefined && rootReservedUsd + rootSettledUsd > policy.maxUsd;
+    reservedUsd = addDecimal(reservedUsd, rootReservedUsd);
+    settledUsd = addDecimal(settledUsd, rootSettledUsd);
+    overrun ||= maxUsd !== undefined && compareDecimal(addDecimal(rootReservedUsd, rootSettledUsd), maxUsd) > 0;
     writeFailed ||= root.reservationWriteFailed === true;
   }
+  const occupiedExact = addDecimal(reservedUsd, settledUsd);
   return {
-    requests,
-    activeInFlight,
-    unsettledTerminal,
-    reservedUsd,
-    settledUsd,
-    occupiedUsd: reservedUsd + settledUsd,
-    overrun,
-    frozen: overrun || unsettledTerminal > 0 || writeFailed,
+    occupiedExact,
+    state: {
+      requests,
+      activeInFlight,
+      unsettledTerminal,
+      reservedUsd: decimalToNumber(reservedUsd),
+      settledUsd: decimalToNumber(settledUsd),
+      occupiedUsd: decimalToNumber(occupiedExact),
+      overrun,
+      frozen: overrun || unsettledTerminal > 0 || writeFailed,
+    },
   };
+}
+
+function readState(roots: Iterable<RootBudget>, policy?: BudgetPolicy): BudgetLedgerState {
+  return readStateWithExact(roots, policy).state;
 }
 
 export function replayBudgetState(records: readonly SessionRecord[], policy?: BudgetPolicy): BudgetLedgerState {
   return readState(restoreRoots(records).values(), policy);
+}
+
+export function replayBudgetRoots(records: readonly SessionRecord[], policy?: BudgetPolicy): Record<string, BudgetLedgerState> {
+  const result: Record<string, BudgetLedgerState> = {};
+  for (const [rootTaskId, root] of restoreRoots(records)) {
+    result[rootTaskId] = readState([root], policy);
+  }
+  return result;
 }
 
 export function createBudgetLedger(options: {
@@ -245,7 +308,7 @@ export function createBudgetLedger(options: {
       return enqueue(async () => {
         const root = getRoot(roots, input.key.rootTaskId);
         const { calls } = root;
-        const current = readState([root], policy);
+        const { state: current, occupiedExact } = readStateWithExact([root], policy);
         if (current.overrun) throw new TaskBudgetLimitError("task_budget_overrun：实际费用或 token 超出预留");
         if (current.frozen) throw new TaskBudgetLimitError("task_budget_unsettled：预算账本已冻结，仍有预留或写入待确认");
         const id = callId(input.key);
@@ -255,7 +318,7 @@ export function createBudgetLedger(options: {
           || input.outputTokens > policy.maxOutputTokens) {
           throw new TaskBudgetLimitError("task_budget_tokens：输入或输出预留超出合同");
         }
-        if (!isAmount(input.usd) || current.occupiedUsd + input.usd > policy.maxUsd) {
+        if (!isAmount(input.usd) || compareDecimal(addDecimal(occupiedExact, toDecimal(input.usd)), toDecimal(policy.maxUsd)) > 0) {
           throw new TaskBudgetLimitError("task_budget_usd：余额不足以预留本次请求");
         }
         const record: BudgetReservationRecord = {
