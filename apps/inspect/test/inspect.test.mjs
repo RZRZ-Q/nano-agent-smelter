@@ -364,8 +364,15 @@ test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演
   assert.equal(blobs.length, 5);
   assert.equal(new Set(blobs).size, 5);
   assert.deepEqual(requests[0].messageHashes, requests[1].messageHashes.slice(0, 2));
+  assert.equal(report.prefixDiffs.length, 2);
+  assert.equal(report.prefixDiffs[0].before.role, "lead");
+  assert.equal(report.prefixDiffs[0].after.role, "lead");
   assert.equal(report.prefixDiffs[0].prefixReuseRatio, 1);
   assert.equal(report.prefixDiffs[0].firstDivergenceOffset, null);
+  assert.equal(report.prefixDiffs[1].before.index, 2);
+  assert.equal(report.prefixDiffs[1].after.index, 4);
+  assert.equal(report.prefixDiffs[1].before.role, "lead");
+  assert.equal(report.prefixDiffs[1].after.role, "lead");
 
   assert.deepEqual(report.cacheCurve, {
     points: [

@@ -4,7 +4,7 @@ import { createServer, type IncomingMessage, type Server, type ServerResponse } 
 import { isIP, type AddressInfo } from "node:net";
 import {
   createScheduler, formatApprovalPrompt, WebhookChannelError,
-  type ChannelAdapter, type ChannelMessage, type ScheduledJob, type SchedulerEvent,
+  type ChannelAdapter, type ChannelMessage, type ChannelReply, type ScheduledJob, type SchedulerEvent,
   type SchedulerService, type WebhookChannel,
 } from "@smelter/pack-personal";
 import type { RunResult } from "@smelter/core";
@@ -251,18 +251,52 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
   }
 
   const scheduler = makeScheduler([...jobs.values()]);
+  type DeliveryState = { reply: ChannelReply | null; delivered: boolean };
+  const maxDeliveryCache = 10_000;
+  const deliveries = new Map<string, DeliveryState>();
+  const inflightDeliveries = new Set<string>();
+
+  function rememberDelivery(key: string, state: DeliveryState) {
+    deliveries.delete(key);
+    while (deliveries.size >= maxDeliveryCache) {
+      const oldest = deliveries.keys().next().value;
+      if (oldest === undefined) break;
+      deliveries.delete(oldest);
+    }
+    deliveries.set(key, state);
+  }
 
   async function channelMessage(adapter: ChannelAdapter, message: ChannelMessage) {
     if (closing) throw new Error("Gateway 正在关闭");
     signal.throwIfAborted();
-    const canApprove = message.channel === adapter.name && options.channelApprovers?.(message) === true;
-    const result = await pool.sendMessage(message.conversationId, message.text, undefined, {
-      signal, decidedBy: message.senderId, commandAccess: canApprove ? "approval" : "none",
-    });
-    if (result.kind === "supplement" || signal.aborted) return;
-    const checkpoint = result.run?.checkpoint;
-    const text = [result.text.trim(), checkpoint ? formatApprovalPrompt(checkpoint) : ""].filter(Boolean).join("\n");
-    if (text) await adapter.send({ conversationId: message.conversationId, replyToId: message.id, text, checkpoint }, signal);
+    const deliveryKey = JSON.stringify([adapter.name, message.conversationId, message.id]);
+    if (inflightDeliveries.has(deliveryKey)) throw new WebhookChannelError(409, "通道消息正在处理");
+    inflightDeliveries.add(deliveryKey);
+    try {
+      let state = deliveries.get(deliveryKey);
+      if (!state) {
+        const canApprove = message.channel === adapter.name && options.channelApprovers?.(message) === true;
+        const result = await pool.sendMessage(message.conversationId, message.text, undefined, {
+          signal, decidedBy: message.senderId, commandAccess: canApprove ? "approval" : "none",
+        });
+        if (result.kind === "supplement") {
+          rememberDelivery(deliveryKey, { reply: null, delivered: true });
+          return;
+        }
+        const checkpoint = result.run?.checkpoint;
+        const text = [result.text.trim(), checkpoint ? formatApprovalPrompt(checkpoint) : ""].filter(Boolean).join("\n");
+        const reply: ChannelReply | null = text
+          ? { conversationId: message.conversationId, replyToId: message.id, text, checkpoint }
+          : null;
+        state = { reply, delivered: reply === null };
+        rememberDelivery(deliveryKey, state);
+      }
+      if (state.delivered || !state.reply || signal.aborted) return;
+      await adapter.send(state.reply, signal);
+      state.delivered = true;
+    } finally {
+      inflightDeliveries.delete(deliveryKey);
+    }
   }
 
   function startComponents() {

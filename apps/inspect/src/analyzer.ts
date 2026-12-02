@@ -267,7 +267,7 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   const mainRequests = new Map<string, RequestRecord[]>();
   const auxRequests = new Map<string, RequestRecord | undefined>(records.flatMap(record =>
     record?.type === "aux-response" ? [[identity(record.runId, record.callId), undefined] as const] : []));
-  let previousPrefix: ReturnType<typeof prefix> | undefined;
+  const previousPrefixByRole = new Map<ModelRole, ReturnType<typeof prefix>>();
   let previousCompaction: CompactionRecord | undefined;
   let previousConfiguration: Record<string, unknown> | undefined;
 
@@ -305,8 +305,9 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
         mainRequests.set(runId, stack);
       }
       const next = prefix(record, record.messages ?? resolveRequestMessages(record, blobs));
+      const previousPrefix = previousPrefixByRole.get(record.role);
       if (previousPrefix) prefixDiffs.push(comparePrefixes(previousPrefix, next));
-      previousPrefix = next;
+      previousPrefixByRole.set(record.role, next);
     } else if (record?.type === "aux-response" && record.response) {
       const { runId, callId, role, response } = record;
       addCachePoint(record, role, response.timestamp, auxRequests.get(identity(runId, callId)));

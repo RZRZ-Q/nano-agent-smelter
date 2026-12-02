@@ -542,6 +542,52 @@ test("MemoryChannel 和签名 Webhook 进入同一会话，篡改及重放不会
   assert.equal(runtime.opened[0].model.calls.length, 2);
 });
 
+test("Webhook 回复投递失败后，发送方重试只重发已提交回执而不重跑任务", async t => {
+  const runtime = await fixture(t, { turns: { inbox: [assistantReply({ text: "已完成一次" })] } });
+  const secret = randomBytes(32).toString("hex");
+  const path = "/hooks/retry/inbox";
+  const outboundUrl = "https://gateway.example.test/retry-replies";
+  let outboundAttempts = 0;
+  const outbound = createMockFetch([
+    { url: outboundUrl, method: "POST", handle() { outboundAttempts++; return new Response("unavailable", { status: 503 }); } },
+    { url: outboundUrl, method: "POST", handle({ body }) {
+      outboundAttempts++;
+      const reply = JSON.parse(body);
+      assert.equal(reply.replyToId, "msg-once");
+      assert.equal(reply.text, "已完成一次");
+      return new Response(null, { status: 204 });
+    } },
+  ]);
+  const webhook = createWebhookChannel({ name: "inbox", path, secret, outboundUrl, fetch: outbound.fetch });
+  const gateway = await runtime.gateway({ channels: [webhook] });
+  await gateway.start({ listen: false });
+
+  const raw = JSON.stringify({ id: "msg-once", conversationId: "inbox", senderId: "visitor", text: "只执行一次", timestamp: Date.now() });
+  const sign = (ts = Date.now()) => ({
+    "x-smelter-timestamp": String(ts),
+    "x-smelter-signature": createHmac("sha256", secret).update(`${ts}.`).update(raw).digest("hex"),
+  });
+
+  const firstHeaders = sign();
+  const failedReply = await dispatch(gateway, path, { method: "POST", headers: firstHeaders, raw });
+  assert.equal(failedReply.statusCode, 500, failedReply.body);
+  assert.equal(runtime.opened[0].model.calls.length, 1);
+  assert.equal(outboundAttempts, 1);
+
+  // 发送方用相同签名重试：不重跑模型，只重发回执并成功返回 204。
+  const retried = await dispatch(gateway, path, { method: "POST", headers: firstHeaders, raw });
+  assert.equal(retried.statusCode, 204, retried.body);
+  assert.equal(runtime.opened[0].model.calls.length, 1);
+  assert.equal(outboundAttempts, 2);
+
+  // 发送方即使用新时间戳重签同一 message.id 再次投递，也不重跑模型、不重复发送回执。
+  const resigned = await dispatch(gateway, path, { method: "POST", headers: sign(Date.now() + 1), raw });
+  assert.equal(resigned.statusCode, 204, resigned.body);
+  assert.equal(runtime.opened[0].model.calls.length, 1);
+  assert.equal(outboundAttempts, 2);
+  outbound.assertExhausted();
+});
+
 test("定时任务的前置过滤未命中时不调用主模型，命中时向目标会话追加 scheduled run", async t => {
   const runtime = await fixture(t, { turns: { heartbeat: [assistantReply({ text: "巡检完成" })] } });
   let hit = false;
