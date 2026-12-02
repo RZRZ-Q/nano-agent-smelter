@@ -275,25 +275,48 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
     try {
       let state = deliveries.get(deliveryKey);
       if (!state) {
-        const canApprove = message.channel === adapter.name && options.channelApprovers?.(message) === true;
-        const result = await pool.sendMessage(message.conversationId, message.text, undefined, {
-          signal, decidedBy: message.senderId, commandAccess: canApprove ? "approval" : "none",
-        });
-        if (result.kind === "supplement") {
-          rememberDelivery(deliveryKey, { reply: null, delivered: true });
-          return;
+        const persisted = await pool.findChannelDelivery<ChannelReply>(message.conversationId, adapter.name, message.id);
+        if (persisted) {
+          state = persisted;
+          rememberDelivery(deliveryKey, state);
         }
-        const checkpoint = result.run?.checkpoint;
-        const text = [result.text.trim(), checkpoint ? formatApprovalPrompt(checkpoint) : ""].filter(Boolean).join("\n");
-        const reply: ChannelReply | null = text
-          ? { conversationId: message.conversationId, replyToId: message.id, text, checkpoint }
-          : null;
-        state = { reply, delivered: reply === null };
-        rememberDelivery(deliveryKey, state);
       }
-      if (state.delivered || !state.reply || signal.aborted) return;
+      if (!state) {
+        const canApprove = message.channel === adapter.name && options.channelApprovers?.(message) === true;
+        await pool.sendMessage(message.conversationId, message.text, undefined, {
+          signal, decidedBy: message.senderId, commandAccess: canApprove ? "approval" : "none",
+          async onCommitted(session, result) {
+            let reply: ChannelReply | null = null;
+            if (result.kind !== "supplement") {
+              const checkpoint = result.run?.checkpoint;
+              const text = [result.text.trim(), checkpoint ? formatApprovalPrompt(checkpoint) : ""].filter(Boolean).join("\n");
+              if (text) reply = { conversationId: message.conversationId, replyToId: message.id, text, checkpoint };
+            }
+            const delivered = reply === null;
+            state = { reply, delivered };
+            rememberDelivery(deliveryKey, state);
+            if (session.writable) {
+              await session.appendPluginEvent({
+                owner: "gateway-channel",
+                schemaVersion: "1",
+                eventType: "channel-committed",
+                payload: {
+                  channel: adapter.name,
+                  conversationId: message.conversationId,
+                  messageId: message.id,
+                  kind: result.kind,
+                  delivered,
+                  reply,
+                },
+              });
+            }
+          },
+        });
+      }
+      if (!state || state.delivered || !state.reply || signal.aborted) return;
       await adapter.send(state.reply, signal);
       state.delivered = true;
+      await pool.recordChannelDelivered(message.conversationId, adapter.name, message.id, signal);
     } finally {
       inflightDeliveries.delete(deliveryKey);
     }

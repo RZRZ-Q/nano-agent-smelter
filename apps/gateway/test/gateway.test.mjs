@@ -1,7 +1,8 @@
 import assert from "node:assert/strict";
 import { createHmac, randomBytes } from "node:crypto";
 import { once } from "node:events";
-import { access, readFile, realpath, writeFile } from "node:fs/promises";
+import fs, { access, readFile, realpath, writeFile } from "node:fs/promises";
+import { syncBuiltinESMExports } from "node:module";
 import { join } from "node:path";
 import { Readable, Writable } from "node:stream";
 import { test } from "node:test";
@@ -586,6 +587,93 @@ test("Webhook 回复投递失败后，发送方重试只重发已提交回执而
   assert.equal(runtime.opened[0].model.calls.length, 1);
   assert.equal(outboundAttempts, 2);
   outbound.assertExhausted();
+});
+
+test("Gateway 重启后，首次回执失败的 Webhook 消息重投时只补发回执而不重跑任务", async t => {
+  const runtime = await fixture(t, { turns: { inbox: [
+    assistantReply({ text: "跨重启只执行一次" }),
+    assistantReply({ text: "不应触发第二次模型调用" }),
+  ] } });
+  const secret = randomBytes(32).toString("hex");
+  const path = "/hooks/restart/inbox";
+  const outboundUrl = "https://gateway.example.test/restart-replies";
+  let sentCount = 0;
+  const firstOutbound = createMockFetch([
+    { url: outboundUrl, method: "POST", handle() { return new Response("unavailable", { status: 503 }); } },
+  ]);
+  const firstGateway = await runtime.gateway({
+    channels: [createWebhookChannel({ name: "inbox", path, secret, outboundUrl, fetch: firstOutbound.fetch })],
+  });
+  await firstGateway.start({ listen: false });
+  const raw = JSON.stringify({ id: "msg-restart-1", conversationId: "inbox", senderId: "visitor", text: "你好", timestamp: Date.now() });
+  const sign = (ts = Date.now()) => ({
+    "x-smelter-timestamp": String(ts),
+    "x-smelter-signature": createHmac("sha256", secret).update(`${ts}.`).update(raw).digest("hex"),
+  });
+  const first = await dispatch(firstGateway, path, { method: "POST", headers: sign(), raw });
+  assert.equal(first.statusCode, 500, first.body);
+  firstOutbound.assertExhausted();
+  await firstGateway.close();
+
+  // 使用同一会话目录重启第二个 Gateway 实例并重投原消息：模型不得再次调用，只补发回执。
+  const secondOutbound = createMockFetch([
+    { url: outboundUrl, method: "POST", handle({ body }) {
+      sentCount++;
+      const reply = JSON.parse(body);
+      assert.equal(reply.replyToId, "msg-restart-1");
+      assert.equal(reply.text, "跨重启只执行一次");
+      return new Response(null, { status: 204 });
+    } },
+  ]);
+  const secondGateway = await runtime.gateway({
+    channels: [createWebhookChannel({ name: "inbox", path, secret, outboundUrl, fetch: secondOutbound.fetch })],
+  });
+  await secondGateway.start({ listen: false });
+  const retried = await dispatch(secondGateway, path, { method: "POST", headers: sign(Date.now() + 1), raw });
+  assert.equal(retried.statusCode, 204, retried.body);
+  assert.equal(sentCount, 1);
+  secondOutbound.assertExhausted();
+  await secondGateway.close();
+
+  // 第三次重启后再投递同一消息：已送达记录持久化生效，既不调模型也不重发回执。
+  const thirdGateway = await runtime.gateway({
+    channels: [createWebhookChannel({ name: "inbox", path, secret, outboundUrl, fetch: () => assert.fail("已送达不应重复发送") })],
+  });
+  await thirdGateway.start({ listen: false });
+  const duplicate = await dispatch(thirdGateway, path, { method: "POST", headers: sign(Date.now() + 2), raw });
+  assert.equal(duplicate.statusCode, 204, duplicate.body);
+  const totalModelCalls = runtime.opened.reduce((sum, item) => sum + item.model.calls.length, 0);
+  assert.equal(totalModelCalls, 1);
+  const savedLog = await readSessionLog(runtime.opened[0].sessionLogPath);
+  assert.equal(savedLog.runs.filter((run) => run.status === "completed").length, 1);
+});
+
+test("Gateway 连续刷新未变化的会话列表时复用缓存，不重复读取历史日志字节", async t => {
+  const runtime = await fixture(t, { turns: { cached: [assistantReply({ text: "完成" })] } });
+  const gateway = await runtime.gateway();
+  await gateway.start({ listen: false });
+  const sent = await dispatch(gateway, "/api/sessions/cached/messages", { method: "POST", body: { text: "写一条历史" } });
+  assert.equal(sent.statusCode, 200, sent.body);
+  const logPath = runtime.opened[0].sessionLogPath;
+
+  const originalOpen = fs.open;
+  let openCount = 0;
+  const mocked = t.mock.method(fs, "open", async (target, ...args) => {
+    if (String(target) === logPath) openCount++;
+    return originalOpen(target, ...args);
+  });
+  syncBuiltinESMExports();
+  try {
+    const first = await gateway.pool.listDiagnostics();
+    assert.equal(first.sessions.length, 1);
+    assert.equal(openCount, 1);
+    const second = await gateway.pool.listDiagnostics();
+    assert.equal(second.sessions.length, 1);
+    assert.equal(openCount, 1);
+  } finally {
+    mocked.mock.restore();
+    syncBuiltinESMExports();
+  }
 });
 
 test("定时任务的前置过滤未命中时不调用主模型，命中时向目标会话追加 scheduled run", async t => {

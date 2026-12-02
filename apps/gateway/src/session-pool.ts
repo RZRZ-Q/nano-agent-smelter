@@ -5,7 +5,8 @@ import { composeApp, parseArgs, resolveModelConfig, type CliConfig, type Command
 import {
   CommandsToken, LoopToken, SessionToken, inspectLock, listSessionFiles, managedSessionDirectory, readSessionLog,
   type ApprovalCheckpoint, type ConversationMessage, type LockDiagnostic, type LoopRunOptions,
-  type Observer, type RunResult, type SessionHeaderV4, type SupplementRecord,
+  type Observer, type RunResult, type Session, type SessionFileScanCache, type SessionHeaderV4, type SessionRecord,
+  type SupplementRecord,
 } from "@smelter/core";
 import type { App, Awaitable } from "@smelter/kernel";
 import { summarizeUsage } from "@smelter/models";
@@ -41,6 +42,7 @@ export interface SessionIngressOptions {
   signal?: AbortSignal;
   decidedBy?: string;
   commandAccess?: "none" | "approval";
+  onCommitted?(session: Session, result: SessionMessageResult): Awaitable<void>;
 }
 
 export type SessionMessageResult =
@@ -210,6 +212,7 @@ export class SessionPool {
   private readonly sessionsDir: string;
   private readonly idleTimeoutMs: number;
   private readonly entries = new Map<string, ManagedSession>();
+  private readonly sessionFileCache: SessionFileScanCache = new Map();
   private readonly operations = new Set<Promise<unknown>>();
   private readonly closeErrors: unknown[] = [];
   private readonly shutdown = new AbortController();
@@ -251,10 +254,14 @@ export class SessionPool {
             throw error;
           }
           await this.options.onEvent?.(sessionId, { type: "supplement", supplement });
-          return { kind: "supplement", supplement, text: "" };
+          const response: SessionMessageResult = { kind: "supplement", supplement, text: "" };
+          await options.onCommitted?.(app.get(SessionToken), response);
+          return response;
         }
         const run = await this.startRun(entry, app, input, capture.observe, { signal });
-        return { kind: "run", run, text: capture.text };
+        const response: SessionMessageResult = { kind: "run", run, text: capture.text };
+        await options.onCommitted?.(app.get(SessionToken), response);
+        return response;
       }
 
       if (approvalCommand) {
@@ -270,7 +277,9 @@ export class SessionPool {
           observe: capture.observe, decidedBy: options.decidedBy, signal,
         }));
         await capture.write(command, `${capture.text ? "\n" : ""}${approvalText(approval)}`);
-        return { kind: "command", command, text: capture.text, run: capture.run, approval };
+        const response: SessionMessageResult = { kind: "command", command, text: capture.text, run: capture.run, approval };
+        await options.onCommitted?.(session, response);
+        return response;
       }
 
       const registered = app.has(CommandsToken) ? app.get(CommandsToken).get(command) : undefined;
@@ -279,7 +288,9 @@ export class SessionPool {
         args, session: app.get(SessionToken), loop, observer: capture.observe, write: (text) => capture.write(command, text),
       };
       await this.runExclusive(entry, "command", async () => { await registered.run(context); });
-      return { kind: "command", command, text: capture.text, run: capture.run };
+      const response: SessionMessageResult = { kind: "command", command, text: capture.text, run: capture.run };
+      await options.onCommitted?.(app.get(SessionToken), response);
+      return response;
     });
   }
 
@@ -346,11 +357,60 @@ export class SessionPool {
     }
   }
 
+  async findChannelDelivery<T>(
+    sessionId: string,
+    channel: string,
+    messageId: string,
+  ): Promise<{ reply: T | null; delivered: boolean } | undefined> {
+    validateSessionId(sessionId);
+    let records: readonly SessionRecord[] | undefined;
+    const live = this.entries.get(sessionId);
+    if (live?.app && !live.closing) {
+      records = live.app.get(SessionToken).records();
+    } else {
+      const location = await this.sessionDirectory();
+      if (!location) return undefined;
+      const path = resolve(location.directory, `${sessionId}${sessionSuffix}`);
+      const lock = await inspectLock(path);
+      if (lock && !lock.stale) rejectLocked(lock);
+      if (!await sessionLogExists(path)) return undefined;
+      const sessionLog = await readSessionLog(path);
+      if (sessionLog.isLegacy || sessionLog.header.cwd !== location.cwd) return undefined;
+      records = sessionLog.records;
+    }
+    let state: { reply: T | null; delivered: boolean } | undefined;
+    for (const record of records) {
+      if (record.type !== "plugin-event" || record.owner !== "gateway-channel" || record.schemaVersion !== "1") continue;
+      const { payload } = record;
+      if (payload.channel !== channel || payload.conversationId !== sessionId || payload.messageId !== messageId) continue;
+      if (record.eventType === "channel-committed") {
+        state = { reply: (payload.reply as T | null) ?? null, delivered: payload.delivered === true };
+      } else if (record.eventType === "channel-delivered" && state) {
+        state.delivered = true;
+      }
+    }
+    return state;
+  }
+
+  async recordChannelDelivered(sessionId: string, channel: string, messageId: string, signal?: AbortSignal): Promise<void> {
+    await this.useSession(sessionId, false, this.signal(signal), async (_entry, app) => {
+      const session = app.get(SessionToken);
+      if (session.writable) {
+        await session.appendPluginEvent({
+          owner: "gateway-channel",
+          schemaVersion: "1",
+          eventType: "channel-delivered",
+          payload: { channel, conversationId: sessionId, messageId },
+        });
+      }
+    });
+  }
+
   async listDiagnostics(): Promise<SessionPoolDiagnostics> {
     const location = await this.sessionDirectory();
     if (!location) return { sessions: [], errors: [] };
     const { cwd, directory, root } = location;
-    const { entries, excluded, diagnostics } = await listSessionFiles(cwd, root);
+    const { entries, excluded, diagnostics } = await listSessionFiles(cwd, root, { cache: this.sessionFileCache });
     const names = await readdir(directory).catch((error: unknown) => {
       if (errorCode(error) !== "ENOENT") throw error;
       return [];
