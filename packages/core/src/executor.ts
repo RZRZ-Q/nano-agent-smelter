@@ -35,11 +35,19 @@ export function serialExecutorPlugin(): Plugin {
 
       ctx.provide(ExecutorToken, {
         async rejectTool(call, { cwd, scope, blockedBy, reason, commit }) {
-          await commitDenial({ name: call.name, callId: call.id, args: structuredClone(call.arguments),
-            cwd, signal: scope.signal, scope, blockedBy, reason }, {
+          const args = structuredClone(call.arguments);
+          const target = tools.get(call.name)?.resolveHookTarget?.(structuredClone(args));
+          await hooks.notifyDenied({ name: call.name, callId: call.id, args, cwd, signal: scope.signal, scope, blockedBy, reason });
+          if (target) {
+            await hooks.notifyDenied({
+              name: target.name, callId: call.id, args: structuredClone(target.args),
+              cwd, signal: scope.signal, scope, blockedBy, reason,
+            });
+          }
+          await commit({
             role: "toolResult", toolCallId: call.id, toolName: call.name,
             content: [{ type: "text", text: `审批拒绝：${reason}` }], isError: true, timestamp: Date.now(),
-          }, commit, true);
+          });
         },
         async executeBatch(calls, {
           cwd, scope, startIndex = 0, approvedCheckpoint, approvedCheckpoints = [], toolTimeoutMs, notice, commit, onSuspend,

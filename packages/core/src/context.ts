@@ -131,7 +131,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const active = assemblyFor(configuration, session.activeContext(), projectionVersion);
           const tokensBefore = estimateTokens(contextMessages(active));
           let tailOverhead = 0;
-          if (!force && tokensBefore <= budget) {
+          if (!force) {
             const prepared = await collectTail(active, scope);
             const totalBefore = estimateTokens(contextMessages(prepared));
             if (totalBefore <= budget) return prepared;
@@ -146,8 +146,13 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const maxCut = latestBatch >= fromMessage && latestBatch > goal ? latestBatch : raw.length - 1;
           const cutLimit = force && goal > fromMessage ? Math.min(goal, maxCut) : maxCut;
           const cuts = historyCutPoints(raw).filter(index => index > fromMessage && index <= cutLimit);
+          const protectedIndices = new Set([goal, ...supplements]);
+          const retainedTokensAt = (cut: number) => {
+            const retained = raw.filter((_message, index) => index >= cut || protectedIndices.has(index));
+            return estimateTokens(contextMessages(assemblyFor(configuration, retained, projectionVersion)));
+          };
           let firstRetainedMessage = cuts.at(-1);
-          if (!force) {
+          if (!force && cuts.length) {
             const available = Math.max(0, budget - tailOverhead);
             let suffixTokens = 0;
             let suffix = raw.length;
@@ -156,17 +161,20 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
               if (suffixTokens > available * 0.2) break;
               suffix--;
             }
-            firstRetainedMessage = cuts.find(index => index >= suffix) ?? firstRetainedMessage;
+            const preferred = cuts.find(index => index >= suffix) ?? firstRetainedMessage!;
+            const summaryHeadroom = Math.min(256, Math.max(64, Math.floor(available * 0.2)));
+            firstRetainedMessage =
+              cuts.find(index => index >= preferred && retainedTokensAt(index) + tailOverhead + summaryHeadroom <= budget)
+              ?? cuts.find(index => index >= preferred && retainedTokensAt(index) + tailOverhead < budget)
+              ?? firstRetainedMessage;
           }
           if (firstRetainedMessage === undefined) {
             throw new ContextLimitError("context_limit: 没有可压缩的完整历史，当前目标与近期工具批次已保留");
           }
 
-          const protectedIndices = new Set([goal, ...supplements]);
-          const retained = raw.filter((_message, index) => index >= firstRetainedMessage || protectedIndices.has(index));
-          const tokensRetained = estimateTokens(contextMessages(assemblyFor(configuration, retained, projectionVersion)));
-          if (tokensRetained >= tokensBefore || tokensRetained >= budget) {
-            throw new ContextLimitError("context_limit: 保留的目标、完整工具批次与静态前缀已占满可用空间");
+          const tokensRetained = retainedTokensAt(firstRetainedMessage);
+          if (tokensRetained >= tokensBefore || tokensRetained + tailOverhead >= budget) {
+            throw new ContextLimitError("context_limit: 保留的目标、完整工具批次、静态前缀与尾部观察已占满可用空间");
           }
 
           const segment = compactionSegment(raw, previous, firstRetainedMessage, protectedIndices);

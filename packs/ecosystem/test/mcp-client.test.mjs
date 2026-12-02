@@ -276,6 +276,26 @@ test("MCP 只读资格须由宿主 readOnlyTools 或 trustReadOnlyAnnotations �
   assert.equal(called, 1);
 });
 
+test("拒绝委派 MCP 工具的审批断点时，onDenied 同时通知外层 mcp_call 与目标工具名", async t => {
+  const project = await tempProject(t);
+  const { tools, hooks, executor, scope, completed } = await setupPlugin(t, project,
+    { servers: [await nodeServer(project, "echo.text")], discovery: "deferred" });
+  const denied = [];
+  hooks.onDenied("audit", input => { denied.push({ name: input.name, callId: input.callId, args: input.args, blockedBy: input.blockedBy, reason: input.reason }); });
+  const call = { id: "call-reject-mcp", name: "mcp_call", arguments: { server: "local", tool: "echo.text", arguments: { text: "敏感参数" } } };
+  await executor.rejectTool(call, {
+    cwd: project.cwd, scope, blockedBy: "policy-guard", reason: "人工拒绝",
+    async commit(message) { completed.push(message); },
+  });
+  assert.equal(tools.get("mcp_call").effects.readOnly, false);
+  assert.deepEqual(denied.map(item => item.name), ["mcp_call", "mcp__local__echo_text"]);
+  assert.equal(denied[1].callId, "call-reject-mcp");
+  assert.deepEqual(denied[1].args, { text: "敏感参数" });
+  assert.equal(denied[1].blockedBy, "policy-guard");
+  assert.equal(denied[1].reason, "人工拒绝");
+  assert.equal(completed.at(-1).isError, true);
+});
+
 test("MCP 超长响应通过执行环境写入显式配置的相对工件目录", async t => {
   const project = await tempProject(t);
   const environment = {

@@ -235,6 +235,40 @@ test("尾部观察撑满上下文预算时自动压缩可压缩历史，不直�
   assert.ok(estimateTokens(contextMessages(prepared)) <= context.inspect(configuration).inputBudget);
 });
 
+test("历史已超窗时自动压缩仍计入尾部观察推进切点，固定尾部超限时提前拒压不浪费摘要调用", async t => {
+  await t.test("raw-already-over-budget", async st => {
+    const { app, scope, session, configuration, context, fake, requestCompact } =
+      await setup(st, [assistantReply({ text: "压缩摘要。" })]);
+    const hooks = app.get(HooksToken);
+    await session.appendMessage(scope.runId, user("当前主目标"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "A".repeat(2600) }));
+    await session.appendMessage(scope.runId, user("中间过程"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "B".repeat(1600) }));
+    await session.appendMessage(scope.runId, user("收尾问题"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "简短答复" }));
+    // 原始历史本身已超 budget (1022)，再叠加约 400 token 的尾部观察；必须计入尾部并推进切点才能压进预算。
+    hooks.tailContext("steady-tail", () => observation("steady-tail", "T".repeat(1500)));
+    const prepared = await context.prepare({ scope, configuration, requestCompact });
+    assert.equal(fake.calls.length, 1);
+    assert.equal(session.latestCompaction()?.reason, "auto");
+    assert.ok(estimateTokens(contextMessages(prepared)) <= context.inspect(configuration).inputBudget);
+  });
+
+  await t.test("fixed-tail-alone-too-large", async st => {
+    const { app, scope, session, configuration, context, fake, requestCompact } =
+      await setup(st, [assistantReply({ text: "不应触发摘要" })]);
+    const hooks = app.get(HooksToken);
+    await session.appendMessage(scope.runId, user("当前主目标"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "A".repeat(2000) }));
+    await session.appendMessage(scope.runId, user("继续"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "简短回复" }));
+    hooks.tailContext("huge-tail", () => observation("huge-tail", "观".repeat(1600)));
+    await assert.rejects(context.prepare({ scope, configuration, requestCompact }), ContextLimitError);
+    assert.equal(fake.calls.length, 0);
+    assert.equal(session.latestCompaction(), undefined);
+  });
+});
+
 test("工具限制同时约束调用查找和模型声明，保留效果元数据及严格参数验证", async t => {
   await tempProject(t);
   const app = await boot([toolsPlugin()]);

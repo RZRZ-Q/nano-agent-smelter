@@ -153,6 +153,7 @@ export function camelGuardPlugin({
       const session = ctx.get(SessionToken);
       const ledger = new CapabilityLedger();
       const pendingMcp = new Map<string, PendingMcpCall>();
+      const deniedCalls = new Set<string>();
       const controlFlow = new Map<string | undefined, SourceLabel>();
 
       function trackMcpCall({ runId, signal }: RunScope, callId: string, name: string, args: unknown) {
@@ -302,7 +303,9 @@ export function camelGuardPlugin({
       ctx.defer(hooks.onDenied(ctx.name, async ({ blockedBy, callId, name, args, reason, scope }) => {
         const pending = pendingMcp.get(scope.runId);
         if (pending?.callId === callId || pending?.innerCallId === callId) pending.clear();
-        if (onViolation === "checkpoint" && blockedBy === ctx.name) {
+        const key = `${scope.runId}:${callId}`;
+        if (onViolation === "checkpoint" && blockedBy === ctx.name && !deniedCalls.has(key)) {
+          deniedCalls.add(key);
           await append(scope.runId, { phase: "denied", callId, toolName: policyToolName(name, args), reason });
         }
       }));
