@@ -911,7 +911,7 @@ test("--extension 加载官方 Router 后，--replace model-registry 可装配 r
   assert.match(result.stdout, /路由模型已响应/);
 });
 
-test("--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动", async t => {
+test("--extension 按实际依赖安装，两种声明顺序均能在 Loop 封闭前注册工具", async t => {
   const project = await offlineProject(t);
   const superAgentUrl = import.meta.resolve("@smelter/pack-super-agent");
   const subagentExt = join(project.cwd, "subagent-ext.mjs");
@@ -922,22 +922,26 @@ test("--extension 保持依赖链顺序：subagentPlugin 与后续消费 Subagen
   `);
   await writeFile(consumerExt, `
     import { SubagentToken } from ${JSON.stringify(superAgentUrl)};
+    import { ToolsToken } from ${JSON.stringify(import.meta.resolve("@smelter/core"))};
     export default {
       name: "subagent-consumer",
-      requires: [SubagentToken],
+      requires: [SubagentToken, ToolsToken],
       setup(ctx) {
         if (!ctx.get(SubagentToken)) throw new Error("Subagent 服务缺失");
+        ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
+          schema: { name: "consumer_probe", description: "注册时机", parameters: { type: "object" } },
+          async execute() { return { content: [] }; },
+        }));
       },
     };
   `);
-  const result = await invoke(project, [
-    ...project.modelArgs,
-    "--extension", subagentExt,
-    "--extension", consumerExt,
-    "--prompt", "/usage",
-  ]);
-  assert.equal(result.code, 0, result.stderr);
-  assert.match(result.stdout, /会话用量/);
+  for (const pair of [[consumerExt, subagentExt], [subagentExt, consumerExt]]) {
+    const result = await invoke(project, [
+      ...project.modelArgs, "--extension", pair[0], "--extension", pair[1], "--prompt", "/usage",
+    ]);
+    assert.equal(result.code, 0, result.stderr);
+    assert.match(result.stdout, /会话用量/);
+  }
 });
 
 test("CLI --approval checkpoint 与 deferred MCP 及第三方 readOnlyHint 联用：不可信注解不免审，批准后正常执行", async t => {
@@ -1032,4 +1036,92 @@ test("CLI --approval checkpoint 与 deferred MCP 及第三方 readOnlyHint 联�
   assert.match(result.stderr, /待审批 mcp_call/);
   assert.match(result.stdout, /结果：sum=6 isError=false/);
   assert.doesNotMatch(result.stdout, /要求审批/);
+});
+
+test("--approval checkpoint 放行只读 verificationCheck，且兼容无 extensionScheduling 的旧断点续跑", async t => {
+  const project = await tempProject(t);
+  await exec("git", ["init", "-q"], { cwd: project.cwd, env: project.env });
+  await writeFile(join(project.cwd, "tracked.txt"), "ok");
+  await exec("git", ["add", "tracked.txt"], { cwd: project.cwd, env: project.env });
+
+  const superAgentUrl = import.meta.resolve("@smelter/pack-super-agent");
+  const coreUrl = import.meta.resolve("@smelter/core");
+  const testKitUrl = import.meta.resolve("@smelter/test-kit");
+  const verifyExt = join(project.cwd, "verify-ext.mjs");
+  await writeFile(verifyExt, `
+    import { verificationPlugin } from ${JSON.stringify(superAgentUrl)};
+    export default verificationPlugin({
+      inputs: ["."],
+      check: {
+        schema: { name: "readonly_verify", description: "只读核验", parameters: { type: "object" } },
+        effects: { readOnly: true },
+        async execute(_args, { cwd, environment, signal }) {
+          const out = await environment.spawn({ command: ${JSON.stringify(process.execPath)}, args: ["-e", "process.stdout.write('verified-ok')"], cwd }, signal);
+          return { isError: out.code !== 0, content: [{ type: "text", text: out.stdout }] };
+        },
+      },
+    });
+  `);
+  const needsModelExt = join(project.cwd, "needs-model.mjs");
+  await writeFile(needsModelExt, `
+    import { ModelToken } from ${JSON.stringify(coreUrl)};
+    export default { name: "needs-model-ext", requires: [ModelToken], setup() {} };
+  `);
+  const modelPlugin = join(project.cwd, "approval-verify-model.mjs");
+  await writeFile(modelPlugin, `
+    import { ModelToken } from ${JSON.stringify(coreUrl)};
+    import { assistantReply } from ${JSON.stringify(testKitUrl)};
+    export default {
+      name: "approval-verify-model",
+      requires: [],
+      setup(ctx) {
+        ctx.provide(ModelToken, {
+          selection: { provider: "fake", id: "verify-model", role: "lead" },
+          limits: { contextWindow: 128000, maxOutputTokens: 4096 },
+          async generate(messages, { onText }) {
+            const last = messages.at(-1);
+            if (last?.role === "toolResult") {
+              await onText("全部完成");
+              return assistantReply({ provider: "fake", model: "verify-model", text: "全部完成" });
+            }
+            return assistantReply({
+              provider: "fake", model: "verify-model", stopReason: "toolUse",
+              content: [{ type: "toolCall", id: "w1", name: "write", arguments: { path: "out.txt", content: "hi" } }],
+            });
+          },
+        });
+      },
+    };
+  `);
+
+  const session = join(project.cwd, "legacy-and-verify.jsonl");
+  const suspended = await invoke(project, [
+    "--session", session, "--approval", "checkpoint",
+    "--extension", verifyExt, "--extension", needsModelExt,
+    "--replace", `model-registry=${modelPlugin}`, "--plain", "--prompt", "写文件并核验",
+  ]);
+  assert.equal(suspended.code, 0, suspended.stderr);
+  assert.match(suspended.stderr, /待审批 write/);
+
+  // 将配置改写为不含 extensionScheduling 的旧格式插件顺序，验证 legacyCheckpoint 分支能完整续跑并通过只读验收。
+  const lines = (await readFile(session, "utf8")).trim().split("\n").map(line => JSON.parse(line));
+  const config = lines.find(record => record.type === "configuration");
+  assert.equal(config.metadata.extensionScheduling, "ready");
+  delete config.metadata.extensionScheduling;
+  const idxExt = config.plugins.findIndex(p => p.name === "needs-model-ext");
+  const [moved] = config.plugins.splice(idxExt, 1);
+  const idxModel = config.plugins.findIndex(p => p.name === "approval-verify-model");
+  config.plugins.splice(idxModel + 1, 0, moved);
+  await writeFile(session, lines.map(record => JSON.stringify(record)).join("\n") + "\n");
+
+  const resumed = await invoke(project, [
+    "--resume", session, "--approval", "checkpoint",
+    "--extension", verifyExt, "--extension", needsModelExt,
+    "--replace", `model-registry=${modelPlugin}`, "--plain",
+  ], ["/approve\n", "/exit\n"]);
+  assert.equal(resumed.code, 0, resumed.stderr);
+  assert.match(resumed.stdout, /全部完成/);
+  assert.match(resumed.stdout, /最终验收 readonly_verify.*通过/);
+  assert.match(resumed.stdout, /verified-ok/);
+  assert.doesNotMatch(resumed.stdout, /等待审批：审查模式要求审批工具 readonly_verify/);
 });

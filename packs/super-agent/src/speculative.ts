@@ -127,7 +127,10 @@ export function speculativeExecutorPlugin({ maxEntries = 128, dependencyVersion:
           if (cache.size + active.size === maxEntries) cache.evictOldest();
 
           const previewScope = { ...scope, signal };
-          const input = { name, callId, args, cwd, signal, scope: previewScope };
+          const input: ToolHookInput = {
+            name, callId, args, cwd, signal, scope: previewScope,
+            ...(tool.effects !== undefined ? { effects: { ...tool.effects } } : {}),
+          };
           const done = Promise.resolve().then(async () => {
             let candidate: Candidate | undefined;
             try {

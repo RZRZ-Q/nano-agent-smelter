@@ -1,6 +1,7 @@
 import assert from "node:assert/strict";
 import { once } from "node:events";
-import { readFile } from "node:fs/promises";
+import { execFileSync } from "node:child_process";
+import { mkdir, readFile, writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { test } from "node:test";
 import { setImmediate as nextTurn, setTimeout as delay } from "node:timers/promises";
@@ -12,8 +13,9 @@ import {
 import { boot } from "@smelter/kernel";
 import { budgetLedgerPlugin, modelRegistryPlugin } from "@smelter/models";
 import { assistantReply, createFakeModel, createMockFetch, tempProject } from "@smelter/test-kit";
-import { createHostEnvironment, hostEnvironmentPlugin } from "@smelter/tools";
+import { bashPlugin, createHostEnvironment, hostEnvironmentPlugin } from "@smelter/tools";
 import { SubagentToken, subagentPlugin } from "../dist/subagent.js";
+import { verificationPlugin, verificationVersion } from "../dist/index.js";
 
 const observer = { text() {}, notice() {} };
 const limits = { contextWindow: 8192, maxOutputTokens: 256 };
@@ -24,7 +26,7 @@ const toolTurn = (...content) => assistantReply({ content, stopReason: "toolUse"
 const toolNames = messages => messages[0].toolsAdded.map(tool => tool.name);
 const events = session => session.records().filter(record => record.type === "plugin-event" && record.owner === "subagent");
 
-async function harness(t, project, model, { options, install, maxRequests = 20 } = {}) {
+async function harness(t, project, model, { options, install, maxRequests = 20, maxMainRequests } = {}) {
   const app = await boot([
     memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hostEnvironmentPlugin({ root: project.cwd }),
     budgetLedgerPlugin({
@@ -33,7 +35,7 @@ async function harness(t, project, model, { options, install, maxRequests = 20 }
     }, { useSession: true }),
     model, hooksPlugin(), toolsPlugin(), subagentPlugin(options), ...(install ? [install] : []),
     contextPlugin(), serialExecutorPlugin(),
-    loopPlugin({ systemPrompt: "父任务私有前缀", sources: [], plugins: [] }, { bindBudgetLedger: true }),
+    loopPlugin({ systemPrompt: "父任务私有前缀", sources: [], plugins: [] }, { bindBudgetLedger: true, maxRequests: maxMainRequests }),
   ]);
   t.after(() => app.close());
   return {
@@ -51,7 +53,8 @@ async function parentScope(runtime, signal = new AbortController().signal) {
 function checkChild(messages, options, prompt, expectedTools) {
   assert.equal(options.role, "subagent");
   assert.equal(toolNames(messages).join(","), expectedTools);
-  assert.deepEqual(messages.slice(1).map(({ role, content }) => [role, content]), [["user", prompt]]);
+  assert.deepEqual(messages.slice(1, -1).map(({ role, content }) => [role, content]), [["user", prompt]]);
+  assert.match(messages.at(-1).content, /还剩 8 次（含本次）/);
   assert.doesNotMatch(messages[0].content, /父任务私有前缀/);
 }
 
@@ -88,7 +91,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和会�
       return toolTurn(toolCall("forbidden-write", "write", { path: "forbidden.txt", content: "禁止" }));
     },
     messages => {
-      assert.equal(messages.at(-1).isError, true);
+      assert.equal(messages.findLast(message => message.role === "toolResult").isError, true);
       return assistantReply({ text: "探索结果" });
     },
     (messages, options) => {
@@ -101,8 +104,9 @@ test("子任务角色限制工具并使用独立上下文、模型路由和会�
       );
     },
     messages => {
-      assert.deepEqual(messages.slice(-3).map(message => message.isError), [false, true, false]);
-      assert.match(messages.at(-2).content[0].text, /父任务中处理审批/);
+      const results = messages.filter(message => message.role === "toolResult");
+      assert.deepEqual(results.map(message => message.isError), [false, true, false]);
+      assert.match(results[1].content[0].text, /父任务中处理审批/);
       return assistantReply({ text: "实现结果" });
     },
     (messages, options) => {
@@ -110,7 +114,7 @@ test("子任务角色限制工具并使用独立上下文、模型路由和会�
       return toolTurn(toolCall("verify", "verify_evidence", {}));
     },
     messages => {
-      assert.equal(messages.at(-1).isError, false);
+      assert.equal(messages.findLast(message => message.role === "toolResult").isError, false);
       return assistantReply({ text: "验证结果" });
     },
     messages => {
@@ -199,6 +203,64 @@ test("子任务角色限制工具并使用独立上下文、模型路由和会�
   }
 });
 
+test("verifier 首次请求前执行核验，父模型收到原始结果，子模型的结论不能掩盖失败或策略拒绝", async t => {
+  for (const mode of ["通过", "失败", "策略拒绝"]) {
+    await t.test(mode, async t => {
+      const project = await tempProject(t);
+      const path = join(project.sessionsDir, "verifier.jsonl");
+      const toolName = "check_startup";
+      const output = mode === "通过" ? "exit=0 consumer ready" : "exit=1 缺少依赖";
+      const observed = mode === "策略拒绝" ? "维护窗口" : output;
+      let executions = 0;
+      const fake = createFakeModel([
+        () => toolTurn(spawn("verifier", "确认 CLI 能启动")),
+        messages => {
+          assert.ok(messages.some(message => message.role === "user" && message.content.includes(observed)));
+          return toolTurn(toolCall("read", "read", { path: "missing.txt" }));
+        },
+        () => assistantReply({ text: "仅看源码，我认为已修好" }),
+        messages => {
+          const report = messages.findLast(message => message.role === "toolResult");
+          assert.equal(report.isError, mode !== "通过");
+          assert.equal(report.details.status, mode === "通过" ? "completed" : "failed");
+          assert.equal(report.details.verification.toolName, toolName);
+          assert.ok(report.content[0].text.includes(observed));
+          assert.ok(report.content[0].text.includes("仅看源码"));
+          return assistantReply({ text: "已收到核验回执" });
+        },
+      ]);
+      const runtime = await harness(t, project, fake.plugin, {
+        options: {
+          sessionPath: () => path,
+          verificationCheck: toolName,
+          verificationTools: [{
+            schema: { name: toolName, description: "启动核验", parameters: { type: "object" } },
+            effects: { readOnly: true },
+            async execute() {
+              executions++;
+              return { isError: mode === "失败", content: [{ type: "text", text: output }] };
+            },
+          }],
+        },
+        install: {
+          name: "check-policy", requires: [HooksToken], setup(ctx) {
+            ctx.defer(ctx.get(HooksToken).beforeTool(ctx.name, ({ name }) => name === toolName && mode === "策略拒绝"
+              ? { allow: false, reason: "维护窗口" } : { allow: true }));
+          },
+        },
+      });
+      assert.equal((await runtime.loop.run("验证修复", observer)).status, "completed");
+      fake.assertExhausted();
+      assert.equal(executions, mode === "策略拒绝" ? 0 : 1);
+      const { records } = await readSessionLog(path);
+      const receipt = records.findIndex(record => record.eventType === "verification-result");
+      assert.ok(receipt > records.findIndex(record => record.eventType === "verification-start"));
+      assert.ok(receipt < records.findIndex(record => record.type === "request"));
+      assert.deepEqual(events(runtime.session).at(-1).payload.verification, records[receipt].payload.result);
+    });
+  }
+});
+
 test("父任务与并行子任务共用模型预算预留与超额冻结", { timeout: 5_000 }, async t => {
   const project = await tempProject(t);
   const routes = new Map(["offline-lead", "offline-child"].map(model => [model, {
@@ -270,6 +332,9 @@ test("父任务与并行子任务共用模型预算预留与超额冻结", { tim
     assert.match(result.reason, /task_budget_overrun/);
   }
   assert.equal(mock.requests.length, 2);
+  const [parentTail, childTail] = mock.requests.map(({ body }) => JSON.parse(body).messages.at(-1).content);
+  assert.match(parentTail, /还剩 2 次（含本次）/);
+  assert.match(childTail, /还剩 1 次（含本次）/);
   mock.assertExhausted();
 });
 
@@ -443,4 +508,119 @@ test("关闭父应用会取消所有直接子任务并等待父会话日志写�
   assert.deepEqual(saved.map(record => [record.payload.role, record.payload.status]), [
     ["worker", "cancelled"], ["verifier", "cancelled"],
   ]);
+});
+
+test("最终验收绑定输入内容，覆盖子任务回执后的 shell 修改、未跟踪文件、删除及额度用尽", async t => {
+  for (const atLimit of [false, true]) await t.test(atLimit ? "最后一次请求仍核验" : "失败进入父模型且在新版本复验", async t => {
+    const project = await tempProject(t);
+    execFileSync("git", ["init", "-q"], { cwd: project.cwd, env: project.env });
+    await writeFile(join(project.cwd, "tracked"), "tracked");
+    execFileSync("git", ["add", "tracked"], { cwd: project.cwd, env: project.env });
+    const executions = [];
+    const check = {
+      schema: { name: "check_version", description: "读取候选输入", parameters: { type: "object" } },
+      effects: { readOnly: true }, async execute() {
+        const value = await readFile(join(project.cwd, "candidate"), "utf8").catch(error => {
+          if (error.code === "ENOENT") return "original";
+          throw error;
+        });
+        executions.push(value);
+        return { isError: value === "bad", content: [{ type: "text", text: "candidate=" + value }] };
+      },
+    };
+    const turns = [toolTurn(spawn("verifier", "验证当前版本")), assistantReply({ text: "已收到回执" }),
+      toolTurn(toolCall("modify", "bash", { command: "printf bad > candidate" }))];
+    if (!atLimit) turns.push(assistantReply({ text: "完成" }), messages => {
+      assert.ok(messages.some(m => m.role === "user" && m.content.includes("candidate=bad")));
+      return toolTurn(toolCall("fix", "bash", { command: "rm tracked && printf good > candidate" }));
+    }, assistantReply({ text: "重新交付" }));
+    const fake = createFakeModel(turns);
+    const runtime = await harness(t, project, fake.plugin, { install: bashPlugin(), maxMainRequests: atLimit ? 2 : 12,
+      options: { verificationTools: [check], verificationCheck: "check_version", verificationInputs: ["."] } });
+    const result = await runtime.loop.run("改动并验收", observer);
+    assert.equal(result.status, atLimit ? "limited" : "completed", result.reason);
+    assert.deepEqual(executions, atLimit ? ["original", "bad"] : ["original", "bad", "good"]);
+    const log = runtime.session.records().filter(r => r.type === "plugin-event" && r.owner === "coding-verification");
+    const receipts = log.filter(r => r.eventType === "receipt");
+    assert.equal(new Set(receipts.map(r => r.payload.version)).size, executions.length);
+    assert.equal(log.at(-1).payload.receipt, receipts.at(-1).payload.id);
+    assert.equal(log.at(-1).payload.passed, !atLimit);
+  });
+});
+
+test("编码任务跨不同查询提醒一次，同版失败只回传续跑一次", async t => {
+  const project = await tempProject(t);
+  execFileSync("git", ["init", "-q"], { cwd: project.cwd, env: project.env });
+  const calls = Array.from({ length: 9 }, (_, i) => toolTurn(toolCall(String(i), "bash", { command: "echo " + i })));
+  const fake = createFakeModel([...calls, assistantReply({ text: "完成" }), assistantReply({ text: "仍未处理" })]);
+  let runs = 0;
+  const runtime = await harness(t, project, fake.plugin, { install: bashPlugin(), options: {
+    verificationInputs: ["."], verificationCheck: "check", verificationTools: [{
+      schema: { name: "check", description: "失败的验收", parameters: { type: "object" } }, effects: { readOnly: true },
+      async execute() { runs++; return { isError: true, content: [{ type: "text", text: "FAIL" }] }; },
+    }],
+  } });
+  const result = await runtime.loop.run("修复并验收", observer);
+  assert.equal(result.status, "failed", result.reason);
+  assert.equal(result.reason, "verification_failed");
+  assert.equal(runs, 1);
+  const requests = runtime.session.records().filter(r => r.type === "request");
+  assert.equal(requests.filter(r => r.tailObservations.some(o => o.source === "progress")).length, 1);
+  assert.equal(requests.filter(r => r.tailObservations.some(o => o.source === "verification")).length, 1);
+});
+
+test("验收工具经 ExecutionEnvironment.spawn 执行、禁止直接 writeBytes，且指纹兼容嵌套 Git 仓库与独立插件", async t => {
+  const project = await tempProject(t);
+  execFileSync("git", ["init", "-q"], { cwd: project.cwd, env: project.env });
+  await writeFile(join(project.cwd, "a.txt"), "v1");
+  execFileSync("git", ["add", "a.txt"], { cwd: project.cwd, env: project.env });
+  const nested = join(project.cwd, "nested-sub");
+  await mkdir(nested);
+  execFileSync("git", ["init", "-q"], { cwd: nested, env: project.env });
+  await writeFile(join(nested, "inner.txt"), "one");
+
+  const env = createHostEnvironment({ root: project.cwd });
+  const fakeScope = { sessionId: "s", runId: "r", rootTaskId: "r", signal: new AbortController().signal, environment: env };
+  const v1 = await verificationVersion(fakeScope, project.cwd, ["."]);
+  await writeFile(join(nested, "inner.txt"), "two");
+  const v2 = await verificationVersion(fakeScope, project.cwd, ["."]);
+  assert.notEqual(v1, v2);
+
+  let writeRejected = false;
+  let spawnOutput = "";
+  const envCheck = {
+    schema: { name: "env_check", description: "经环境执行检查", parameters: { type: "object" } },
+    effects: { readOnly: true },
+    async execute(_args, context) {
+      try {
+        await context.environment.writeBytes(join(context.cwd, "should-fail.txt"), Buffer.from("x"), context.signal);
+      } catch (error) {
+        writeRejected = /不能直接写入/.test(error.message);
+      }
+      const spawned = await context.environment.spawn({
+        command: process.execPath, args: ["-e", "process.stdout.write('spawn-ok')"], cwd: context.cwd,
+      }, context.signal);
+      spawnOutput = spawned.stdout;
+      return { isError: spawned.code !== 0, content: [{ type: "text", text: spawned.stdout }] };
+    },
+  };
+
+  // 独立 verificationPlugin 不暴露 spawn_subagent，且在 beforeSettle 中允许经 environment.spawn 执行。
+  const fake = createFakeModel([messages => {
+    assert.equal(toolNames(messages).includes("spawn_subagent"), false);
+    return assistantReply({ text: "已完成" });
+  }]);
+  const app = await boot([
+    memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hostEnvironmentPlugin({ root: project.cwd }),
+    fake.plugin, hooksPlugin(), toolsPlugin(),
+    verificationPlugin({ check: envCheck, inputs: ["."] }),
+    contextPlugin(), serialExecutorPlugin(),
+    loopPlugin({ systemPrompt: "独立验收测试", sources: [], plugins: [] }),
+  ]);
+  t.after(() => app.close());
+  const result = await app.get(LoopToken).run("验证", observer);
+  assert.equal(result.status, "completed", result.reason);
+  assert.equal(writeRejected, true);
+  assert.equal(spawnOutput, "spawn-ok");
+  fake.assertExhausted();
 });

@@ -1,14 +1,15 @@
 import { randomUUID } from "node:crypto";
 import { resolve } from "node:path";
 import {
-  ExecutionEnvironmentToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
+  ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
   contextPlugin, historyReadPlugin, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin,
   serialExecutorPlugin, sessionPlugin, toolsPlugin,
   type ExecutionEnvironment, type HookRegistry, type ModelService, type RunResult, type RunScope,
-  type Session, type ToolDefinition, type ToolHookInput,
+  type Session, type ToolDefinition, type ToolHookInput, type ToolResultMessage,
 } from "@smelter/core";
 import { boot, token, type App, type Awaitable, type Dispose, type Plugin } from "@smelter/kernel";
 import { bashPlugin, editPlugin, readPlugin, writePlugin } from "@smelter/tools";
+import { installVerification } from "./verification.js";
 
 const roleInstructions = {
   explorer: "你负责只读探索。报告找到的证据及其位置。",
@@ -31,6 +32,7 @@ export interface SubagentResult {
   status: RunResult["status"];
   turns: number;
   summary: string;
+  verification?: ToolResultMessage;
   reason?: string;
 }
 
@@ -39,6 +41,10 @@ export interface SubagentOptions {
   maxRequests?: number;
   workerTools?: readonly ((keyof typeof builtInTools) | ToolDefinition)[];
   verificationTools?: readonly ToolDefinition[];
+  /** 每次委派 verifier 时，在首次模型请求前执行的无参只读工具。 */
+  verificationCheck?: string;
+  /** 对这些 Git 输入的最终版本运行同一项检查。路径相对任务工作目录，可包含目录。 */
+  verificationInputs?: readonly string[];
   /** 工厂为每个 worker 创建独占执行环境，由子应用关闭。 */
   workerEnvironment?: (scope: RunScope) => Awaitable<
     (ExecutionEnvironment & { dispose?: Dispose }) | { environment: ExecutionEnvironment; dispose: Dispose }
@@ -87,6 +93,10 @@ function childTools(role: SubagentRole, options: SubagentOptions): Plugin[] {
     }
   }
   if (role === "verifier") {
+    if (options.verificationCheck !== undefined &&
+        !options.verificationTools?.some(tool => tool.schema.name === options.verificationCheck)) {
+      throw new Error(`必跑核验未注册为验证工具：${options.verificationCheck}`);
+    }
     for (const tool of options.verificationTools ?? []) {
       if (tool.effects?.readOnly !== true) throw new Error(`验证工具必须声明只读：${tool.schema.name}`);
       definitions.push(tool);
@@ -102,6 +112,11 @@ function childTools(role: SubagentRole, options: SubagentOptions): Plugin[] {
     });
   }
   return plugins;
+}
+
+function verificationText(result: ToolResultMessage): string {
+  const output = result.content.filter(block => block.type === "text").map(block => block.text).join("\n");
+  return `运行核验 ${result.toolName}（${result.isError ? "失败" : "通过"}）\n${output}`;
 }
 
 export async function runSubagent(request: SubagentRequest, options: SubagentRuntime): Promise<SubagentResult> {
@@ -123,6 +138,7 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
   let started: Promise<unknown> | undefined;
   let ended: RunResult | undefined;
   let summary = "";
+  let verification: ToolResultMessage | undefined;
   let failure: { reason: string } | undefined;
   let timedOut = false;
 
@@ -205,8 +221,11 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
     }), { maxRequests }));
     app = await boot(plugins, { signal });
     const session = app.get(SessionToken);
+    const loop = app.get(LoopToken);
+    const executor = app.get(ExecutorToken);
+    const childEnvironment = app.get(ExecutionEnvironmentToken);
     childSessionId = session.header.sessionId;
-    ended = await app.get(LoopToken).run(prompt, {
+    ended = await loop.run(prompt, {
       text() {}, notice() {},
       async message(message) {
         if (!started) {
@@ -214,6 +233,23 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
           childRunId = run?.runId;
           // 父会话日志先记录子任务启动，再允许子 Loop 请求模型。
           await start();
+          if (role === "verifier" && options.verificationCheck !== undefined && run) {
+            const call = { type: "toolCall" as const, id: randomUUID(), name: options.verificationCheck, arguments: {} };
+            const event = { owner: "subagent", schemaVersion: "1", runId: run.runId };
+            // 此调用由宿主发起，单独记为插件事件；执行、拒绝和审计沿用子任务的执行器与父策略。
+            await session.appendPluginEvent({ ...event, eventType: "verification-start", payload: { call } });
+            await executor.executeBatch([call], {
+              cwd: childEnvironment.root,
+              scope: { ...scope, parentRunId: scope.runId, sessionId: session.header.sessionId,
+                runId: run.runId, signal, environment: childEnvironment },
+              notice() {},
+              async commit(result) {
+                await session.appendPluginEvent({ ...event, eventType: "verification-result", payload: { result } });
+                verification = result;
+                await loop.supplement(verificationText(result), call.id);
+              },
+            });
+          }
         }
         if (message.role === "assistant") {
           summary = message.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
@@ -238,13 +274,17 @@ export async function runSubagent(request: SubagentRequest, options: SubagentRun
 
   const childStatus = ended?.status ?? "cancelled";
   const hitTimeout = timedOut && childStatus === "cancelled" && ended?.reason !== "model_aborted";
-  const status = failure ? "failed" : hitTimeout ? "limited" : childStatus;
-  const reason = failure?.reason ?? (hitTimeout ? "time_limit" : ended?.reason)
+  const checkFailure = role === "verifier" && options.verificationCheck !== undefined && childStatus === "completed"
+    ? !verification ? "verification_not_run" : verification.isError ? "verification_failed" : undefined
+    : undefined;
+  const status = failure || checkFailure ? "failed" : hitTimeout ? "limited" : childStatus;
+  const reason = failure?.reason ?? checkFailure ?? (hitTimeout ? "time_limit" : ended?.reason)
     ?? (status === "cancelled" ? "cancelled" : undefined);
   const result: SubagentResult = {
     ...(childRunId === undefined ? {} : { childRunId }),
     ...(childSessionId === undefined ? {} : { childSessionId }),
     role, status, turns: ended?.modelRequests ?? 0, summary,
+    ...(verification ? { verification } : {}),
     ...(reason === undefined ? {} : { reason }),
   };
   await start();
@@ -256,10 +296,13 @@ export function subagentPlugin(options: SubagentOptions = {}): Plugin {
   return {
     name: "subagent",
     requires: [SessionToken, ModelToken, HooksToken, ToolsToken],
-    setup(ctx) {
+    async setup(ctx) {
       const model = ctx.get(ModelToken);
       const parentSession = ctx.get(SessionToken);
       const parentHooks = ctx.get(HooksToken);
+      const measured = options.verificationInputs && await installVerification(ctx, parentSession, parentHooks,
+        options.verificationTools?.find(tool => tool.schema.name === options.verificationCheck),
+        options.verificationInputs);
       const lifecycle = new AbortController();
       const active = new Set<Promise<SubagentResult>>();
       ctx.defer(async () => {
@@ -270,7 +313,9 @@ export function subagentPlugin(options: SubagentOptions = {}): Plugin {
         async run(request, scope) {
           lifecycle.signal.throwIfAborted();
           const signal = AbortSignal.any([scope.signal, ctx.signal, lifecycle.signal]);
-          const task = runSubagent(request, { ...options, model, parentSession, parentHooks, scope: { ...scope, signal } });
+          const verificationTools = measured && request.role === "verifier"
+            ? options.verificationTools?.map(tool => measured(tool, scope)) : options.verificationTools;
+          const task = runSubagent(request, { ...options, verificationTools, model, parentSession, parentHooks, scope: { ...scope, signal } });
           active.add(task);
           try {
             return await task;
@@ -294,7 +339,8 @@ export function subagentPlugin(options: SubagentOptions = {}): Plugin {
           const { role, prompt } = args as SubagentRequest;
           const result = await service.run({ role, prompt }, scope);
           return {
-            content: [{ type: "text", text: [result.summary, result.reason].filter(Boolean).join("\n") || `子任务 ${result.status}` }],
+            content: [{ type: "text", text: [result.verification && verificationText(result.verification),
+              result.summary, result.reason].filter(Boolean).join("\n") || `子任务 ${result.status}` }],
             isError: result.status !== "completed",
             details: { ...result },
           };
