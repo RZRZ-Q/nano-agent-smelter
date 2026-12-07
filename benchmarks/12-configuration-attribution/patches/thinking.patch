@@ -1,0 +1,57 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..f6e7080 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -7,7 +7,7 @@ import {
+   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
+   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
+ } from "@smelter/core";
+-import { boot, type App, type Plugin } from "@smelter/kernel";
++import { boot, type App, type Plugin, type Token } from "@smelter/kernel";
+ import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
+ import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin } from "@smelter/pack-super-agent";
+ import { resourcesPlugin } from "@smelter/resources";
+@@ -287,9 +287,24 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+   const afterModel: typeof external = [];
+   const afterContext: typeof external = [];
+   const afterLoop: typeof external = [];
++  // 内核按顺序单遍启动，不会自行延迟插件，因此外部插件之间的供应关系必须由安装顺序保证：
++  // 需要“只能由外部插件供应的服务”的插件（如依赖 SubagentToken 的扩展）必须与供应方
++  // （如 subagentPlugin）连续安装并保持注册先后，所以统一排到 model-registry 之后，
++  // 而不是按档位分桶提前；依赖 Loop/Context 档位的插件仍照旧后置，内置 slot 相对顺序不变。
++  const builtinProvided = new Set<symbol>(basePlugins.flatMap((plugin) =>
++    plugin.requires.map((service) => service.key)));
++  const installedNames = new Set(plugins.map((plugin) => plugin.name));
++  const needsExternal = (entry: (typeof external)[number]) => entry.plugin.requires.some((service) =>
++    !builtinProvided.has(service.key) && !installedNames.has(service.name));
++  const linked = new Set<symbol>();
+   for (const entry of external) {
++    if (needsExternal(entry)) for (const service of entry.plugin.requires) linked.add(service.key);
++  }
++  for (const entry of external) {
++    const dependsOnLinked = entry.plugin.requires.some((service) => linked.has(service.key));
+     if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+     else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
++    else if (dependsOnLinked || needsExternal(entry)) afterModel.push(entry);
+     else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+     else beforeModel.push(entry);
+   }
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..cef375c 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,7 +139,13 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    if (rootEntries.length > 1) {
++      // 冻结是逐根任务判定的，多根并存时不能把会话里其它根任务也一并说成冻结。
++      for (const [rootTaskId, root] of rootEntries) {
++        if (root.overrun) lines.push(`根任务 ${rootTaskId} 预算已冻结，结算超过预留或总额度；其他根任务可继续`);
++        else if (root.frozen) lines.push(`根任务 ${rootTaskId} 预算已冻结，仍有终态调用待确认；其他根任务可继续`);
++      }
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

@@ -1,0 +1,62 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..9a6222b 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -2,7 +2,7 @@ import { realpath, stat, unlink } from "node:fs/promises";
+ import { homedir } from "node:os";
+ import { resolve } from "node:path";
+ import {
+-  CommandsToken, ContextToken, LoopToken, ModelToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
++  CommandsToken, ContextToken, HooksToken, LoopToken, ModelToken, SessionToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile, historyReadPlugin,
+   hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile, readSessionLog,
+   sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
+   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
+@@ -287,8 +287,13 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+   const afterModel: typeof external = [];
+   const afterContext: typeof external = [];
+   const afterLoop: typeof external = [];
++  const deferred: typeof external = [];
++  // 内置链路实际提供的服务；外部插件只依赖这些以外的 token 时无从判断提供方是谁。
++  const builtinTokens = new Set([StoreToken, SessionToken, CommandsToken, ToolsToken, HooksToken, ModelToken, ContextToken, LoopToken].map((token) => token.key));
+   for (const entry of external) {
+-    if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
++    // 依赖未知 token（如 SubagentToken）的插件由其他外部插件提供，必须晚于全部分组装配。
++    if (entry.plugin.requires.some((token) => !builtinTokens.has(token.key))) deferred.push(entry);
++    else if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+     else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
+     else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+     else beforeModel.push(entry);
+@@ -316,6 +321,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     },
+   }, { ...activeLimits, bindBudgetLedger }));
+   for (const { plugin, source } of afterLoop) add(plugin, source);
++  for (const { plugin, source } of deferred) add(plugin, source);
+   const app = await boot(plugins, { signal });
+   booted = true;
+   return app;
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..6be74e1 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,8 +139,19 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+-    else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
++    if (rootEntries.length > 1) {
++      // 已冻结的根任务并不影响其他根任务推进，提示按根任务分别说明。
++      const frozenRoots = rootEntries.filter(([, root]) => root.frozen);
++      if (frozenRoots.length) {
++        lines.push(`${frozenRoots.map(([id]) => `根任务 ${id} 预算已冻结`).join("、")}，仍有终态调用待确认；其他根任务不受影响，可以继续。`);
++      } else if (budget.overrun) {
++        lines.push("预算已冻结，结算超过预留或总额度");
++      }
++    } else if (budget.overrun) {
++      lines.push("预算已冻结，结算超过预留或总额度");
++    } else if (budget.frozen) {
++      lines.push("预算已冻结，仍有终态调用待确认");
++    }
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {
+     const { input, output, cacheRead, cacheWrite } = usage.tokens;

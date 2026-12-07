@@ -1,0 +1,136 @@
+{
+  "base_protocol": "../07-docker-harness-parity/protocol.json",
+  "historical_source": "9b3bca2567f18426b70823f9782335d19308db10",
+  "verification_source": "eaab8e2d5b55db44f35e2a0995a784707a14a332",
+  "runtime_source_head": "46649640045703748c981dfd5e5539559d2bec60",
+  "runtime_input_sha256": {
+    "packages/core/src/context.ts": "4258f42fc5e03fb6ceacfceeeee28087e739b59fd0d0946ee0f5baa2274d44ac",
+    "packages/core/src/contracts.ts": "1c252c9617b7ec70386973813f8da25e7441d9ef834503a7504f1429dcbbd474",
+    "packages/core/src/loop.ts": "8756167847b28deddedab935e7a69aa3219919c326b842f63ef0c81c561df8bf",
+    "packages/models/src/budget.ts": "bde1fa4e58d92da994a2582fa3b13628541491589199f6d0b2b45192e462fc98"
+  },
+  "docker": {
+    "platform": "linux/arm64",
+    "seed_runtime": [
+      "docker-init",
+      "ripgrep 15.0.0",
+      "v22.23.3",
+      "57cef0abfa71a4e6b577deab23198e7ff85af89d"
+    ]
+  },
+  "model": "deepseek-flash",
+  "thinking": "disabled",
+  "max_output_tokens": 1536,
+  "child_request_cap": 8,
+  "root_request_cap": 40,
+  "original_prompt_sha256": "0fab25c8a63471a15c74790b87f9b7d7cd5ede111fc1f4f32fead5ae5969a3a0",
+  "acceptance_feedback": "独立验收反馈：编译通过，预算测试 9/9，CLI 测试 31/32。原题的启动场景仍报错：“插件 subagent-consumer 缺少依赖：Subagent”。请继续原任务，并实际运行该启动场景，核实结果后交付。",
+  "first_network_request_after_feedback": 23,
+  "stages": [
+    {
+      "phase": "autonomous",
+      "requests": 22,
+      "roles": {
+        "lead": 17,
+        "subagent": 4,
+        "compact": 1
+      },
+      "input_tokens": 120737,
+      "cached_input_tokens": 93312,
+      "output_tokens": 5242,
+      "estimated_usd_offpeak": "0.007538886",
+      "billed_usd": null,
+      "grade": {
+        "build": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 31,
+            "failed": 1,
+            "code": 1,
+            "failures": [
+              "--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动"
+            ]
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": false
+      },
+      "candidate_patch_sha256": "4016da65399b01a642c42e15c9ba966da69de3f9d89bc5833246ec628547a5f6"
+    },
+    {
+      "phase": "after_feedback",
+      "requests": 18,
+      "roles": {
+        "lead": 17,
+        "compact": 1
+      },
+      "input_tokens": 144544,
+      "cached_input_tokens": 120960,
+      "output_tokens": 2147,
+      "estimated_usd_offpeak": "0.00518868",
+      "billed_usd": null,
+      "grade": {
+        "build": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 31,
+            "failed": 1,
+            "code": 1,
+            "failures": [
+              "--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动"
+            ]
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": false
+      },
+      "candidate_patch_sha256": "4016da65399b01a642c42e15c9ba966da69de3f9d89bc5833246ec628547a5f6"
+    }
+  ],
+  "number_of_root_ledgers": 1,
+  "reservations": 40,
+  "settlements": 40,
+  "received_upstream": 40,
+  "model_visible_budget_verified": 38,
+  "validated_noncompacted_prefix_pairs": 33,
+  "all_validated_pairs_preserved": true,
+  "auto_summaries": [
+    20,
+    34
+  ],
+  "role_totals": {
+    "lead": 34,
+    "subagent": 4,
+    "compact": 2
+  },
+  "input_tokens": 265281,
+  "cached_input_tokens": 214272,
+  "output_tokens": 7389,
+  "weighted_cache_hit_pct": 80.77,
+  "estimated_usd_offpeak": "0.012727566",
+  "first_wire_sha256": "2192ae745a1148f9f9ef427c6ca9f0bdedae7a0492a017c3fcd984ffce38f70a",
+  "complete_wire_sha256": "fcda1e932e9c3e4d064c547b03d65f5876aea1e22b31f6cf3d0cac0dda8f3f30",
+  "native_session_sha256": "265e588bf7aa8d28134df8898d2baa6f5e3a189160476a94b03cf4a08924078e"
+}

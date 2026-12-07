@@ -1,0 +1,561 @@
+{
+  "ledger": {
+    "super": {
+      "reserved": 10,
+      "settled": 10,
+      "roles": {
+        "lead": 6,
+        "subagent": 4
+      },
+      "usage": {
+        "input": 31269,
+        "cache_read": 22528,
+        "output": 4905
+      }
+    },
+    "personal": {
+      "reserved": 2,
+      "settled": 2,
+      "roles": {
+        "lead": 2
+      },
+      "usage": {
+        "input": 2797,
+        "cache_read": 2176,
+        "output": 246
+      }
+    },
+    "judge": {
+      "reserved": 14,
+      "settled": 14,
+      "roles": {
+        "lead": 5,
+        "judge": 9
+      },
+      "usage": {
+        "input": 14979,
+        "cache_read": 9856,
+        "output": 1666
+      }
+    },
+    "evolution": {
+      "reserved": 11,
+      "settled": 11,
+      "roles": {
+        "evolution": 11
+      },
+      "usage": {
+        "input": 5200,
+        "cache_read": 1024,
+        "output": 9617
+      }
+    },
+    "browser": {
+      "reserved": 7,
+      "settled": 7,
+      "roles": {
+        "lead": 7
+      },
+      "usage": {
+        "input": 18964,
+        "cache_read": 6144,
+        "output": 1183
+      }
+    }
+  },
+  "raw_receipts_sha256": {
+    "super": {
+      "sent": "beb425255d9890327302c72c9d76032a8637717d89396dbe8ebdc6d09dd91fd1",
+      "wire": "46aed90d5b47b3e67c5cb172756925420b5397b79b801136b42a79af4abd44e7",
+      "session": "53fc6226c65d8d046a2203556790fe0f5f847afe7a3888d0b0a0a41e4ca7ed07"
+    },
+    "personal": {
+      "sent": "09b09ac3ce283e6e5559b9fcb1d43ead352ad9adc9bdc991348eb2346e16dd21",
+      "wire": "a80a12354197acb6c694892eeca8fbc2c882e484f3e4292045bf35b5456628e4",
+      "session": "70aa6a461e08921a286aff271c4ed8c0821e9d12a50f1873656bab0dace88920"
+    },
+    "judge": {
+      "sent": "8d99c9bb6c579ab3a68a09d67aa6ed96f33b3117b9342c4f02ea5a3ef9ec8876",
+      "wire": "13b016b0a0d52421636fec905cdf367d99635e6c8f67b50044d4d6211d64e403",
+      "session": "8e5402de4bdb3d59eec4190180065d5d8b61906d83840aa5a32b53f4bf08fc21"
+    },
+    "evolution": {
+      "sent": "9fbda49a0e013902237867cda70851cef81dc56d607d1d6de917388d17a59efc",
+      "wire": "3f27d6e868d945b06f55b277a2ce6cb4270e6d811359256530b0ba65fc0cd708",
+      "session": "3bfae2f6e534ae05ea411014dfd12421ce1e62aeb384987fae8632e329cbd9b4"
+    },
+    "browser": {
+      "sent": "bb8a21b687046e771c264eb2c8d01a5853ab8bd546ce84bfe9ef72ae7b7664c9",
+      "wire": "a5e8afdfa7036e5b9e1fefaccc41ead4d77bfe3fdf5f2d221bba81458c61a938",
+      "session": "ecac75cea8076e99de73cb51678c9d32b3b8e4ec846444daf4889881829fe040"
+    }
+  },
+  "runtime": {
+    "files": 101,
+    "different_from_local_dist": [],
+    "different_from_fresh_build": [],
+    "image_content_sha256": "daa5da314b0f034994d455fc2cc398ef1bed157164f02c239a21b5cdab7421f5"
+  },
+  "super": {
+    "children": [
+      {
+        "file": "paired-dsh.json",
+        "start": 1796302091937,
+        "end": 1796302099525,
+        "session": "05b61660-f52c-4373-9e6e-7b50f15bc924",
+        "status": "completed",
+        "turns": 2
+      },
+      {
+        "file": "paired-smelter.json",
+        "start": 1796302091938,
+        "end": 1796302096902,
+        "session": "6e07c2ac-1427-4559-83f5-be8344b3765d",
+        "status": "completed",
+        "turns": 2
+      }
+    ],
+    "prefetched": true,
+    "physical_reads": 1,
+    "model_manifest_calls": 1,
+    "upstream_overlap_ms": 4098,
+    "delivered": {
+      "paired-dsh.json": {
+        "requests": 5,
+        "input_tokens": 30812,
+        "cached_input_tokens": 24320,
+        "output_tokens": 536
+      },
+      "paired-smelter.json": {
+        "requests": 5,
+        "input_tokens": 5938,
+        "cached_input_tokens": 4480,
+        "output_tokens": 317
+      }
+    }
+  },
+  "mcp": {
+    "pid": 7,
+    "registered": [
+      "mcp__public__echo",
+      "mcp__public__trigger-long-running-operation"
+    ],
+    "first": {
+      "nonce": "70a0fd04-fcfd-4563-a8b1-e72bb8071bd1",
+      "content": [
+        {
+          "type": "text",
+          "text": "Echo: 70a0fd04-fcfd-4563-a8b1-e72bb8071bd1"
+        }
+      ],
+      "valid": true
+    },
+    "interrupted": {
+      "error": "terminated"
+    },
+    "recovery": [
+      {
+        "error": "MCP public HTTP 会话已失效（404）"
+      },
+      {
+        "nonce": "9d5a1156-be94-4f87-a1bd-d86aaf1ad0d8",
+        "content": [
+          {
+            "type": "text",
+            "text": "Echo: 9d5a1156-be94-4f87-a1bd-d86aaf1ad0d8"
+          }
+        ],
+        "valid": true
+      }
+    ],
+    "wire": [
+      {
+        "verb": "POST",
+        "method": "initialize",
+        "session": null,
+        "start": 1796302874266,
+        "http": 200,
+        "received": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "notifications/initialized",
+        "session": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "start": 1796302874327,
+        "http": 202,
+        "received": null,
+        "type": null
+      },
+      {
+        "verb": "POST",
+        "method": "tools/list",
+        "session": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "start": 1796302874338,
+        "http": 200,
+        "received": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "tools/call",
+        "tool": "echo",
+        "session": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "start": 1796302874350,
+        "http": 200,
+        "received": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "tools/call",
+        "tool": "trigger-long-running-operation",
+        "session": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "start": 1796302874359,
+        "http": 200,
+        "received": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "tools/call",
+        "tool": "echo",
+        "session": "3109b1fd66565e8c17c0ed946a8c6c5cecc2add4aa052b0fc3cbc0a137ecf720",
+        "start": 1796302876033,
+        "http": 404,
+        "received": null,
+        "type": "application/json; charset=utf-8"
+      },
+      {
+        "verb": "POST",
+        "method": "initialize",
+        "session": null,
+        "start": 1796302876042,
+        "http": 200,
+        "received": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "notifications/initialized",
+        "session": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "start": 1796302876080,
+        "http": 202,
+        "received": null,
+        "type": null
+      },
+      {
+        "verb": "POST",
+        "method": "tools/list",
+        "session": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "start": 1796302876090,
+        "http": 200,
+        "received": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "type": "text/event-stream"
+      },
+      {
+        "verb": "POST",
+        "method": "tools/call",
+        "tool": "echo",
+        "session": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "start": 1796302876101,
+        "http": 200,
+        "received": "23b500355fcbfb928de49cd8d9574db7a1ec03e11506229ac44f29063e51a344",
+        "type": "text/event-stream"
+      }
+    ]
+  },
+  "browser": {
+    "steps": [
+      {
+        "step": 1,
+        "action": "Travel",
+        "kind": "click",
+        "probability": 0.98,
+        "page_changed": true,
+        "url": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html"
+      },
+      {
+        "step": 2,
+        "action": "It's Only the Himalayas",
+        "kind": "click",
+        "probability": 0.85,
+        "page_changed": true,
+        "url": "https://books.toscrape.com/catalogue/its-only-the-himalayas_981/index.html"
+      }
+    ],
+    "reference": {
+      "category": "https://books.toscrape.com/catalogue/category/books/travel_2/index.html",
+      "url": "https://books.toscrape.com/catalogue/its-only-the-himalayas_981/index.html",
+      "title": "It's Only the Himalayas",
+      "stock": 19,
+      "price": "£45.17"
+    },
+    "delivered": {
+      "title": "It's Only the Himalayas",
+      "price": "£45.17",
+      "stock": "In stock (19 available)",
+      "url": "https://books.toscrape.com/catalogue/its-only-the-himalayas_981/index.html"
+    },
+    "tool_status": "done",
+    "cleanup_errors": []
+  },
+  "personal": {
+    "suspended": {
+      "replies": [
+        {
+          "conversationId": "ops",
+          "replyToId": "expense-1",
+          "text": "工具 bash 等待审批（74fb4c9b-3763-40d4-8b16-e72b30704c78）\n原因：审查模式要求审批工具 bash\n/approve 74fb4c9b-3763-40d4-8b16-e72b30704c78\n/reject 74fb4c9b-3763-40d4-8b16-e72b30704c78 [理由]",
+          "checkpoint": {
+            "id": "74fb4c9b-3763-40d4-8b16-e72b30704c78",
+            "runId": "fc4fb9b6-2993-4866-b2f4-82a77fe5f501",
+            "callId": "call_00_lolXyK0gSHxn0QH8nDnE7190",
+            "toolName": "bash",
+            "args": {
+              "command": "printf '%s\\n' 'eb0c494abafe004761dc336c' >> ledger.txt"
+            },
+            "batchIndex": 0,
+            "hookOwner": "preset-approval",
+            "policyHash": "b64b8792c0dbd1b631ddd2871c187f624cc2bfe5bb6a6bbb86c6f84291a98123",
+            "reason": "审查模式要求审批工具 bash",
+            "createdAt": 1796302192247
+          }
+        }
+      ],
+      "lines": [],
+      "nonce": "eb0c494abafe004761dc336c"
+    },
+    "delivered": {
+      "replies": [
+        {
+          "conversationId": "ops",
+          "replyToId": "expense-1",
+          "text": "工具 bash 等待审批（74fb4c9b-3763-40d4-8b16-e72b30704c78）\n原因：审查模式要求审批工具 bash\n/approve 74fb4c9b-3763-40d4-8b16-e72b30704c78\n/reject 74fb4c9b-3763-40d4-8b16-e72b30704c78 [理由]",
+          "checkpoint": {
+            "id": "74fb4c9b-3763-40d4-8b16-e72b30704c78",
+            "runId": "fc4fb9b6-2993-4866-b2f4-82a77fe5f501",
+            "callId": "call_00_lolXyK0gSHxn0QH8nDnE7190",
+            "toolName": "bash",
+            "args": {
+              "command": "printf '%s\\n' 'eb0c494abafe004761dc336c' >> ledger.txt"
+            },
+            "batchIndex": 0,
+            "hookOwner": "preset-approval",
+            "policyHash": "b64b8792c0dbd1b631ddd2871c187f624cc2bfe5bb6a6bbb86c6f84291a98123",
+            "reason": "审查模式要求审批工具 bash",
+            "createdAt": 1796302192247
+          }
+        },
+        {
+          "conversationId": "ops",
+          "replyToId": "approval-1",
+          "text": "已执行，退出码 0。\n\n编号：eb0c494abafe004761dc336c\n\n工单已写入 ledger.txt，等待你审批。\n已批准审批 74fb4c9b-3763-40d4-8b16-e72b30704c78，任务状态为 completed。"
+        }
+      ],
+      "lines": [
+        "eb0c494abafe004761dc336c"
+      ],
+      "nonce": "eb0c494abafe004761dc336c"
+    },
+    "final": {
+      "replies": [
+        {
+          "conversationId": "ops",
+          "replyToId": "expense-1",
+          "text": "工具 bash 等待审批（74fb4c9b-3763-40d4-8b16-e72b30704c78）\n原因：审查模式要求审批工具 bash\n/approve 74fb4c9b-3763-40d4-8b16-e72b30704c78\n/reject 74fb4c9b-3763-40d4-8b16-e72b30704c78 [理由]",
+          "checkpoint": {
+            "id": "74fb4c9b-3763-40d4-8b16-e72b30704c78",
+            "runId": "fc4fb9b6-2993-4866-b2f4-82a77fe5f501",
+            "callId": "call_00_lolXyK0gSHxn0QH8nDnE7190",
+            "toolName": "bash",
+            "args": {
+              "command": "printf '%s\\n' 'eb0c494abafe004761dc336c' >> ledger.txt"
+            },
+            "batchIndex": 0,
+            "hookOwner": "preset-approval",
+            "policyHash": "b64b8792c0dbd1b631ddd2871c187f624cc2bfe5bb6a6bbb86c6f84291a98123",
+            "reason": "审查模式要求审批工具 bash",
+            "createdAt": 1796302192247
+          }
+        },
+        {
+          "conversationId": "ops",
+          "replyToId": "approval-1",
+          "text": "已执行，退出码 0。\n\n编号：eb0c494abafe004761dc336c\n\n工单已写入 ledger.txt，等待你审批。\n已批准审批 74fb4c9b-3763-40d4-8b16-e72b30704c78，任务状态为 completed。"
+        }
+      ],
+      "lines": [
+        "eb0c494abafe004761dc336c"
+      ],
+      "nonce": "eb0c494abafe004761dc336c"
+    },
+    "counts": {
+      "after_first": 1,
+      "after_approval": 2,
+      "after_duplicates": 2
+    },
+    "http": {
+      "first": 204,
+      "repeat-initial": 204,
+      "approve": 500,
+      "redeliver": 204,
+      "duplicate": 204
+    }
+  },
+  "sandbox": {
+    "id": "3d9255934fa0924e407b2b734b79d834a8ce7fbe6570e84bd8ee782ce77524bd",
+    "live": [
+      {
+        "pid": 638,
+        "parent": 14,
+        "tick": 20,
+        "last": {
+          "code": 0,
+          "summary": "149 passed in 0.40s"
+        },
+        "files": [
+          "tests/test_options.py",
+          "tests/test_arguments.py"
+        ]
+      },
+      {
+        "pid": 651,
+        "parent": 26,
+        "tick": 25,
+        "last": {
+          "code": 0,
+          "summary": "86 passed in 0.14s"
+        },
+        "files": [
+          "tests/test_commands.py",
+          "tests/test_context.py",
+          "tests/test_normalization.py"
+        ]
+      }
+    ],
+    "workloadMs": 20482,
+    "commandLines": [
+      "8707                8546                node /workspace/workload.cjs left",
+      "8721                8546                node /workspace/workload.cjs right",
+      "11714               8707                python3 -m pytest -q -p no:cacheprovider tests/test_options.py tests/test_arguments.py",
+      "11772               8721                python3 -m pytest -q -p no:cacheprovider tests/test_commands.py tests/test_context.py tests/test_normalization.py"
+    ],
+    "init": "docker-init",
+    "zombiesBeforeCancel": 0,
+    "existsAfterCancel": false,
+    "existsAfterClose": false,
+    "settledMs": 1292,
+    "outcomes": [
+      {
+        "status": "fulfilled",
+        "code": 0,
+        "cancelled": true
+      },
+      {
+        "status": "fulfilled",
+        "code": 0,
+        "cancelled": true
+      }
+    ],
+    "sourceFiles": [
+      "click",
+      "deps",
+      "workload.cjs"
+    ],
+    "sourceDigestBefore": "274:fabb7d11050798158904b17dcaedc862111d9e86ac2bd77e48c9d8cf6674a5fb",
+    "sourceDigestAfter": "274:fabb7d11050798158904b17dcaedc862111d9e86ac2bd77e48c9d8cf6674a5fb",
+    "sourceIdentical": true
+  },
+  "judge": {
+    "routes": [
+      {
+        "source": "semantic",
+        "profile": "audit"
+      }
+    ],
+    "decisions": {
+      "paired-pi#1": "读取",
+      "extension-dsh#3": "读取",
+      "extension-smelter#1": "扩展",
+      "paired-dsh#3": "命令",
+      "paired-smelter#2": "修改",
+      "extension-pi#3": "未调用",
+      "paired-dsh#4": "未调用",
+      "extension-pi#1": "扩展"
+    },
+    "delivered": {
+      "paired-pi#1": {
+        "label": "读取",
+        "tool": "read"
+      },
+      "extension-dsh#3": {
+        "label": "读取",
+        "tool": "grep"
+      },
+      "extension-smelter#1": {
+        "label": "扩展",
+        "tool": "parity_receipt"
+      },
+      "paired-dsh#3": {
+        "label": "命令",
+        "tool": "bash"
+      },
+      "paired-smelter#2": {
+        "label": "修改",
+        "tool": "edit"
+      },
+      "extension-pi#3": {
+        "label": "未调用",
+        "tool": null
+      },
+      "paired-dsh#4": {
+        "label": "未调用",
+        "tool": null
+      },
+      "extension-pi#1": {
+        "label": "扩展",
+        "tool": "parity_receipt"
+      }
+    }
+  },
+  "evolution": {
+    "outputs": {
+      "extension-pi.json": {
+        "baseline": "{\"requests\":3,\"input_tokens\":4777,\"cached_input_tokens\":2304,\"output_tokens\":83}",
+        "candidate": "{\"requests\":3,\"input_tokens\":4777,\"cached_input_tokens\":2304,\"output_tokens\":83}"
+      },
+      "paired-dsh.json": {
+        "baseline": "{\"requests\":5,\"input_tokens\":30812,\"cached_input_tokens\":24320,\"output_tokens\":536}",
+        "candidate": "{\"requests\":5,\"input_tokens\":30812,\"cached_input_tokens\":24320,\"output_tokens\":536}"
+      },
+      "paired-smelter.json": {
+        "baseline": "{\"requests\":5,\"input_tokens\":5938,\"cached_input_tokens\":4480,\"output_tokens\":317}",
+        "candidate": "{\"requests\":5,\"input_tokens\":5938,\"cached_input_tokens\":4480,\"output_tokens\":317}"
+      },
+      "extension-dsh.json": {
+        "baseline": "{\"requests\":4,\"input_tokens\":22493,\"cached_input_tokens\":13952,\"output_tokens\":144}",
+        "candidate": "{\"requests\":4,\"input_tokens\":22493,\"cached_input_tokens\":13952,\"output_tokens\":53}"
+      },
+      "paired-pi.json": {
+        "baseline": "{\"requests\":5,\"input_tokens\":12152,\"cached_input_tokens\":9344,\"output_tokens\":441}",
+        "candidate": "{\"requests\":5,\"input_tokens\":12152,\"cached_input_tokens\":9344,\"output_tokens\":441}"
+      }
+    },
+    "candidate": "核对时逐条遍历请求清单，以每条实际计费请求计一次 requests，同一请求的多候选、流式分片或重试记录不得重复计数；所有 token 均从原始 usage 字段取值，不按文本长度估算。先按实际端点识别协议：Chat Completions 的 prompt_tokens 已包含缓存命中部分，故 input_tokens 直接累加 prompt_tokens，cached_input_tokens 只累加 prompt_tokens_details.cached_tokens 或同义缓存命中字段，缺失时记零，不得再把缓存部分重复加入输入总额；output_tokens 累加 completion_tokens。Messages 的 input_tokens 仅表示未缓存输入，总输入应累加 input_tokens、cache_read_input_tokens 与 cache_creation_input_tokens 三者之和，其中 cache_read_input_tokens 计入 cached_input_tokens，cache_creation_input_tokens 只计入总输入而不计入缓存读取；output_tokens 累加 output_tokens。对所有协议，缓存字段只按“读取/命中”口径计入 cached_input_tokens，避免将缓存创建、重复字段或同一 token 重复累计；缺失字段按零处理，负值或非数值应视为异常并停止汇总。若一条记录同时出现多协议字段，以实际端点和协议对应字段为准，不得混用或并行计算两套口径。最终只输出包含 requests、input_tokens、cached_input_tokens、output_tokens 四个非负整数的 JSON 对象，不附加解释、Markdown、代码围栏或其他字段。",
+    "selection": {
+      "baseline": "ab33c1408ce7b0c8935e37c901e26bfc84680b426f57ad7f7c3662967f06326f",
+      "candidate": "ca705c572b0634e940c00fabe0007f30e0cbe3c9fdcbac9acf8212ef2e76cb5d",
+      "status": "accepted",
+      "selection": {
+        "kind": "prompt",
+        "name": "usage-accounting",
+        "versionId": "296b22e3-069f-4736-aa3e-52ce9f410277",
+        "versionHash": "2b4b323c949c028e9a9b668aae50fca970703f624d50ac385cdcc412a64b58ef",
+        "selectionHash": "9ace5bd3962051c7ff1a03fad97ec5a1cf84056dafab6c373d55775ff6956e69"
+      },
+      "time": 1796302278273
+    },
+    "first_external_holdout_request_ms": 1796302331594
+  }
+}

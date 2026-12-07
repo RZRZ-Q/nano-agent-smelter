@@ -1,0 +1,158 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 22d9032..ae2bb69 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -31,6 +31,8 @@ Bugs fixed
+ * #3705: LaTeX: Place figure reference anchors above images in
+   topics and sidebars.
+   Patch by akoroderdeniteenfeld-sudo
++* #13484: Keep an explicit target that follows an ``only`` block attached to
++  the *next* section, instead of the section hoisted out of the directive.
+ 
+ Testing
+ -------
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 80bedce..6178cc5 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -362,6 +362,9 @@ def run(self) -> list[Node]:
+                 if parent.parent:
+                     parent = parent.parent
+             parent.append(node)
++            # Mark that the sections were hoisted out of the directive content,
++            # so that a later transform knows where the node came from (#13484).
++            node.raise_sections = True  # type: ignore[attr-defined]
+             return []
+         finally:
+             memo.title_styles = surrounding_title_styles
+diff --git a/sphinx/transforms/__init__.py b/sphinx/transforms/__init__.py
+index 82ff332..d82e028 100644
+--- a/sphinx/transforms/__init__.py
++++ b/sphinx/transforms/__init__.py
+@@ -526,6 +526,50 @@ def _sort_key(node: nodes.Node) -> int:
+     raise ValueError(msg)
+ 
+ 
++class PropagateRaisedOnlyTargets(SphinxTransform):
++    """Keep targets following an ``only`` block attached to the next section.
++
++    Sections nested in an ``only`` directive are hoisted to an outer level and
++    inserted directly after the section holding the directive.  Docutils stores
++    an explicit target that immediately precedes a section title at the end of
++    the *current* section (it has no lookahead) and then propagates the target's
++    IDs to the next node in document order.  With the hoisted sections in
++    between, those IDs landed on the hoisted section instead of on the section
++    following the ``only`` block (#13484).
++    """
++
++    default_priority = 250  # before docutils' PropagateTargets (260)
++
++    def apply(self, **kwargs: Any) -> None:
++        for node in self.document.findall(addnodes.only):
++            if not getattr(node, 'raise_sections', False):
++                continue
++            parent = node.parent
++            previous = node.previous_sibling()
++            if parent is None or not isinstance(previous, nodes.section):
++                continue
++            # Move the targets that docutils left at the end of the section
++            # containing the directive to the position *after* the hoisted
++            # nodes, restoring the order of the source document.
++            index = parent.index(node) + 1
++            for target in _trailing_targets(previous):
++                parent.insert(index, target)
++                index += 1
++
++
++def _trailing_targets(node: nodes.Element) -> list[nodes.target]:
++    """Return the explicit targets at the innermost end of *node*."""
++    while node.children and isinstance(node.children[-1], nodes.section):
++        node = node.children[-1]
++    targets: list[nodes.target] = []
++    for child in reversed(node.children):
++        if not isinstance(child, nodes.target) or not child['ids']:
++            break
++        targets.append(child)
++    targets.reverse()
++    return targets
++
++
+ def setup(app: Sphinx) -> ExtensionMetadata:
+     app.add_transform(ApplySourceWorkaround)
+     app.add_transform(ExtraTranslatableNodes)
+@@ -542,6 +586,7 @@ def setup(app: Sphinx) -> ExtensionMetadata:
+     app.add_transform(DoctreeReadEvent)
+     app.add_transform(GlossarySorter)
+     app.add_transform(ReorderConsecutiveTargetAndIndexNodes)
++    app.add_transform(PropagateRaisedOnlyTargets)
+ 
+     return {
+         'version': 'builtin',
+diff --git a/tests/test_directives/test_directive_only.py b/tests/test_directives/test_directive_only.py
+index b7f57ba..ffc639e 100644
+--- a/tests/test_directives/test_directive_only.py
++++ b/tests/test_directives/test_directive_only.py
+@@ -3,6 +3,7 @@
+ from __future__ import annotations
+ 
+ import re
++from pathlib import Path
+ from typing import TYPE_CHECKING
+ 
+ import pytest
+@@ -61,3 +62,55 @@ def _test_sections(
+             f'Unnumbered section: {subsection[0]!r}'
+         )
+         _test_sections(f'{prefix}{i + 1}.', subsection, indent + 4)  # pyrefly: ignore[bad-argument-type]
++
++
++TARGET_AFTER_ONLY = """\
++Docs
++====
++
++Section 1
++---------
++Some content in section 1.
++
++.. only:: devmode
++
++   Hidden section
++   --------------
++   Some content in the hidden section.
++
++.. _an-anchor:
++
++Section 2
++---------
++More content.
++"""
++
++
++def test_target_after_only_block(tmp_path: Path) -> None:
++    # An explicit target following an ``only`` block must stay attached to the
++    # *following* section, whether or not the block is included (#13484).
++    from sphinx.testing.util import SphinxTestApp
++
++    (tmp_path / 'conf.py').write_text("project = 'test'\n", encoding='utf-8')
++    (tmp_path / 'index.rst').write_text(TARGET_AFTER_ONLY, encoding='utf-8')
++
++    outputs = {}
++    for tags in (('devmode',), ()):
++        app = SphinxTestApp(
++            srcdir=tmp_path,
++            builddir=tmp_path / ('_build_' + ('-'.join(tags) or 'default')),
++            tags=tags,
++            freshenv=True,
++        )
++        try:
++            app.build()
++            outputs[bool(tags)] = (app.outdir / 'index.html').read_text(encoding='utf-8')
++        finally:
++            app.cleanup()
++
++    included, excluded = outputs[True], outputs[False]
++    assert 'Hidden section' in included
++    assert 'Hidden section' not in excluded
++    for html in (included, excluded):
++        assert '<span id="an-anchor"></span><h2>Section 2' in html
++        assert '<h2>Section 2' in html

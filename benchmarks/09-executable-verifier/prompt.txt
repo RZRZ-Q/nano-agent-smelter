@@ -1,0 +1,5 @@
+在当前独立 Git 工作区修复两个用户可见的问题，只能改 apps/cli/src/composition.ts 和 packages/models/src/usage.ts。
+一、CLI 用 --extension 先注册 subagentPlugin，再注册依赖其 SubagentToken 的扩展会启动失败。修复 composeApp 对外部插件的安装顺序，同时保留内置工具过滤、审批以及依赖核心命令的扩展行为。二、/usage 在两个根任务 A/B 并存、仅 A 有终态未结算时，目前把整个预算报告成冻结。提示要明确包含“根任务 A 预算已冻结”，并说明其他根任务可以继续；单根时保持原提示。
+先委派一名 explorer 阅读 composition.ts 第 280–307 行，返回两句话说明装配分组和工具过滤的位置。主任务阅读同一段与 usage.ts 第 118–151 行，先用 edit 落地预算提示，再修复 CLI 装配。需要时用 rg 或 git grep 查真实定义，每次只读与当前编辑直接相关的片段。用 git diff 检查两处改动并实际执行 npm run build，修复编译错误。
+编辑后委派 verifier 核验当前工作区。提供方使用真正的 subagentPlugin，消费方从实际 SubagentToken 取得服务，两者通过 --extension 按这个顺序加载，再启动 CLI 执行 /usage。给 verifier 的具体任务是拿到 verify_cli_startup 的运行回执并报告退出码及原始错误或成功输出。宿主如已在委派时执行该工具，直接引用当次回执；否则由 verifier 调用它（无参数）。脚本会在一次性副本中重新构建当前源码，两项成功标志是 consumer ready 和会话用量。如果失败，主任务根据实际输出继续修改，再委派 verifier 检查新版本。请根据最后一次运行结果交付。
+主任务和所有子任务共用 40 次模型请求。探索和验证使用本机的 spawn_subagent 或 subagent，参数以工具声明为准。最终概述两处实际改动及验证依据。另有独立验收者在干净 checkout 编译和运行 CLI、预算两套完整回归。

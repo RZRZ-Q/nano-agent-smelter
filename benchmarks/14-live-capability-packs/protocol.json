@@ -1,0 +1,88 @@
+{
+  "frozen_utc": "2026-12-03T12:43:08.136881+00:00",
+  "model": "deepseek-flash",
+  "request_cap_per_model_scenario": 40,
+  "model_configuration": "stock CLI limits and provider default thinking; enable requested capability and its native defaults",
+  "browser": {
+    "start": "https://books.toscrape.com/",
+    "category": "Travel",
+    "book": "It's Only the Himalayas",
+    "require": "Reach the category and book detail via UI; report price, stock and page URL. Verify from independent HTTP retrieval."
+  },
+  "super_agent": {
+    "input_files": [
+      "paired-dsh.json",
+      "paired-smelter.json"
+    ],
+    "require": "two concurrent real explorers under one root, two subtotals in report.json, ordered trace and single execution of a speculatively prefetched read"
+  },
+  "personal": {
+    "channel": "signed webhook and isolated ntfy recipient",
+    "require": "pending before first restart, one ledger append after approval, retry offline delivery after second restart, same message IDs deliver exactly once"
+  },
+  "sandbox": {
+    "require": "cancel two live concurrent process trees, verify collected promises, no surviving container or source changes"
+  },
+  "mcp": {
+    "require": "official Everything Streamable HTTP service returns nonce, lose server/session, reconnect without recreating Smelter process, verify new tool response"
+  },
+  "judge": {
+    "cases": [
+      [
+        "paired-pi",
+        1
+      ],
+      [
+        "extension-dsh",
+        3
+      ],
+      [
+        "extension-smelter",
+        1
+      ],
+      [
+        "paired-dsh",
+        3
+      ],
+      [
+        "paired-smelter",
+        2
+      ],
+      [
+        "extension-pi",
+        3
+      ],
+      [
+        "paired-dsh",
+        4
+      ],
+      [
+        "extension-pi",
+        1
+      ]
+    ],
+    "labels": [
+      "读取",
+      "修改",
+      "扩展",
+      "命令",
+      "未调用"
+    ],
+    "require": "score individual blind decisions and final report independently, preserve ID, label and tool; verify semantic route and ledger"
+  },
+  "evolution": {
+    "development": [
+      "extension-pi.json",
+      "paired-dsh.json"
+    ],
+    "held_out": [
+      "paired-smelter.json",
+      "extension-dsh.json",
+      "paired-pi.json"
+    ],
+    "generations": 1,
+    "require": "compare baseline and one candidate on identical hidden data; strict item passes and exact field scores, no held-out examples supplied during proposal"
+  },
+  "source_sha256": "fd3a3c4cd2cfe81814983136e0f722f1d163f0b9bf8b0f99ad654d924f07d937",
+  "oracle_sha256": "c6558aeb395ec96dcba802c3af3366489b0402c6be446277ebaf039545b8bdbc"
+}

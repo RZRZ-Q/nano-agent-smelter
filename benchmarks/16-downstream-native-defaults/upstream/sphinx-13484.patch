@@ -1,0 +1,181 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 22d90327f7498dae619ed25cdf76b2569b02e19e..4ea1a518d5f566f9ad44c0af4fcdc4aa1df64dac 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -31,6 +31,8 @@ Bugs fixed
+ * #3705: LaTeX: Place figure reference anchors above images in
+   topics and sidebars.
+   Patch by akoroderdeniteenfeld-sudo
++* #13484: Keep explicit targets after an ``only`` directive with the following
++  section when the directive contains headings.
+ 
+ Testing
+ -------
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 80bedce43cbfeba62e62b762ce56c3c574d622ff..c6dddb0b33ca270e1425e7c6e481962c7f7fc48e 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -14,6 +14,7 @@
+ from sphinx import addnodes
+ from sphinx.domains.std import StandardDomain
+ from sphinx.locale import _, __
++from sphinx.transforms import PropagateTargetsAfterOnly
+ from sphinx.util import docname_join, logging, url_re
+ from sphinx.util.docutils import SphinxDirective
+ from sphinx.util.matching import Matcher, patfilter
+@@ -362,7 +363,9 @@ def run(self) -> list[Node]:
+                 if parent.parent:
+                     parent = parent.parent
+             parent.append(node)
+-            return []
++            marker = nodes.pending(PropagateTargetsAfterOnly, {'only': node})
++            self.state.document.note_pending(marker)
++            return [marker]
+         finally:
+             memo.title_styles = surrounding_title_styles
+             memo.section_level = surrounding_section_level
+diff --git a/sphinx/transforms/__init__.py b/sphinx/transforms/__init__.py
+index 82ff33243b8139ffac823c66b17db3ef5701cdaf..122252023a47aa766a41a547f688986d4dfd4990 100644
+--- a/sphinx/transforms/__init__.py
++++ b/sphinx/transforms/__init__.py
+@@ -454,6 +454,30 @@ def apply(self, **kwargs: Any) -> None:
+                 )
+ 
+ 
++class PropagateTargetsAfterOnly(SphinxTransform):
++    """Keep trailing targets in source order when an only node is hoisted."""
++
++    default_priority = 250  # Before Docutils' PropagateTargets (260).
++
++    def apply(self, **kwargs: Any) -> None:
++        marker = cast('nodes.pending', self.startnode)
++        parent = marker.parent
++        start = parent.index(marker)
++        end = start + 1
++        while end < len(parent) and isinstance(parent[end], nodes.target):
++            end += 1
++        following = parent[end] if end < len(parent) else None
++        if following is None or (
++            isinstance(following, nodes.pending) and following.transform is type(self)
++        ):
++            only = marker.details['only']
++            pos = only.parent.index(only) + 1
++            only.parent[pos:pos] = parent[start + 1 : end]
++            del parent[start:end]
++        else:
++            parent.remove(marker)
++
++
+ class ReorderConsecutiveTargetAndIndexNodes(SphinxTransform):
+     """Index nodes interspersed between target nodes prevent other
+     Transformations from combining those target nodes,
+diff --git a/tests/roots/test-only-anchor/conditional.inc b/tests/roots/test-only-anchor/conditional.inc
+new file mode 100644
+index 0000000000000000000000000000000000000000..8e6231904538dcb8d05a1602f76460c27109202c
+--- /dev/null
++++ b/tests/roots/test-only-anchor/conditional.inc
+@@ -0,0 +1,6 @@
++.. only:: devmode
++
++   Included section
++   ----------------
++
++   More conditional content.
+diff --git a/tests/roots/test-only-anchor/conf.py b/tests/roots/test-only-anchor/conf.py
+new file mode 100644
+index 0000000000000000000000000000000000000000..1f8befb666d293395a6095435aa7ad2808cc9399
+--- /dev/null
++++ b/tests/roots/test-only-anchor/conf.py
+@@ -0,0 +1 @@
++project = 'only anchor'
+diff --git a/tests/roots/test-only-anchor/index.rst b/tests/roots/test-only-anchor/index.rst
+new file mode 100644
+index 0000000000000000000000000000000000000000..0ae0a2a387b4e7f1c56fac21e61e239385ea0ff4
+--- /dev/null
++++ b/tests/roots/test-only-anchor/index.rst
+@@ -0,0 +1,40 @@
++Docs
++====
++
++Section 1
++---------
++
++Some content.
++
++.. _before-only:
++
++.. only:: devmode
++
++   Hidden section
++   --------------
++
++   Conditional content.
++
++.. _an-anchor:
++
++Section 2
++---------
++
++More content.
++
++.. only:: devmode
++
++   Second hidden section
++   ---------------------
++
++   Conditional content.
++
++.. include:: conditional.inc
++
++.. _following-anchor:
++.. _following-alias:
++
++Last section
++------------
++
++Final content.
+diff --git a/tests/test_directives/test_directive_only.py b/tests/test_directives/test_directive_only.py
+index b7f57ba094c8a8da5934a316522f02ada6586eff..220673a6a58d1d6118b87dfbe866d8aba9cb0181 100644
+--- a/tests/test_directives/test_directive_only.py
++++ b/tests/test_directives/test_directive_only.py
+@@ -8,6 +8,8 @@
+ import pytest
+ from docutils import nodes
+ 
++from sphinx.testing.util import etree_parse
++
+ if TYPE_CHECKING:
+     from typing import Any
+ 
+@@ -61,3 +63,31 @@ def _test_sections(
+             f'Unnumbered section: {subsection[0]!r}'
+         )
+         _test_sections(f'{prefix}{i + 1}.', subsection, indent + 4)  # pyrefly: ignore[bad-argument-type]
++
++
++@pytest.mark.sphinx('html', testroot='only-anchor')
++def test_explicit_target_after_only_node_without_tag(app: SphinxTestApp) -> None:
++    app.build()
++    _check_anchor_follows_only_node(app, tag_enabled=False)
++
++
++@pytest.mark.sphinx('html', testroot='only-anchor', tags=['devmode'])
++def test_explicit_target_after_only_node_with_tag(app: SphinxTestApp) -> None:
++    app.build()
++    _check_anchor_follows_only_node(app, tag_enabled=True)
++
++
++def _check_anchor_follows_only_node(app: SphinxTestApp, *, tag_enabled: bool) -> None:
++    tree = etree_parse(app.outdir / 'index.html')
++    assert tree.find('.//section[@id="section-2"]/span[@id="an-anchor"]') is not None
++    for target in ('following-anchor', 'following-alias'):
++        assert (
++            tree.find(f'.//section[@id="last-section"]/span[@id="{target}"]')
++            is not None
++        )
++    hidden = tree.find('.//section[@id="hidden-section"]')
++    if tag_enabled:
++        assert hidden is not None
++        assert hidden.find('span[@id="before-only"]') is not None
++    else:
++        assert hidden is None

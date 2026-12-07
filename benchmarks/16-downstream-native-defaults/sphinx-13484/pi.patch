@@ -1,0 +1,97 @@
+diff --git a/sphinx/directives/other.py b/sphinx/directives/other.py
+index 80bedce..c363dab 100644
+--- a/sphinx/directives/other.py
++++ b/sphinx/directives/other.py
+@@ -362,6 +362,11 @@ def run(self) -> list[Node]:
+                 if parent.parent:
+                     parent = parent.parent
+             parent.append(node)
++            # Keep the parser's parent in sync with the section level to which
++            # the contents of the ``only`` node were raised.  Otherwise,
++            # subsequent targets and sections would be added to the section
++            # before the directive instead of following the raised sections.
++            self.state.parent = parent
+             return []
+         finally:
+             memo.title_styles = surrounding_title_styles
+diff --git a/tests/roots/test-directive-only/anchor.rst b/tests/roots/test-directive-only/anchor.rst
+new file mode 100644
+index 0000000..27d5a2f
+--- /dev/null
++++ b/tests/roots/test-directive-only/anchor.rst
+@@ -0,0 +1,18 @@
++Anchor after only
++=================
++
++Section 1
++---------
++Some content in section 1.
++
++.. only:: devmode
++
++   Hidden section
++   --------------
++   Some content in the hidden section.
++
++.. _an-anchor:
++
++Section 2
++---------
++More content.
+diff --git a/tests/roots/test-directive-only/index.rst b/tests/roots/test-directive-only/index.rst
+index 80ec003..faeb251 100644
+--- a/tests/roots/test-directive-only/index.rst
++++ b/tests/roots/test-directive-only/index.rst
+@@ -4,3 +4,4 @@ test-directive-only
+ .. toctree::
+ 
+    only
++   anchor
+diff --git a/tests/test_directives/test_directive_only.py b/tests/test_directives/test_directive_only.py
+index b7f57ba..8de8387 100644
+--- a/tests/test_directives/test_directive_only.py
++++ b/tests/test_directives/test_directive_only.py
+@@ -9,6 +9,8 @@
+ from docutils import nodes
+ 
+ if TYPE_CHECKING:
++    from collections.abc import Callable
++    from pathlib import Path
+     from typing import Any
+ 
+     from sphinx.testing.util import SphinxTestApp
+@@ -29,6 +31,34 @@ def test_sectioning(app: SphinxTestApp) -> None:
+     )
+ 
+ 
++@pytest.mark.parametrize('tags', [(), ('devmode',)])
++def test_target_after_only(
++    make_app: Callable[..., SphinxTestApp],
++    tmp_path: Path,
++    rootdir: Path,
++    tags: tuple[str, ...],
++) -> None:
++    # An explicit target after an ``only`` directive containing a section
++    # must belong to the following section in both builds.
++    app = make_app(
++        'html',
++        srcdir=rootdir / 'test-directive-only',
++        builddir=tmp_path,
++        tags=tags,
++    )
++    app.build(filenames=[app.srcdir / 'anchor.rst'])
++
++    content = (app.outdir / 'anchor.html').read_text(encoding='utf8')
++    if tags:
++        assert '<section id="hidden-section">' in content
++    else:
++        assert 'id="hidden-section"' not in content
++    assert re.search(
++        r'<section id="section-2">\s*<span id="an-anchor"></span><h2>Section 2',
++        content,
++    )
++
++
+ def _get_sections(section: nodes.Node) -> list[str | list[Any]]:
+     if not isinstance(section, nodes.section):
+         return list(map(_get_sections, section.children))

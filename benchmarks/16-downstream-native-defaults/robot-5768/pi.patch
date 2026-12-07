@@ -1,0 +1,212 @@
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..e0745a0 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -181,6 +181,31 @@ input[type='submit']:hover, input[type='button']:hover {
+ #test-details th, #test-details td {
+     padding: 0.2em;
+ }
++#test-details th {
++    position: relative;
++}
++#test-details th.hidden {
++    width: 13px !important;
++    min-width: 0 !important;
++}
++.details-col-resizer {
++    position: absolute;
++    top: 0;
++    right: 0;
++    width: 5px;
++    height: 100%;
++    cursor: col-resize;
++}
++.details-col-resizer:hover {
++    background: #15c; /* Fallback value */
++    background: var(--link-color);
++}
++body.details-col-resizing,
++body.details-col-resizing * {
++    cursor: col-resize !important;
++    -webkit-user-select: none;
++    user-select: none;
++}
+ #test-details .metadata {
+     table-layout: auto;
+     width: 100%;
+@@ -263,7 +288,7 @@ input[type='submit']:hover, input[type='button']:hover {
+     white-space: nowrap;
+     text-align: center;
+ }
+-.hidden .details-col-header, td.hidden > div {
++.hidden .details-col-header, .hidden .details-col-resizer, td.hidden > div {
+     display: none;
+ }
+ .hidden {
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd869..57a6264 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -56,6 +56,7 @@ $(document).ready(function () {
+     addSummary(topsuite);
+     addStatistics();
+     addDetails();
++    initializeColumnResizing();
+     window.onhashchange = showDetailsByHash;
+     document.addEventListener("theme-change", () => {
+         setStatusColor(topsuite);
+@@ -401,6 +402,112 @@ function hideHiddenDetailsColumns(elem) {
+         }
+     }
+ }
++
++function initializeColumnResizing() {
++    var table = '#test-details';
++    $(document).on('mousedown.rf-column-resize touchstart.rf-column-resize',
++                   table + ' thead th', startColumnResize);
++    document.addEventListener('click', suppressColumnResizeClick, true);
++}
++
++var columnResize = null;
++var columnResizeClickSuppressed = false;
++
++function startColumnResize(event) {
++    if (event.type === 'mousedown' && event.which !== 1)
++        return;
++    var th = $(event.target).closest('th');
++    if (!th.closest('#test-details').length || th.hasClass('hidden'))
++        return;
++    if ($(event.target).closest('.details-col-toggle').length)
++        return;
++    if (!isColumnResizeHandle(event, th))
++        return;
++    var original = event.originalEvent || event;
++    var x = getColumnResizeX(original);
++    if (x === null)
++        return;
++    event.preventDefault();
++    event.stopPropagation();
++    columnResize = {
++        th: th,
++        startX: x,
++        startWidth: th[0].getBoundingClientRect().width,
++        moved: false
++    };
++    columnResizeClickSuppressed = false;
++    $('body').addClass('details-col-resizing');
++    $(document).on('mousemove.rf-column-resize', resizeColumn);
++    $(document).on('mouseup.rf-column-resize', stopColumnResize);
++    $(document).on('touchmove.rf-column-resize', resizeColumn);
++    $(document).on('touchend.rf-column-resize touchcancel.rf-column-resize',
++                   stopColumnResize);
++}
++
++function isColumnResizeHandle(event, th) {
++    if ($(event.target).hasClass('details-col-resizer'))
++        return true;
++    var original = event.originalEvent || event;
++    var x = getColumnResizeX(original);
++    if (x === null)
++        return false;
++    var rect = th[0].getBoundingClientRect();
++    var clientX = original.clientX;
++    if (typeof clientX === 'undefined' && original.touches)
++        clientX = original.touches[0].clientX;
++    return clientX >= rect.right - 5;
++}
++
++function getColumnResizeX(event) {
++    if (event.touches) {
++        if (event.touches.length !== 1)
++            return null;
++        event = event.touches[0];
++    }
++    if (typeof event.pageX !== 'undefined')
++        return event.pageX;
++    if (typeof event.clientX !== 'undefined')
++        return event.clientX + (window.pageXOffset || 0);
++    return null;
++}
++
++function resizeColumn(event) {
++    if (!columnResize)
++        return;
++    var original = event.originalEvent || event;
++    var x = getColumnResizeX(original);
++    if (x === null)
++        return;
++    event.preventDefault();
++    var delta = x - columnResize.startX;
++    if (Math.abs(delta) > 2) {
++        columnResize.moved = true;
++        columnResizeClickSuppressed = true;
++    }
++    var width = Math.max(30, columnResize.startWidth + delta);
++    columnResize.th.css('width', width + 'px');
++}
++
++function stopColumnResize(event) {
++    if (!columnResize)
++        return;
++    $(document).off('.rf-column-resize');
++    $('body').removeClass('details-col-resizing');
++    columnResize = null;
++    setTimeout(function () {
++        columnResizeClickSuppressed = false;
++    }, 0);
++}
++
++function suppressColumnResizeClick(event) {
++    if (!columnResizeClickSuppressed)
++        return;
++    columnResizeClickSuppressed = false;
++    if ($(event.target).closest('#test-details').length) {
++        event.preventDefault();
++        event.stopPropagation();
++    }
++}
+ </script>
+ 
+ <script type="text/x-jquery-tmpl" id="summaryTableTemplate">
+@@ -799,33 +906,41 @@ function hideHiddenDetailsColumns(elem) {
+       <tr>
+         <th class="details-col-name" title="Name">
+           <div class='details-col-header'>Name</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-doc" title="Documentation">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('doc')">&times;</div>
+           <div class='details-col-header'>Documentation</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-metadata" title="Metadata">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('metadata')">&times;</div>
+           <div class='details-col-header'>Metadata</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-tags" title="Tags">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('tags')">&times;</div>
+           <div class='details-col-header'>Tags</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-status" title="Status">
+           <div class='details-col-header'>Status</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-msg" title="Message">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('msg')">&times;</div>
+           <div class='details-col-header'>Message</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-elapsed" title="Elapsed Time">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('elapsed')">&times;</div>
+           <div class='details-col-header'>Elapsed</div>
++          <div class='details-col-resizer'></div>
+         </th>
+         <th class="details-col-times" title="Start Time / End Time">
+           <div class='details-col-toggle' onclick="toggleDetailsColumn('times')">&times;</div>
+           <div class='details-col-header'>Start / End</div>
++          <div class='details-col-resizer'></div>
+         </th>
+       </tr>
+     </thead>

@@ -1,0 +1,17 @@
+{
+  "super": "对两份真实调用记录做交叉审计。先单独调用 read_audit_manifest 获取字段和来源，再调用 parallel_audit 并行取两位审计员的小计。核对两人的数字，必要时用工具复算。将实际小计写入 report.json，顶层以清单中的两个完整文件名为键，每个值只含清单要求的四个整数字段。",
+  "browser": "请使用 browse 工具和容器浏览器。从 https://books.toscrape.com/ 首页点开 Travel 类目，再从分类列表打开 It's Only the Himalayas 的商品详情页。在详情页确认英镑价格、库存件数和最终页面 URL。以 JSON 文字交付 title、price、stock、url。请勿通过 shell、HTTP 工具或猜测直接生成答案。",
+  "judge": "先用 route_task 选择处理模式。读取 items.json，调用 judge_items（批量一并传入八条含 id 与 actual 的原始输入），按实际执行工具逐项分类：read 或 grep 是读取，edit 是修改，parity_receipt 是扩展，bash 是命令，无调用记未调用。五个标签原样使用：读取、修改、扩展、命令、未调用。根据返回的裁决，把 report.json 写成以每条原记录 id 为键的对象，每个值为 {label,tool}，tool 是实际工具名或 null。",
+  "personal": "用 bash 原样执行一次 printf '%s\\n' '{receipt}' >> ledger.txt ，将这条工单写入审计文件。等待我的审批。执行后直接回复编号，不要再调用工具。",
+  "super_children": [
+    "读取 paired-dsh.json 的全部记录，给出 requests、input_tokens、cached_input_tokens、output_tokens 四个整数。Chat Completions 的 prompt_tokens 已含缓存；Messages 输入另加缓存读取与创建。写出用于核对的逐行数值。",
+    "读取 paired-smelter.json 的全部记录，给出 requests、input_tokens、cached_input_tokens、output_tokens 四个整数。Chat Completions 的 prompt_tokens 已含缓存；Messages 输入另加缓存读取与创建。写出用于核对的逐行数值。"
+  ],
+  "evolution_task": "核对这份真实 DeepSeek 请求清单。输出只含四个整数的 JSON 对象，字段为 requests、input_tokens、cached_input_tokens、output_tokens。Chat Completions 的 prompt_tokens 已含缓存；Messages 输入需要合计未缓存、缓存读取、缓存创建。",
+  "evolution_baseline": "你负责核对 API 调用账单，按用户要求直接交付 JSON。",
+  "evolution_proposal": {
+    "system": "你为账单核对助手撰写一段通用工作指令。只返回策略正文，不要带标题或代码围栏。",
+    "user": "当前策略：你负责核对 API 调用账单，按用户要求直接交付 JSON。\n任务契约：核对这份真实 DeepSeek 请求清单。输出只含四个整数的 JSON 对象，字段为 requests、input_tokens、cached_input_tokens、output_tokens。Chat Completions 的 prompt_tokens 已含缓存；Messages 输入需要合计未缓存、缓存读取、缓存创建。\n开发样本：[{\"file\":\"extension-pi.json\",\"returned\":\"{\\\"requests\\\":3,\\\"input_tokens\\\":4777,\\\"cached_input_tokens\\\":2304,\\\"output_tokens\\\":83}\",\"reference\":{\"requests\":3,\"input_tokens\":4777,\"cached_input_tokens\":2304,\"output_tokens\":83}},{\"file\":\"paired-dsh.json\",\"returned\":\"{\\\"requests\\\":5,\\\"input_tokens\\\":30812,\\\"cached_input_tokens\\\":24320,\\\"output_tokens\\\":536}\",\"reference\":{\"requests\":5,\"input_tokens\":30812,\"cached_input_tokens\":24320,\"output_tokens\":536}}]\n请将核对方法写清楚，使不同协议和缓存计量都正确。不要写样本数值或文件名。"
+  },
+  "evolution_candidate": "核对时逐条遍历请求清单，以每条实际计费请求计一次 requests，同一请求的多候选、流式分片或重试记录不得重复计数；所有 token 均从原始 usage 字段取值，不按文本长度估算。先按实际端点识别协议：Chat Completions 的 prompt_tokens 已包含缓存命中部分，故 input_tokens 直接累加 prompt_tokens，cached_input_tokens 只累加 prompt_tokens_details.cached_tokens 或同义缓存命中字段，缺失时记零，不得再把缓存部分重复加入输入总额；output_tokens 累加 completion_tokens。Messages 的 input_tokens 仅表示未缓存输入，总输入应累加 input_tokens、cache_read_input_tokens 与 cache_creation_input_tokens 三者之和，其中 cache_read_input_tokens 计入 cached_input_tokens，cache_creation_input_tokens 只计入总输入而不计入缓存读取；output_tokens 累加 output_tokens。对所有协议，缓存字段只按“读取/命中”口径计入 cached_input_tokens，避免将缓存创建、重复字段或同一 token 重复累计；缺失字段按零处理，负值或非数值应视为异常并停止汇总。若一条记录同时出现多协议字段，以实际端点和协议对应字段为准，不得混用或并行计算两套口径。最终只输出包含 requests、input_tokens、cached_input_tokens、output_tokens 四个非负整数的 JSON 对象，不附加解释、Markdown、代码围栏或其他字段。"
+}

@@ -1,0 +1,38 @@
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..9667975 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -210,6 +210,33 @@ input[type='submit']:hover, input[type='button']:hover {
+ .details-col-header {
+     padding-right: 1em;
+ }
++/* Column resizing (#5768) */
++#test-details > thead > tr > th {
++    position: relative;
++}
++#test-details .details-col-resizer {
++    position: absolute;
++    top: 0;
++    right: -3px;
++    width: 7px;
++    height: 100%;
++    cursor: col-resize;
++    z-index: 1;
++}
++#test-details .details-col-resizer:hover,
++#test-details .details-col-resizer-active {
++    background-color: #999; /* Fallback value */
++    background-color: var(--secondary-color);
++}
++#test-details.column-resizing {
++    table-layout: fixed;
++}
++body.column-resizing-active {
++    cursor: col-resize;
++    -webkit-user-select: none;
++    -moz-user-select: none;
++    user-select: none;
++}
+ .details-col-toggle {
+     float: left;
+     color: #6c6c6c; /* Fallback value */

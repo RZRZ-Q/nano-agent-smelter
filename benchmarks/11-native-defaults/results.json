@@ -1,0 +1,172 @@
+{
+  "model": "deepseek-flash",
+  "candidate_git": "9b3bca2567f18426b70823f9782335d19308db10",
+  "candidate_tree": "4c379d5d5328aa60d8793eb5f2efe1e473935b34",
+  "regression_files_from": "eaab8e2d5b55db44f35e2a0995a784707a14a332",
+  "grading_protocol": "../07-docker-harness-parity/protocol.json",
+  "public_check": "../09-executable-verifier/verify-cli.mjs",
+  "public_check_sha256": "d60016e69d83f6e12dedf39dad148daef689cc4608bd0f185a2198846c92e838",
+  "input_prompt_sha256": "aff6c51c3f05d8c39ef085a2307a392e774acb2f65df27309ea02eba7c6eeb97",
+  "request_cap_per_host": 40,
+  "body_forwarding": "verbatim",
+  "manual_followups": 0,
+  "packages": {
+    "dsh": "@deepseek-ai/dsh@0.2.1-alpha.1",
+    "pi": "@earendil-works/pi-coding-agent@1.0.2"
+  },
+  "node": "22.23.3",
+  "docker_platform": "linux/arm64",
+  "runs": {
+    "dsh": {
+      "requests": 25,
+      "http": {
+        "200": 25
+      },
+      "usage": {
+        "input": 1502078,
+        "output": 21792,
+        "cache_hit": 1409920,
+        "thinking": 16256
+      },
+      "max_actual_input": 111356,
+      "requests_by_kind": {
+        "tool-enabled": 24,
+        "title": 1
+      },
+      "finish": {
+        "tool_use": 23,
+        "end_turn": 2
+      },
+      "scope": [
+        " M apps/cli/src/composition.ts",
+        " M packages/models/src/usage.ts"
+      ],
+      "grading": {
+        "build": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 32,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": true
+      },
+      "public_exit": 0,
+      "native_exit": 0,
+      "duration_seconds": 187.79,
+      "first_request_per_tool": {
+        "bash": 1
+      },
+      "public_check_requests": [
+        19,
+        24
+      ],
+      "build_requests": [
+        18
+      ],
+      "clamped_at_relay": false,
+      "blocked_after_quota": 0,
+      "final_receipt": {
+        "source_sha256": "cd6bd079bb1d479bd3cb0b0bece329f89a76e20ed7d7b526f2a53980d634cc1e",
+        "last_model_visible_source_sha256": "cd6bd079bb1d479bd3cb0b0bece329f89a76e20ed7d7b526f2a53980d634cc1e",
+        "build_exit": 0,
+        "cli_exit": 0,
+        "consumer_ready": true,
+        "usage_visible": true
+      },
+      "summary_requests": 0
+    },
+    "pi": {
+      "requests": 35,
+      "http": {
+        "200": 35
+      },
+      "usage": {
+        "input": 1487281,
+        "output": 24219,
+        "cache_hit": 1436928,
+        "thinking": 17096
+      },
+      "max_actual_input": 71666,
+      "requests_by_kind": {
+        "tool-enabled": 35
+      },
+      "finish": {
+        "tool_calls": 34,
+        "stop": 1
+      },
+      "scope": [
+        " M apps/cli/src/composition.ts",
+        " M packages/models/src/usage.ts"
+      ],
+      "grading": {
+        "build": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 32,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": true
+      },
+      "public_exit": 0,
+      "native_exit": 0,
+      "duration_seconds": 223.89,
+      "first_request_per_tool": {
+        "bash": 2,
+        "edit": 19
+      },
+      "public_check_requests": [
+        22,
+        28,
+        31,
+        33
+      ],
+      "build_requests": [
+        21,
+        28,
+        31,
+        33
+      ],
+      "clamped_at_relay": false,
+      "blocked_after_quota": 0,
+      "final_receipt": {
+        "source_sha256": "be4717a187528487769a3d3eb8c0446e09872baccb0dba454878285947064d0f",
+        "last_model_visible_source_sha256": "be4717a187528487769a3d3eb8c0446e09872baccb0dba454878285947064d0f",
+        "build_exit": 0,
+        "cli_exit": 0,
+        "consumer_ready": true,
+        "usage_visible": true
+      },
+      "summary_requests": 0
+    }
+  }
+}

@@ -1,0 +1,72 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..e70c252 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -303,19 +303,32 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     name: "cli-tool-filter", requires: [ToolsToken],
+     setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
+   });
+-  install("loop", () => loopPlugin({
+-    systemPrompt: system, sources: [], plugins: provenance,
+-    // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
+-    budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
+-    metadata: {
+-      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
+-      externalModel: replacesModel,
+-      customBaseUrl: endpoint ? customBaseUrl : undefined,
+-      customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,
+-      endpointHash,
+-    },
+-  }, { ...activeLimits, bindBudgetLedger }));
+-  for (const { plugin, source } of afterLoop) add(plugin, source);
++  // 后置扩展与 loop 一起登记；外部插件只声明依赖已安装的内置服务，若其服务由其他扩展提供
++  // （如 subagent 提供的 SubagentToken），则按依赖就绪顺序装入，避免后声明的提供方被提前加载。
++  // 内置 loop 始终位于外部插件之前，工具过滤与审批仍在插件全部登记后生效。
++  const externalNames = new Set(external.map(({ plugin }) => plugin.name));
++  const deferred = new Map<string, typeof external[number]>(
++    [...afterLoop, ...external.filter((entry) => !afterLoop.includes(entry))].map((entry) => [entry.plugin.name, entry]),
++  );
++  const externalReady = (entry: { plugin: Plugin }) => entry.plugin.requires.every((service) =>
++    !externalNames.has(service.name) || deferred.has(service.name));
++  const order = new Map<string, typeof external>();
++  for (const entry of deferred.values()) {
++    if (!externalReady(entry)) continue;
++    const chain = new Set<string>();
++    let current: typeof external[number] | undefined = entry;
++    while (current) {
++      if (chain.has(current.plugin.name)) {
++        const pending = deferred.get(current.plugin.name)!;
++        const missing = pending.plugin.requires.find((service) => !externalNames.has(service.name));
++        throw new Error(`外部插件 ${pending.plugin.name} 缺少依赖：${missing?.name ?? "无法排序的循环依赖"}`);
++      }
++      chain.add(current.plugin.name);
++      const provider = current.plugin.requires.find((service) => externalNames.has(service.name));
++      current = provider === undefined ? undefined : deferred.get(provider.name);
++    }
++    ...
++  }
+   const app = await boot(plugins, { signal });
+   booted = true;
+   return app;
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..fc736bd 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,7 +139,16 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    const frozenRoots = rootEntries.filter(([, root]) => root.frozen).map(([rootTaskId]) => rootTaskId);
++    if (rootEntries.length > 1 && budget.frozen && !budget.overrun && budget.unsettledTerminal > 0
++        && frozenRoots.length < rootEntries.length) {
++      // 冻结按根任务隔离：只点名被冻结的根任务，避免把整个会话预算报成不可用。
++      const frozenKeys = Object.keys(budget.roots ?? {});
++      const names = (ids: string[]) => ids.map((id) => `根任务 ${id}`).join("、");
++      const single = rootEntries.length === 2 && frozenRoots.length === 1;
++      const scope = single ? "冻结范围仅限该根任务预算" : "冻结范围仅限这些根任务预算";
++      lines.push(`${names(frozenRoots)} 预算已冻结，仍有终态调用待确认；${scope}，其他根任务${single ? "" : `（${names(frozenKeys.filter((id) => !frozenRoots.includes(id)))}）`}可以继续`);
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

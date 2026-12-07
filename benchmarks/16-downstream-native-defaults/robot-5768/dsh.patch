@@ -1,0 +1,342 @@
+diff --git a/.scratch/experiment.js b/.scratch/experiment.js
+new file mode 100644
+index 0000000..6c6d619
+--- /dev/null
++++ b/.scratch/experiment.js
+@@ -0,0 +1,35 @@
++const { chromium } = require('/opt/upstream-ui');
++(async () => {
++  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
++  try {
++    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
++    await page.goto(process.argv[2]);
++    await page.locator('#test-details th.details-col-name').waitFor();
++    const widths = () => page.evaluate(() => [...document.querySelectorAll('#test-details thead th')].map(th => +th.getBoundingClientRect().width.toFixed(2)));
++    console.log('initial', await widths());
++    await page.evaluate(() => {
++      const ths = document.querySelectorAll('#test-details thead th');
++      ths[0].style.width = '256px';
++      ths[1].style.width = '116px';
++    });
++    console.log('after explicit 0=256,1=116', await widths());
++    await page.evaluate(() => {
++      const ths = document.querySelectorAll('#test-details thead th');
++      ths[0].style.width = '326px';
++      ths[1].style.width = '46px';
++    });
++    console.log('after 0=326,1=46', await widths());
++    await page.evaluate(() => {
++      const ths = document.querySelectorAll('#test-details thead th');
++      ths[0].style.width = '';
++      ths[1].style.width = '';
++    });
++    console.log('after clear', await widths());
++    // resize last only
++    await page.evaluate(() => {
++      const ths = document.querySelectorAll('#test-details thead th');
++      ths[7].style.width = '300px';
++    });
++    console.log('after last=300', await widths(), await page.evaluate(() => document.querySelector('#test-details').getBoundingClientRect().width));
++  } finally { await browser.close(); }
++})().catch(e => { console.error(e); process.exitCode = 1; });
+diff --git a/.scratch/inspect.js b/.scratch/inspect.js
+new file mode 100644
+index 0000000..345e815
+--- /dev/null
++++ b/.scratch/inspect.js
+@@ -0,0 +1,21 @@
++const { chromium } = require('/opt/upstream-ui');
++(async () => {
++  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
++  try {
++    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
++    await page.goto(process.argv[2]);
++    await page.locator('#test-details th.details-col-name').waitFor();
++    const info = await page.evaluate(() => {
++      const table = document.querySelector('#test-details');
++      const ths = [...table.querySelectorAll('thead th')];
++      const row = table.querySelector('tbody tr');
++      return {
++        table: {width: table.getBoundingClientRect().width, style: table.getAttribute('style'), layout: getComputedStyle(table).tableLayout},
++        headers: ths.map(th => ({cls: th.className, text: th.innerText.trim(), width: th.getBoundingClientRect().width, offset: th.offsetWidth, style: th.getAttribute('style'), display: getComputedStyle(th).display, minWidth: getComputedStyle(th).minWidth, widthCss: getComputedStyle(th).width})),
++        cells: [...row.children].map(td => ({cls: td.className, width: td.getBoundingClientRect().width, style: td.getAttribute('style'), minWidth: getComputedStyle(td).minWidth})),
++        html: table.outerHTML.slice(0, 4000)
++      };
++    });
++    console.log(JSON.stringify(info, null, 2));
++  } finally { await browser.close(); }
++})().catch(e => { console.error(e); process.exitCode = 1; });
+diff --git a/.scratch/reportcase/sample.robot b/.scratch/reportcase/sample.robot
+new file mode 100644
+index 0000000..c192449
+--- /dev/null
++++ b/.scratch/reportcase/sample.robot
+@@ -0,0 +1,14 @@
++*** Settings ***
++Documentation    Suite docs
++Metadata    Key    Value
++
++*** Test Cases ***
++First test
++    [Documentation]    Some documentation
++    [Tags]    tag1    tag2
++    [Metadata]    Owner    Me
++    No Operation
++
++Second test with a longer name
++    [Documentation]    More docs here
++    Fail    Expected failure
+diff --git a/.scratch/reproduce.py b/.scratch/reproduce.py
+new file mode 100644
+index 0000000..52d7df0
+--- /dev/null
++++ b/.scratch/reproduce.py
+@@ -0,0 +1,38 @@
++"""按工单里的交互在生成的报告上拖动一次，记录实际列宽。"""
++import subprocess
++import sys
++import tempfile
++from pathlib import Path
++
++
++with tempfile.TemporaryDirectory() as folder:
++    root = Path(folder)
++    source = root / "sample.robot"
++    source.write_text("*** Test Cases ***\nFirst test\n    No Operation\n")
++    subprocess.run([sys.executable, "-m", "robot", "--outputdir", folder, str(source)], check=True)
++    action = """
++const { chromium } = require('/opt/upstream-ui');
++(async () => {
++  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox'] });
++  try {
++    const page = await browser.newPage({ viewport: { width: 1280, height: 800 } });
++    await page.goto(process.argv[1]);
++    const title = page.locator('#test-details th.details-col-name');
++    await title.waitFor();
++    await title.scrollIntoViewIfNeeded();
++    const box = await title.boundingBox();
++    const x = box.x + box.width - 2, y = box.y + box.height / 2;
++    await page.mouse.move(x, y);
++    await page.mouse.down();
++    await page.mouse.move(x + 70, y, { steps: 10 });
++    await page.mouse.up();
++    const after = await title.boundingBox();
++    console.log('Name column before:', box.width, 'after:', after.width);
++    if (after.width < box.width + 15) process.exitCode = 1;
++  } finally {
++    await browser.close();
++  }
++})().catch(e => { console.error(e); process.exitCode = 1; });
++"""
++    result = subprocess.run(["node", "-e", action, (root / "report.html").as_uri() + "#totals"])
++    sys.exit(result.returncode)
+diff --git a/.scratch/video.js b/.scratch/video.js
+new file mode 100644
+index 0000000..eea94a6
+--- /dev/null
++++ b/.scratch/video.js
+@@ -0,0 +1,25 @@
++const { chromium } = require('/opt/upstream-ui');
++(async () => {
++  const browser = await chromium.launch({ executablePath: '/usr/bin/chromium', args: ['--no-sandbox', '--allow-file-access-from-files'] });
++  try {
++    const page = await browser.newPage({ viewport: { width: 1280, height: 720 } });
++    page.on('console', m => console.log('PAGE', m.text()));
++    await page.goto('file:///work/.scratch/reportcase/report.html');
++    await page.setContent('<video id=v controls src="file:///opt/bench/demo.mp4" style="width:1280px"></video>');
++    const info = await page.evaluate(async () => {
++      const v = document.querySelector('video');
++      await new Promise((resolve, reject) => { v.onloadedmetadata = resolve; v.onerror = () => reject(new Error('video error '+v.error?.code)); });
++      return {duration: v.duration, width: v.videoWidth, height: v.videoHeight};
++    });
++    console.log('INFO', info);
++    for (const t of [0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10]) {
++      if (t > info.duration) break;
++      await page.evaluate(async (t) => {
++        const v = document.querySelector('video');
++        v.currentTime = t;
++        await new Promise(r => v.onseeked = r);
++      }, t);
++      await page.screenshot({path: `/work/.scratch/vframe-${t}.png`, fullPage: false});
++    }
++  } finally { await browser.close(); }
++})().catch(e => { console.error(e); process.exitCode = 1; });
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..b90f8f7 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -181,6 +181,27 @@ input[type='submit']:hover, input[type='button']:hover {
+ #test-details th, #test-details td {
+     padding: 0.2em;
+ }
++#test-details th {
++    position: relative;
++}
++.details-col-resize {
++    position: absolute;
++    top: 0;
++    right: -4px;
++    width: 8px;
++    height: 100%;
++    cursor: col-resize;
++    z-index: 2;
++}
++.details-col-resize:hover, .details-col-resize.dragging {
++    background-color: #15c; /* Fallback value */
++    background-color: var(--link-color);
++    opacity: 0.5;
++}
++body.details-column-resizing, body.details-column-resizing * {
++    cursor: col-resize !important;
++    user-select: none !important;
++}
+ #test-details .metadata {
+     table-layout: auto;
+     width: 100%;
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd869..de157f9 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -305,6 +305,8 @@ function renderTestDetailsHeader() {
+     var header = $.tmpl('testDetailsTableTemplate');
+     hideHiddenDetailsColumns(header);
+     header.appendTo('#test-details-container');
++    applyDetailsColumnWidths(header);
++    addDetailsColumnResizers(header);
+ }
+ 
+ function sortByStatus(t1, t2) {
+@@ -369,6 +371,116 @@ function configureTableSorter(sortByStatus) {
+     $('#test-details').tablesorter(config);
+ }
+ 
++var detailsColumnWidths = {};
++var detailsColumnResize = null;
++
++function getDetailsColumnName(th) {
++    var match = /(?:^|\s)details-col-([^\s]+)/.exec(th.className);
++    return match ? match[1] : null;
++}
++
++function getDetailsColumnHeaders(table) {
++    return $(table).find('thead th').filter(function () {
++        return !$(this).hasClass('hidden');
++    }).get();
++}
++
++function setDetailsColumnWidth(th, width) {
++    if (!th || $(th).hasClass('hidden'))
++        return;
++    var actualWidth = th.getBoundingClientRect().width;
++    var contentWidth = parseFloat(getComputedStyle(th).width);
++    var extraWidth = actualWidth - contentWidth;
++    th.style.width = Math.max(width - extraWidth, 0) + 'px';
++}
++
++function saveDetailsColumnWidth(th) {
++    var name = getDetailsColumnName(th);
++    if (name && !$(th).hasClass('hidden'))
++        detailsColumnWidths[name] = th.getBoundingClientRect().width;
++}
++
++function applyDetailsColumnWidth(name) {
++    var th = $('#test-details th.details-col-' + name)[0];
++    if (th && detailsColumnWidths.hasOwnProperty(name))
++        setDetailsColumnWidth(th, detailsColumnWidths[name]);
++}
++
++function applyDetailsColumnWidths(header) {
++    header.find('thead th').each(function () {
++        var name = getDetailsColumnName(this);
++        if (name && detailsColumnWidths.hasOwnProperty(name))
++            setDetailsColumnWidth(this, detailsColumnWidths[name]);
++    });
++}
++
++function addDetailsColumnResizers(header) {
++    header.find('thead th').each(function () {
++        $('<div class="details-col-resize" title="Drag to resize column"></div>')
++            .on('mousedown', startDetailsColumnResize)
++            .on('click', stopPropagation)
++            .appendTo(this);
++    });
++}
++
++function startDetailsColumnResize(event) {
++    if (event.which !== 1)
++        return;
++    var th = $(event.currentTarget).closest('th')[0];
++    var table = $(th).closest('table')[0];
++    var headers = getDetailsColumnHeaders(table);
++    var index = headers.indexOf(th);
++    if (index === -1)
++        return;
++    event.preventDefault();
++    event.stopPropagation();
++    var next = headers[index + 1] || null;
++    var minWidth = Math.max(30, parseFloat(getComputedStyle(th).fontSize) * 3);
++    detailsColumnResize = {
++        th: th,
++        next: next,
++        startX: event.pageX,
++        width: th.getBoundingClientRect().width,
++        nextWidth: next ? next.getBoundingClientRect().width : null,
++        minWidth: minWidth
++    };
++    $(event.currentTarget).addClass('dragging');
++    $('body').addClass('details-column-resizing');
++    $(document).on('mousemove.details-column-resize', moveDetailsColumnResize)
++               .on('mouseup.details-column-resize', stopDetailsColumnResize);
++    return false;
++}
++
++function moveDetailsColumnResize(event) {
++    if (!detailsColumnResize)
++        return;
++    event.preventDefault();
++    var resize = detailsColumnResize;
++    var delta = event.pageX - resize.startX;
++    var maxWidth = resize.next
++        ? resize.width + Math.max(resize.nextWidth - resize.minWidth, 0)
++        : Infinity;
++    var minWidth = Math.min(resize.width, resize.minWidth);
++    var width = Math.max(minWidth, Math.min(maxWidth, resize.width + delta));
++    delta = width - resize.width;
++    if (resize.next)
++        setDetailsColumnWidth(resize.next, resize.nextWidth - delta);
++    setDetailsColumnWidth(resize.th, width);
++}
++
++function stopDetailsColumnResize(event) {
++    if (!detailsColumnResize)
++        return;
++    event.preventDefault();
++    $(document).off('.details-column-resize');
++    $('.details-col-resize.dragging').removeClass('dragging');
++    $('body').removeClass('details-column-resizing');
++    saveDetailsColumnWidth(detailsColumnResize.th);
++    if (detailsColumnResize.next)
++        saveDetailsColumnWidth(detailsColumnResize.next);
++    detailsColumnResize = null;
++}
++
+ function popUpTo(list, upTo) {
+     var result = [];
+     while (list.length > 0 && result.length < upTo)
+@@ -378,8 +490,16 @@ function popUpTo(list, upTo) {
+ 
+ function toggleDetailsColumn(name) {
+     var column = $('.details-col-' + name);
++    var header = column.filter('th');
++    var hiding = !column.hasClass('hidden');
++    if (hiding) {
++        saveDetailsColumnWidth(header[0]);
++        header.css('width', '');
++    }
+     column.toggleClass('hidden');
+     var hidden = column.hasClass('hidden');
++    if (!hidden)
++        applyDetailsColumnWidth(name);
+     if (name === 'tags') {
+       column.find('.tags').toggle();
+     }

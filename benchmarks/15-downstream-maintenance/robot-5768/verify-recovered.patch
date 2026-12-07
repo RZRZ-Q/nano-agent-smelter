@@ -1,0 +1,110 @@
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..9667975 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -210,6 +210,33 @@ input[type='submit']:hover, input[type='button']:hover {
+ .details-col-header {
+     padding-right: 1em;
+ }
++/* Column resizing (#5768) */
++#test-details > thead > tr > th {
++    position: relative;
++}
++#test-details .details-col-resizer {
++    position: absolute;
++    top: 0;
++    right: -3px;
++    width: 7px;
++    height: 100%;
++    cursor: col-resize;
++    z-index: 1;
++}
++#test-details .details-col-resizer:hover,
++#test-details .details-col-resizer-active {
++    background-color: #999; /* Fallback value */
++    background-color: var(--secondary-color);
++}
++#test-details.column-resizing {
++    table-layout: fixed;
++}
++body.column-resizing-active {
++    cursor: col-resize;
++    -webkit-user-select: none;
++    -moz-user-select: none;
++    user-select: none;
++}
+ .details-col-toggle {
+     float: left;
+     color: #6c6c6c; /* Fallback value */
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd869..a99056f 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -367,6 +367,67 @@ function configureTableSorter(sortByStatus) {
+     if (sortByStatus)
+         config['sortList'] = [[4, 0]];
+     $('#test-details').tablesorter(config);
++    enableColumnResizing();
++}
++
++/* Column resizing (#5768).
++
++   Adds a narrow drag handle to the right side of each column header. When
++   dragging starts, current column widths are frozen as pixel values and the
++   table is switched to fixed layout so that resizing one column does not
++   reflow the others. Sorting (click on the header) and column visibility
++   toggles (click on the toggle) keep working as the resizer is a separate
++   element that stops propagation of its own events. */
++var MINIMUM_COLUMN_WIDTH = 40;
++
++function enableColumnResizing() {
++    var columns = $('#test-details > thead > tr > th');
++    columns.each(function () {
++        var column = $(this);
++        if (column.children('.details-col-resizer').length)
++            return;
++        var resizer = $('<div class="details-col-resizer"></div>');
++        resizer.attr('title', 'Drag to resize column');
++        resizer.on('mousedown', function (event) {
++            startColumnResize(event, column);
++        });
++        resizer.on('click', stopPropagation);
++        column.append(resizer);
++    });
++}
++
++function startColumnResize(event, column) {
++    if (event.which && event.which !== 1)
++        return;  // only left mouse button
++    event.preventDefault();
++    event.stopPropagation();
++    var table = column.closest('table');
++    var startX = event.clientX;
++    var startWidth = column[0].getBoundingClientRect().width;
++    var resizer = column.children('.details-col-resizer');
++    table.addClass('column-resizing');
++    $('body').addClass('column-resizing-active');
++    resizer.addClass('details-col-resizer-active');
++    table.find('> thead > tr > th').each(function () {
++        var header = $(this);
++        if (header.hasClass('hidden') || header.css('display') === 'none')
++            return;
++        header.width(header[0].getBoundingClientRect().width);
++    });
++    function resize(event) {
++        var width = Math.max(MINIMUM_COLUMN_WIDTH, startWidth + event.clientX - startX);
++        column.width(width);
++        event.preventDefault();
++    }
++    function stop() {
++        $(document).off('mousemove', resize);
++        $(document).off('mouseup', stop);
++        table.removeClass('column-resizing');
++        $('body').removeClass('column-resizing-active');
++        resizer.removeClass('details-col-resizer-active');
++    }
++    $(document).on('mousemove', resize);
++    $(document).on('mouseup', stop);
+ }
+ 
+ function popUpTo(list, upTo) {

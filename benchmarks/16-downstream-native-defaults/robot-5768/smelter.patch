@@ -1,0 +1,298 @@
+diff --git a/src/robot/htmldata/rebot/print.css b/src/robot/htmldata/rebot/print.css
+index 109bb7c..2e1ca60 100644
+--- a/src/robot/htmldata/rebot/print.css
++++ b/src/robot/htmldata/rebot/print.css
+@@ -13,7 +13,8 @@ a:link, a:visited {
+     width: 100%;
+ }
+ #generated-ago, #top-right-header, #normal-selector, #search-buttons,
+-.folding-button, .expand, .hidden, .details-col-toggle {
++.folding-button, .expand, .hidden, .details-col-toggle,
++.details-col-resizer {
+     display: none;
+ }
+ .element-header-text, .children {
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..2be133b 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -263,6 +263,39 @@ input[type='submit']:hover, input[type='button']:hover {
+     white-space: nowrap;
+     text-align: center;
+ }
++/* Resizable columns */
++#test-details thead th {
++    position: relative;
++}
++.details-col-resizer {
++    position: absolute;
++    top: 0;
++    right: 0;
++    width: 6px;
++    height: 100%;
++    cursor: col-resize;
++    z-index: 2;
++    -webkit-user-select: none;
++    user-select: none;
++}
++.details-col-resizer:hover, .details-col-resizer.active {
++    background-color: #999; /* Fallback value */
++    background-color: var(--text-color);
++}
++.hidden .details-col-resizer {
++    display: none;
++}
++#test-details.details-resizing {
++    table-layout: fixed;
++}
++#test-details.details-resizing th {
++    box-sizing: border-box;
++    min-width: 0;
++}
++#test-details.details-resizing td {
++    overflow: hidden;
++    overflow-wrap: anywhere;
++}
+ .hidden .details-col-header, td.hidden > div {
+     display: none;
+ }
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd869..b1b0f53 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -367,6 +367,112 @@ function configureTableSorter(sortByStatus) {
+     if (sortByStatus)
+         config['sortList'] = [[4, 0]];
+     $('#test-details').tablesorter(config);
++    initDetailsColumnResizing();
++}
++
++/* Resizable column widths */
++
++var DETAILS_COLUMN_MIN_WIDTH = 40;
++var detailsColumnResize = null;
++
++function initDetailsColumnResizing() {
++    var table = $('#test-details');
++    if (!table.length)
++        return;
++    table.find('thead th').each(function () {
++        var th = $(this);
++        if (!th.find('.details-col-resizer').length)
++            th.append('<div class="details-col-resizer" '
++                      + 'title="Drag to resize, double click to reset"></div>');
++    });
++    table.find('.details-col-resizer')
++         .off('.details-column-resize')
++         .on('mousedown.details-column-resize', startDetailsColumnResize)
++         .on('click.details-column-resize', stopPropagation)
++         .on('dblclick.details-column-resize', resetDetailsColumnWidths);
++}
++
++function startDetailsColumnResize(event) {
++    if (event.which && event.which != 1)
++        return;
++    var table = $('#test-details');
++    var headers = table.find('thead th');
++    var widths = [];
++    headers.each(function () {
++        widths.push($(this).outerWidth());
++    });
++    detailsColumnResize = {index: headers.index($(this).closest('th')),
++                           startX: event.pageX,
++                           widths: widths,
++                           headers: headers};
++    $(this).addClass('active');
++    setDetailsColumnWidths(headers, widths);
++    $(document).on('mousemove.details-column-resize', moveDetailsColumnResize)
++               .on('mouseup.details-column-resize', stopDetailsColumnResize);
++    event.preventDefault();
++    event.stopPropagation();
++}
++
++function moveDetailsColumnResize(event) {
++    if (!detailsColumnResize)
++        return;
++    var state = detailsColumnResize;
++    var delta = event.pageX - state.startX;
++    setDetailsColumnWidths(state.headers,
++                           calculateDetailsColumnWidths(state, delta));
++    event.preventDefault();
++}
++
++function stopDetailsColumnResize(event) {
++    $(document).off('.details-column-resize');
++    $('#test-details .details-col-resizer').removeClass('active');
++    detailsColumnResize = null;
++    if (event)
++        event.preventDefault();
++}
++
++function calculateDetailsColumnWidths(state, delta) {
++    var widths = state.widths;
++    var others = [];
++    var othersTotal = 0;
++    var shrinkable = 0;
++    for (var i = 0; i < widths.length; i++) {
++        if (i == state.index || state.headers.eq(i).hasClass('hidden'))
++            continue;
++        others.push(i);
++        othersTotal += widths[i];
++        shrinkable += Math.max(0, widths[i] - DETAILS_COLUMN_MIN_WIDTH);
++    }
++    var maxShrink = Math.max(0, widths[state.index] - DETAILS_COLUMN_MIN_WIDTH);
++    delta = Math.max(-maxShrink, Math.min(delta, shrinkable));
++    var result = widths.slice();
++    result[state.index] = widths[state.index] + delta;
++    if (othersTotal) {
++        var factor = (othersTotal - delta) / othersTotal;
++        for (var j = 0; j < others.length; j++) {
++            result[others[j]] = Math.max(DETAILS_COLUMN_MIN_WIDTH,
++                                         Math.round(widths[others[j]] * factor));
++        }
++    }
++    return result;
++}
++
++function setDetailsColumnWidths(headers, widths) {
++    $('#test-details').addClass('details-resizing');
++    headers.each(function (index) {
++        if (widths[index] == null || $(this).hasClass('hidden'))
++            return;
++        this.style.width = widths[index] + 'px';
++    });
++}
++
++function resetDetailsColumnWidths(event) {
++    event.preventDefault();
++    event.stopPropagation();
++    $('#test-details').removeClass('details-resizing');
++    $('#test-details thead th').each(function () {
++        this.style.removeProperty('width');
++    });
+ }
+ 
+ function popUpTo(list, upTo) {
+@@ -379,6 +485,9 @@ function popUpTo(list, upTo) {
+ function toggleDetailsColumn(name) {
+     var column = $('.details-col-' + name);
+     column.toggleClass('hidden');
++    column.each(function () {
++        this.style.removeProperty('width');
++    });
+     var hidden = column.hasClass('hidden');
+     if (name === 'tags') {
+       column.find('.tags').toggle();
+diff --git a/utest/htmldata/test_report_columns.py b/utest/htmldata/test_report_columns.py
+new file mode 100644
+index 0000000..4b8d764
+--- /dev/null
++++ b/utest/htmldata/test_report_columns.py
+@@ -0,0 +1,107 @@
++"""Regression tests for resizable columns in the report's test details table.
++
++See https://github.com/robotframework/robotframework/issues/5768.
++"""
++
++import unittest
++from pathlib import Path
++from tempfile import TemporaryDirectory
++
++import robot.htmldata
++from robot.reporting.resultwriter import ResultWriter
++from robot.result import Result, TestSuite
++from robot.utils.asserts import assert_equal, assert_true
++
++DETAILS_COLUMNS = ["name", "doc", "metadata", "tags", "status", "msg",
++                   "elapsed", "times"]
++TOGGLEABLE_COLUMNS = ["doc", "metadata", "tags", "msg", "elapsed", "times"]
++
++
++class TestReportColumns(unittest.TestCase):
++
++    @classmethod
++    def setUpClass(cls):
++        cls._tmp = TemporaryDirectory()
++        report = Path(cls._tmp.name) / "report.html"
++        ResultWriter(cls._result()).write_results(StubSettings(report=str(report)))
++        cls.html = report.read_text(encoding="utf-8")
++        cls.css = cls.html  # Styles are embedded into the generated report.
++        cls.print_css = (Path(robot.htmldata.__file__).parent / "rebot"
++                         / "print.css").read_text(encoding="utf-8")
++
++    @classmethod
++    def tearDownClass(cls):
++        cls._tmp.cleanup()
++
++    @classmethod
++    def _result(cls):
++        suite = TestSuite(name="Suite")
++        suite.tests.create(name="Passing", status="PASS")
++        suite.tests.create(name="Failing", status="FAIL")
++        return Result(suite=suite)
++
++    def test_columns_can_be_resized(self):
++        assert_true("details-col-resizer" in self.html)
++        assert_true("details-col-resizer" in self.css)
++        assert_true("col-resize" in self.css)
++        assert_true("details-resizing" in self.css)
++        assert_true("table-layout: fixed" in self.css)
++
++    def test_resizing_is_enabled_for_details_table(self):
++        assert_true("initDetailsColumnResizing()" in self.html)
++        assert_true("function initDetailsColumnResizing" in self.html)
++        assert_true("function startDetailsColumnResize" in self.html)
++        assert_true("function moveDetailsColumnResize" in self.html)
++        assert_true("function stopDetailsColumnResize" in self.html)
++        # Resizers must be created only after the table has been rendered.
++        assert_true(self.html.index("tablesorter(config)")
++                    < self.html.index("initDetailsColumnResizing()"))
++
++    def test_resizers_are_not_printed(self):
++        assert_true(".details-col-resizer" in self.print_css)
++        assert_true("display: none" in self.print_css)
++
++    def test_all_columns_still_exist(self):
++        for name in DETAILS_COLUMNS:
++            assert_true('class="details-col-%s"' % name in self.html,
++                        'Column %r missing' % name)
++            assert_true(".details-col-%s {" % name in self.css,
++                        'Styles for column %r missing' % name)
++
++    def test_sorting_still_works(self):
++        assert_true("$('#test-details').tablesorter(config)" in self.html)
++        assert_true("selectorSort: '.details-col-header'" in self.html)
++        for index in ["4: {sorter: 'status'}", "7: {sorter: 'times'}"]:
++            assert_true(index in self.html)
++
++    def test_column_visibility_toggles_still_work(self):
++        for name in TOGGLEABLE_COLUMNS:
++            tag = "onclick=\"toggleDetailsColumn('%s')\"" % name
++            assert_equal(self.html.count(tag), 1, 'Toggle for %r missing' % name)
++        assert_true("function toggleDetailsColumn(name)" in self.html)
++        assert_true("function hideHiddenDetailsColumns(elem)" in self.html)
++        # Hidden columns must not leave an active resize handle behind.
++        assert_true(".hidden .details-col-resizer" in self.css)
++
++
++class StubSettings:
++    log = None
++    log_config = {}
++    split_log = False
++    report = None
++    report_config = None
++    output = None
++    xunit = None
++    status_rc = True
++    suite_config = {}
++    statistics_config = {}
++    xunit_skip_noncritical = False
++    expand_keywords = None
++
++    def __init__(self, **settings):
++        for name, value in settings.items():
++            setattr(self, name, value)
++
++
++if __name__ == "__main__":
++    unittest.main()

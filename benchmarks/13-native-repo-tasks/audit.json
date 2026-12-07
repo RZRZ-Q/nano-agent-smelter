@@ -1,0 +1,54 @@
+{
+  "hosts": {
+    "smelter": {
+      "requests": 8,
+      "input_tokens": 7352,
+      "cached_input_tokens": 5120,
+      "output_tokens": 375,
+      "cache_hit_pct": 69.64,
+      "phase_requests": {
+        "workflow_edit": 4,
+        "session_resume": 1,
+        "extension_load": 2,
+        "extension_omit": 1
+      },
+      "omit_tools": []
+    },
+    "pi": {
+      "requests": 8,
+      "input_tokens": 16929,
+      "cached_input_tokens": 11648,
+      "output_tokens": 524,
+      "cache_hit_pct": 68.81,
+      "phase_requests": {
+        "workflow_edit": 4,
+        "session_resume": 1,
+        "extension_load": 2,
+        "extension_omit": 1
+      },
+      "omit_tools": []
+    },
+    "dsh": {
+      "requests": 9,
+      "input_tokens": 53305,
+      "cached_input_tokens": 38272,
+      "output_tokens": 680,
+      "cache_hit_pct": 71.8,
+      "phase_requests": {
+        "workflow_edit": 4,
+        "session_resume": 1,
+        "extension_load": 2,
+        "extension_omit": 2
+      },
+      "omit_tools": [
+        "grep"
+      ]
+    }
+  },
+  "total_requests": 25,
+  "strict_failures": [
+    "dsh/extension_omit",
+    "pi/extension_omit"
+  ],
+  "first_workflow_sha256": "d172644ea7119e556c4fa016deebe319d27132fd28c8cbe28fbcd3622f938010"
+}

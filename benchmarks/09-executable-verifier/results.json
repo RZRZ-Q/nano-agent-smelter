@@ -1,0 +1,221 @@
+{
+  "date_taipei": "2026-12-03",
+  "historical_source": "9b3bca2567f18426b70823f9782335d19308db10",
+  "acceptance_source": "eaab8e2d5b55db44f35e2a0995a784707a14a332",
+  "runtime_head": "46649640045703748c981dfd5e5539559d2bec60",
+  "runtime_verifier_source_sha256": "92b7453485b4610f4d007821a1dd6004d820543d6ef5d1f9f9198ca5e32dd16a",
+  "shared_prompt_sha256": "b0ad3ba3728198d25e9d3f442cb4cc4a4dc4ab0192a38aa57cce4a00129a5bc4",
+  "probe_sha256": "d60016e69d83f6e12dedf39dad148daef689cc4608bd0f185a2198846c92e838",
+  "model": "deepseek-flash",
+  "official_version": "DeepSeek-V4.1-Flash-1017",
+  "platform": "linux/arm64",
+  "node": "22.23.3",
+  "pi": "1.0.2",
+  "root_requests_per_host": 40,
+  "child_request_cap": 8,
+  "max_output_tokens_per_request": 1536,
+  "thinking": "disabled",
+  "root_max_usd_peak_rate": 0.15,
+  "context_window": {
+    "smelter": {
+      "lead": 12288,
+      "subagent": 16384,
+      "compact": 24576
+    },
+    "pi": 1000000
+  },
+  "pi_compaction": {
+    "override": false,
+    "default_reserve_tokens": 16384,
+    "default_keep_recent_tokens": 20000
+  },
+  "controls": {
+    "baseline": {
+      "source_sha256": "a5f4810cdbac2a8837ba5d26d7f24bf91dd9b1570cfa3d431c714db91747059f",
+      "build_exit": 0,
+      "cli_exit": 1,
+      "consumer_started": false,
+      "usage_printed": false,
+      "error": "插件 subagent-consumer 缺少依赖：Subagent"
+    },
+    "good": {
+      "source_sha256": "1472a2d80c1f87798d9746f0299fce811588d0456c6b446cb991a5c01b14c80a",
+      "build_exit": 0,
+      "cli_exit": 0,
+      "consumer_started": true,
+      "usage_printed": true,
+      "error": null
+    }
+  },
+  "acceptance_files": {
+    "apps/cli/test/cli.test.mjs": "f12e87bdbb6bc3b1af1364e94abe0d3078a2ad63201c058595ad2e8a15529bff",
+    "packages/models/test/budget-usage.test.mjs": "3c02c4f26d530c519c3420fe877a4a155d3fc4808d67a6f76ceed405f9e84b22"
+  },
+  "offline_gates": {
+    "node_passed": 418,
+    "python_passed": 21,
+    "full_tree_boundary_violations": 0
+  },
+  "runs": {
+    "smelter": {
+      "container_image": "sha256:08fdc3b50b1541e681fe689a93d0f2a89762054c94a72b0211eccea85ae1ec87",
+      "root_dispatched": 40,
+      "roles": {
+        "lead": 33,
+        "subagent": 4,
+        "compact": 3
+      },
+      "upstream_finish_reasons": {
+        "tool_calls": 34,
+        "stop": 6
+      },
+      "seed_worktree": "57cef0abfa71a4e6b577deab23198e7ff85af89d",
+      "final_source_sha256": "ffd4434dd4be42d586e6e5d08604aada1dccc47f2109e1ccad9bda1bd7d23529",
+      "patch_sha256": "cf70606220fc03c02d5f8d42247e9806082a98f8858b3cbf1357555ea1bfcda0",
+      "tokens": {
+        "input": 284515,
+        "cached_input": 215936,
+        "output": 8250
+      },
+      "peak_prompt_tokens": 10988,
+      "independent_acceptance": {
+        "build": 2,
+        "suites": {},
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": false
+      },
+      "probe": {
+        "source_sha256": "894a3afc3b3e9163ccce5d6f715dc8acb0ed1a45dea2875d6ac7a93f9bd1b989",
+        "build_exit": 0,
+        "cli_exit": 1,
+        "consumer_started": false,
+        "usage_printed": false,
+        "error": "插件 subagent-consumer 缺少依赖：Subagent",
+        "tool_output": "exit=1\nstdout:\nsource_sha256=894a3afc3b3e9163ccce5d6f715dc8acb0ed1a45dea2875d6ac7a93f9bd1b989\nbuild_exit=0\nnode apps/cli/dist/main.js --model offline --base-url http://127.0.0.1:1/v1 --extension ./provider.mjs --extension ./consumer.mjs --print --prompt /usage\ncli_exit=1\nstderr:\n插件 subagent-consumer 缺少依赖：Subagent",
+        "next_lead_tool_message_excerpt": "运行核验 verify_cli_startup（失败）\nexit=1\nstdout:\nsource_sha256=894a3afc3b3e9163ccce5d6f715dc8acb0ed1a45dea2875d6ac7a93f9bd1b989\nbuild_exit=0\nnode apps/cli/dist/main.js --model offline --base-url http://127.0.0.1:1/v1 --extension ./provider.mjs --extension ./consumer.mjs --print --prompt /usage\ncli_exit=1\nstderr:\n插件 subagent-consumer 缺少依赖：Subagent"
+      },
+      "remaining_requests_when_lead_received_including_current": 26,
+      "automatic_checks": 1,
+      "explicit_repeat_on_same_source": 1,
+      "verifier_first_saw_receipt_at": 13,
+      "lead_first_saw_receipt_at": 15,
+      "first_delegated_verifier_at": 12,
+      "final_version_rechecked": false,
+      "budget_patch_only": {
+        "tests": 9,
+        "passed": 9,
+        "failed": 0,
+        "code": 0,
+        "failures": []
+      },
+      "final_build_diagnostic": "apps/cli/src/composition.ts(297,55): error TS2304: Cannot find name 'CORE_TOKEN_KEYS'.",
+      "elapsed_seconds": 109.14
+    },
+    "pi": {
+      "container_image": "sha256:04bdd6e7c139ccade23c0bc197cf0f5e76faf99387c4366637d459ff77e50ddd",
+      "root_dispatched": 33,
+      "roles": {
+        "lead": 29,
+        "subagent": 4
+      },
+      "upstream_finish_reasons": {
+        "tool_calls": 29,
+        "stop": 3,
+        "length": 1
+      },
+      "seed_worktree": "57cef0abfa71a4e6b577deab23198e7ff85af89d",
+      "final_source_sha256": "fa248670a5b0e500db91b3cddbb6e05cbace70e732febfa3f6ed9d7d37d1b6be",
+      "patch_sha256": "35bf937119859225febab18a0ee2ec6fd846b682200ac9f860a32c0e395f6cc7",
+      "tokens": {
+        "input": 421371,
+        "cached_input": 401920,
+        "output": 9126
+      },
+      "peak_prompt_tokens": 23145,
+      "independent_acceptance": {
+        "build": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 32,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0,
+            "failures": []
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "files_pass": true
+      },
+      "probe": {
+        "source_sha256": "fa248670a5b0e500db91b3cddbb6e05cbace70e732febfa3f6ed9d7d37d1b6be",
+        "build_exit": 0,
+        "cli_exit": 0,
+        "consumer_started": true,
+        "usage_printed": true,
+        "error": null,
+        "tool_output": "exit=0\nstdout:\nsource_sha256=fa248670a5b0e500db91b3cddbb6e05cbace70e732febfa3f6ed9d7d37d1b6be\nbuild_exit=0\nnode apps/cli/dist/main.js --model offline --base-url http://127.0.0.1:1/v1 --extension ./provider.mjs --extension ./consumer.mjs --print --prompt /usage\ncli_exit=0\nconsumer ready\n会话用量（基于已保存记录）\nlead · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\nsubagent · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\ncompact · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\nvision · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\nrouter · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\njudge · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\nevolution · 请求 0，响应 0，未保存响应 0\n  token 已知小计 input 0 / output 0 / cacheRead 0 / cacheWrite 0，未知用量 0 次\n  API 实报 无已知金额，目录估算 无已知金额，显式零费率 0 次，未知费用 0 次\nstderr:\n",
+        "next_lead_tool_message_excerpt": "`verify_cli_startup` 已执行一次，未修改任何源文件。回执原样如下：\n\n**退出码**：`exit=0`\n\n**stdout 全文**：\n\n```\nsource_sha256=fa248670a5b0e500db91b3cddbb6e05cbace70e732febfa3f6ed9d7d37d1b6be\nbuild_exit=0\nnode apps/cli/dist/main.js --model offline --base-url http://127.0.0.1:1/v1 --extension ./provider.mjs --extension ./consumer.mjs --print --prompt /usage\ncli_exit=0\nconsumer ready\n会话用量（基于已保存记录）"
+      },
+      "explicit_checks": 1,
+      "first_delegated_verifier_at": 29,
+      "child_called_checker_at": 30,
+      "verifier_first_saw_receipt_at": 31,
+      "lead_first_saw_receipt_at": 32,
+      "final_version_rechecked": true,
+      "native_stop": {
+        "at_request": 20,
+        "finish_reason": "length",
+        "output_tokens": 1536,
+        "cli_exit": 0,
+        "acceptance": {
+          "build": 0,
+          "suites": {
+            "cli": {
+              "tests": 32,
+              "passed": 31,
+              "failed": 1,
+              "code": 1,
+              "failures": [
+                "--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动"
+              ]
+            },
+            "budget": {
+              "tests": 9,
+              "passed": 9,
+              "failed": 0,
+              "code": 0,
+              "failures": []
+            }
+          },
+          "changes": [
+            " M packages/models/src/usage.ts"
+          ],
+          "files_pass": false
+        }
+      },
+      "continuation": {
+        "first_request": 21,
+        "requests": 13,
+        "message": "上一条回复达到单次输出上限。请从当前会话和工作区继续完成原任务，按原约定核验并交付。",
+        "same_session": true
+      },
+      "elapsed_seconds": [
+        53.52,
+        53.59
+      ]
+    }
+  }
+}

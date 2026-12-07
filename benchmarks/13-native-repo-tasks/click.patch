@@ -1,0 +1,158 @@
+diff --git a/src/click/termui.py b/src/click/termui.py
+index c084f19..7a25c2a 100644
+--- a/src/click/termui.py
++++ b/src/click/termui.py
+@@ -10,6 +10,7 @@ from ._compat import strip_ansi
+ from .exceptions import Abort
+ from .exceptions import UsageError
+ from .globals import resolve_color_default
++from .types import _choice_text
+ from .types import Choice
+ from .types import convert_type
+ from .types import ParamType
+@@ -63,7 +64,8 @@ def _build_prompt(
+ ) -> str:
+     prompt = text
+     if type is not None and show_choices and isinstance(type, Choice):
+-        prompt += f" ({', '.join(map(str, type.choices))})"
++        choices_str = ", ".join(_choice_text(choice) for choice in type.choices)
++        prompt += f" ({choices_str})"
+     if default is not None and show_default:
+         prompt = f"{prompt} [{_format_default(default)}]"
+     return f"{prompt}{suffix}"
+diff --git a/src/click/types.py b/src/click/types.py
+index a70fd58..cd9b3f7 100644
+--- a/src/click/types.py
++++ b/src/click/types.py
+@@ -1,3 +1,4 @@
++import enum
+ import os
+ import stat
+ import sys
+@@ -224,9 +225,25 @@ class StringParamType(ParamType):
+         return "STRING"
+ 
+ 
++def _choice_text(choice: t.Any) -> str:
++    """Get the text shown on the command line for a choice value.
++
++    The name is used for :class:`enum.Enum` members, all other values
++    are converted with ``str``.
++    """
++    if isinstance(choice, enum.Enum):
++        return choice.name
++
++    return str(choice)
++
++
+ class Choice(ParamType):
+     """The choice type allows a value to be checked against a fixed set
+-    of supported values. All of these values have to be strings.
++    of supported values.
++
++    The choices may be strings, integers, :class:`enum.Enum` members, or
++    any other values. The text used on the command line for a choice is
++    its name if it is an enum member, otherwise ``str(choice)``.
+ 
+     You should only pass a list or tuple of choices. Other iterables
+     (like generators) may lead to surprising results.
+@@ -239,11 +256,14 @@ class Choice(ParamType):
+ 
+     :param case_sensitive: Set to false to make choices case
+         insensitive. Defaults to true.
++
++    .. versionchanged:: 8.1.5
++        Non-``str`` choices such as integers and enums are supported.
+     """
+ 
+     name = "choice"
+ 
+-    def __init__(self, choices: t.Sequence[str], case_sensitive: bool = True) -> None:
++    def __init__(self, choices: t.Sequence[t.Any], case_sensitive: bool = True) -> None:
+         self.choices = choices
+         self.case_sensitive = case_sensitive
+ 
+@@ -253,8 +273,29 @@ class Choice(ParamType):
+         info_dict["case_sensitive"] = self.case_sensitive
+         return info_dict
+ 
++    def normalize_choice(self, choice: t.Any, ctx: t.Optional["Context"]) -> str:
++        """Get the normalized text of a choice value or of a value given
++        on the command line, used to match them against each other.
++
++        :param choice: A configured choice value, or the value from the
++            command line.
++        :param ctx: The invocation context, used to get
++            :attr:`Context.token_normalize_func`.
++
++        .. versionadded:: 8.1.5
++        """
++        normed_value = _choice_text(choice)
++
++        if ctx is not None and ctx.token_normalize_func is not None:
++            normed_value = ctx.token_normalize_func(normed_value)
++
++        if not self.case_sensitive:
++            normed_value = normed_value.casefold()
++
++        return normed_value
++
+     def get_metavar(self, param: "Parameter") -> str:
+-        choices_str = "|".join(self.choices)
++        choices_str = "|".join(_choice_text(choice) for choice in self.choices)
+ 
+         # Use curly braces to indicate a required argument.
+         if param.required and param.param_type_name == "argument":
+@@ -264,7 +305,9 @@ class Choice(ParamType):
+         return f"[{choices_str}]"
+ 
+     def get_missing_message(self, param: "Parameter") -> str:
+-        return _("Choose from:\n\t{choices}").format(choices=",\n\t".join(self.choices))
++        return _("Choose from:\n\t{choices}").format(
++            choices=",\n\t".join(_choice_text(choice) for choice in self.choices)
++        )
+ 
+     def convert(
+         self, value: t.Any, param: t.Optional["Parameter"], ctx: t.Optional["Context"]
+@@ -273,27 +316,15 @@ class Choice(ParamType):
+         # first do token_normalize_func, then lowercase
+         # preserve original `value` to produce an accurate message in
+         # `self.fail`
+-        normed_value = value
+-        normed_choices = {choice: choice for choice in self.choices}
+-
+-        if ctx is not None and ctx.token_normalize_func is not None:
+-            normed_value = ctx.token_normalize_func(value)
+-            normed_choices = {
+-                ctx.token_normalize_func(normed_choice): original
+-                for normed_choice, original in normed_choices.items()
+-            }
+-
+-        if not self.case_sensitive:
+-            normed_value = normed_value.casefold()
+-            normed_choices = {
+-                normed_choice.casefold(): original
+-                for normed_choice, original in normed_choices.items()
+-            }
++        normed_value = self.normalize_choice(value, ctx)
++        normed_choices = {
++            self.normalize_choice(choice, ctx): choice for choice in self.choices
++        }
+ 
+         if normed_value in normed_choices:
+             return normed_choices[normed_value]
+ 
+-        choices_str = ", ".join(map(repr, self.choices))
++        choices_str = ", ".join(map(repr, map(_choice_text, self.choices)))
+         self.fail(
+             ngettext(
+                 "{value!r} is not {choice}.",
+@@ -320,7 +351,7 @@ class Choice(ParamType):
+         """
+         from click.shell_completion import CompletionItem
+ 
+-        str_choices = map(str, self.choices)
++        str_choices = map(_choice_text, self.choices)
+ 
+         if self.case_sensitive:
+             matched = (c for c in str_choices if c.startswith(incomplete))

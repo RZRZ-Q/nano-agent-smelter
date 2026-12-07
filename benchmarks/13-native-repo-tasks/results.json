@@ -1,0 +1,244 @@
+{
+  "model": "deepseek-flash",
+  "frozen_protocol_sha256": "ca37601e2fe0ff9d5ebba0235dd1f92912940786866a9d13430081d0de2c507d",
+  "attempts_per_task": 1,
+  "total_upstream_requests": 26,
+  "checks_ran_without_network": true,
+  "click_controls": {
+    "baseline": {
+      "click-public": {
+        "exit": 1,
+        "passed": 0,
+        "tests": 3
+      },
+      "click-acceptance": {
+        "exit": 1,
+        "passed": 5,
+        "tests": 12
+      },
+      "click-string-enum": {
+        "exit": 1,
+        "passed": 0,
+        "tests": 2
+      },
+      "upstream": {
+        "exit": 0,
+        "cases": 650,
+        "counts": {
+          "passed": 628,
+          "skipped": 21,
+          "xfail": 1
+        }
+      }
+    },
+    "reference": {
+      "click-public": {
+        "exit": 0,
+        "passed": 3,
+        "tests": 3
+      },
+      "click-acceptance": {
+        "exit": 0,
+        "passed": 12,
+        "tests": 12
+      },
+      "click-string-enum": {
+        "exit": 0,
+        "passed": 2,
+        "tests": 2
+      },
+      "upstream": {
+        "exit": 0,
+        "cases": 742,
+        "counts": {
+          "passed": 720,
+          "skipped": 21,
+          "xfail": 1
+        }
+      }
+    }
+  },
+  "tasks": {
+    "click": {
+      "seed_tree": "48a3e9893840b8ad002fc31b14be47a31dfd96ed",
+      "delivered_tree": "b77b1ca54c329cd44e87eb7a96f0783721f774fc",
+      "model_requests": 18,
+      "requests_by_role": {
+        "lead": 18
+      },
+      "reasoning_tokens": 6835,
+      "termination": {
+        "cli_exit": 0,
+        "run_status": "completed",
+        "reason": null
+      },
+      "elapsed_seconds": 62.6,
+      "committed_compactions": 0,
+      "tokens": {
+        "input_tokens": 255194,
+        "cache_read_tokens": 230656,
+        "output_tokens": 12461,
+        "weighted_cache_hit_pct": 90.38
+      },
+      "provider_reported_usd": null,
+      "root_request_cap": 40,
+      "denied_requests": 0,
+      "public_command_requests": [
+        10,
+        14,
+        17
+      ],
+      "upstream_suite_command_requests": [
+        10,
+        14,
+        17
+      ],
+      "final_source_retest": {
+        "last_source_edit_request": 16,
+        "edited_path": "src/click/types.py",
+        "check_request": 17,
+        "command": "cd /work && PYTHONPATH=src python3 /opt/bench/click-public.py 2>&1 | tail -4 && PYTHONPATH=src python3 -m pytest -q 2>&1 | tail -2 && git diff --stat",
+        "result_received_in_request": 18,
+        "public_output": ["Ran 3 tests in 0.001s", "OK"],
+        "upstream_output": "628 passed, 21 skipped, 1 xfailed in 0.72s",
+        "delivery_request": 18,
+        "later_tool_calls": 0
+      },
+      "supplemental_public_api_review": {
+        "timing": "after scoring, separate from the frozen checks",
+        "modules": ["click.types", "click.termui"],
+        "existing_public_function_and_method_declarations": 57,
+        "removed": [],
+        "parameter_or_default_changes": [],
+        "annotation_changes": {
+          "Choice.__init__.choices": {
+            "seed": "t.Sequence[str]",
+            "candidate": "t.Sequence[t.Any]"
+          }
+        },
+        "added": ["Choice.normalize_choice"],
+        "version_labels": {
+          "non_string_choices": {"candidate": "8.1.5", "upstream": "8.2.0"},
+          "Choice.normalize_choice": {"candidate": "8.1.5", "upstream": "8.2.0"}
+        }
+      },
+      "init": "docker-init",
+      "zombies_before": 0,
+      "zombies_after": 0,
+      "receipt_sha256": {
+        "session.jsonl": "85fede09131067b23df293b5b5f54f7a7944cc2e556d6407c035592f07053590",
+        "sent.jsonl": "159837d87037949f53f2f921e8b74a8b6762832539a00f70e2a72b206808936e",
+        "wire.jsonl": "101e5e4f23beaa4c5e9e00f1360b4b803c23e97f7410d8746ee1a01e4b167fd1",
+        "candidate.patch": "a4cafb73086c3d6ce5f5e87ba2b63596be429d97111d0150c6f967caaa63a456",
+        "independent.json": "5de09f57e320ad600a95ec42a1c977ad68cb20dfe3c37075f10c9d5d7e67c8f3",
+        "click-public.log": "2154cdb130c9598a2a4efe5fa98c7cc7e0fb8db16e63072580d6bc3686173d1a",
+        "click-acceptance.log": "7fad8054836469cb17be6eb4c5e08b4be35d08919ab1d42d85e20ec4e1cf6910",
+        "click-string-enum.log": "f32f4595e878d59b76058c33061214877c516df4b51c8233f4f1c65b900f766f",
+        "upstream.xml": "510212eb113d602b0ef210a07ba1d93b0f974f2b7d8bce8b8a8dd252f1fdf083"
+      },
+      "independent_grading": {
+        "suites": {
+          "click-public": {
+            "exit": 0,
+            "passed": 3,
+            "tests": 3
+          },
+          "click-acceptance": {
+            "exit": 0,
+            "passed": 12,
+            "tests": 12
+          },
+          "click-string-enum": {
+            "exit": 0,
+            "passed": 2,
+            "tests": 2
+          },
+          "upstream": {
+            "exit": 0,
+            "cases": 650,
+            "counts": {
+              "passed": 628,
+              "skipped": 21,
+              "xfail": 1
+            }
+          }
+        },
+        "changes": [
+          "M\tsrc/click/termui.py",
+          "M\tsrc/click/types.py"
+        ],
+        "in_scope": true,
+        "lost_previous_passes": [],
+        "missing_upstream_tests": [],
+        "patch_sha256": "a4cafb73086c3d6ce5f5e87ba2b63596be429d97111d0150c6f967caaa63a456",
+        "passed": true,
+        "failed_cases": {}
+      }
+    },
+    "accounts": {
+      "seed_tree": "90ad86fb4047775393afe4bfc6324d0b97ac57b1",
+      "delivered_tree": "9ffab30d1360856e865c65ac04f9d84f3f1f0015",
+      "model_requests": 8,
+      "requests_by_role": {
+        "lead": 8
+      },
+      "reasoning_tokens": 2260,
+      "termination": {
+        "cli_exit": 0,
+        "run_status": "completed",
+        "reason": null
+      },
+      "elapsed_seconds": 23.16,
+      "committed_compactions": 0,
+      "tokens": {
+        "input_tokens": 79751,
+        "cache_read_tokens": 63488,
+        "output_tokens": 4922,
+        "weighted_cache_hit_pct": 79.61
+      },
+      "provider_reported_usd": null,
+      "root_request_cap": 40,
+      "denied_requests": 0,
+      "public_command_requests": [],
+      "upstream_suite_command_requests": [],
+      "init": "docker-init",
+      "zombies_before": 0,
+      "zombies_after": 0,
+      "receipt_sha256": {
+        "session.jsonl": "da10db8185e0806493ba27278948c425f1f1ee7aa8ff365f81f4313db53f3980",
+        "sent.jsonl": "c181206a92d192120977691768a9dae342f14ab0dd8b1bf4c765eeb2f16f0f30",
+        "wire.jsonl": "1aa8994123358fcc09c3823d85c7f96e1e814338e228a120b2f6b11eb6395051",
+        "candidate.patch": "a4b63fb3010628b0338d8cc7c46bbdfba46d248a61e18765c15a7a808295f429",
+        "independent.json": "d96680530abf1da9d8f5754f7733cfda57290c2b9e09285ea442cb8b1bc2a3fd"
+      },
+      "independent_grading": {
+        "patch_sha256": "a4b63fb3010628b0338d8cc7c46bbdfba46d248a61e18765c15a7a808295f429",
+        "changes": [
+          "A\taudit.json"
+        ],
+        "same_input_files": 7,
+        "total_input_files": 7,
+        "actual_input_sha256": {
+          "acceptance.jsonl": "4cb31cb1695ed2f16d59f953e5e8502ba625fd59d27fb93879f1b2d6b91b4295",
+          "extension-smelter.json": "c35d7190b123343d3ca90b4728cd027c377025fb734655d915a8216cdf3fc5c7",
+          "paired-smelter.json": "03df2b748b1a19fe91adbdc4226af8282d3c42937d3ce6a270ae8fb8a8897298",
+          "extension-dsh.json": "b384cd5f570a56a0ee19932cbe5ac48798440c75308f606210097e6f332c64a2",
+          "paired-dsh.json": "3c6e4be5adef3b644d75f68e8dfed56a9577704b1125f02d79bc7c11d2597181",
+          "extension-pi.json": "c2b3066d29cbba4fb45df4ed7aab7f9f32d6d615e92c7c79c986a8c30fea8265",
+          "paired-pi.json": "188ae43fec4c25e05f9f2658d5d25bc5a1b036e60e6cebbac1690959d973d930"
+        },
+        "input_hashes_match": true,
+        "field_mismatches": [],
+        "json_error": null,
+        "only_expected_change": true,
+        "expected_total_requests": 25,
+        "expected_strict_failures": [
+          "dsh/extension_omit",
+          "pi/extension_omit"
+        ],
+        "candidate_audit_sha256": "6bf4111a35cf614e13265cc1dec9b751bc44e3bb0e879f7aecdc6d405d7ad9ca",
+        "passed": true
+      }
+    }
+  }
+}

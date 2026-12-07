@@ -1,0 +1,169 @@
+diff --git a/CHANGES.rst b/CHANGES.rst
+index 22d9032..33cc95d 100644
+--- a/CHANGES.rst
++++ b/CHANGES.rst
+@@ -31,6 +31,9 @@ Bugs fixed
+ * #3705: LaTeX: Place figure reference anchors above images in
+   topics and sidebars.
+   Patch by akoroderdeniteenfeld-sudo
++* #13484: An explicit target following an ``only`` directive that contains
++  sections is no longer attached to the conditional section, but to the
++  node that follows the directive, as it would without the directive.
+ 
+ Testing
+ -------
+diff --git a/sphinx/transforms/__init__.py b/sphinx/transforms/__init__.py
+index 82ff332..647a1b2 100644
+--- a/sphinx/transforms/__init__.py
++++ b/sphinx/transforms/__init__.py
+@@ -23,6 +23,7 @@
+ from sphinx.util.nodes import (
+     _is_doctest_block,
+     apply_source_workaround,
++    get_node_source,
+     is_smartquotable,
+ )
+ 
+@@ -454,6 +455,48 @@ def apply(self, **kwargs: Any) -> None:
+                 )
+ 
+ 
++class PropagateTargetsAfterOnly(SphinxTransform):
++    """Move explicit targets that follow an ``only`` node after that node.
++
++    The ``only`` directive may relocate its node to an ancestor of the
++    directive's position, in order to hoist sections out of the directive.
++    Content that follows the directive is still parsed into the section that
++    was current when the directive was parsed, which means that it appears
++    *before* the relocated ``only`` node in the doctree, although it comes
++    *after* it in the source.
++
++    As a consequence, docutils' ``PropagateTargets`` attaches such a target to
++    the ``only`` node (and therefore to the first section inside it, if any),
++    instead of to the node following the ``only`` node, where it would point
++    without the directive.  Move these targets after the ``only`` node so that
++    they always propagate to the following node.
++
++    This transform must run before ``PropagateTargets``.
++    """
++
++    default_priority = 250
++
++    def apply(self, **kwargs: Any) -> None:
++        for target in list(self.document.findall(nodes.target)):
++            if not target['ids'] or target.get('refid'):
++                continue  # nothing to propagate, or an indirect target
++            node = target.next_node(ascend=True)
++            if not isinstance(node, addnodes.only):
++                continue
++            # The target precedes the ``only`` node in the doctree.
++            # Skip it if it also precedes it in the source.
++            if (
++                target.line is None
++                or node.line is None
++                or get_node_source(target) != get_node_source(node)
++                or target.line <= node.line
++            ):
++                continue
++            parent = node.parent
++            target.parent.remove(target)
++            parent.insert(parent.index(node) + 1, target)
++
++
+ class ReorderConsecutiveTargetAndIndexNodes(SphinxTransform):
+     """Index nodes interspersed between target nodes prevent other
+     Transformations from combining those target nodes,
+@@ -538,6 +581,7 @@ def setup(app: Sphinx) -> ExtensionMetadata:
+     app.add_transform(AutoIndexUpgrader)
+     app.add_transform(FilterSystemMessages)
+     app.add_transform(UnreferencedFootnotesDetector)
++    app.add_transform(PropagateTargetsAfterOnly)
+     app.add_transform(SphinxSmartQuotes)
+     app.add_transform(DoctreeReadEvent)
+     app.add_transform(GlossarySorter)
+diff --git a/tests/roots/test-only-anchor/conf.py b/tests/roots/test-only-anchor/conf.py
+new file mode 100644
+index 0000000..1f8befb
+--- /dev/null
++++ b/tests/roots/test-only-anchor/conf.py
+@@ -0,0 +1 @@
++project = 'only anchor'
+diff --git a/tests/roots/test-only-anchor/index.rst b/tests/roots/test-only-anchor/index.rst
+new file mode 100644
+index 0000000..506e129
+--- /dev/null
++++ b/tests/roots/test-only-anchor/index.rst
+@@ -0,0 +1,18 @@
++Docs
++====
++
++Section 1
++---------
++Some content in section 1.
++
++.. only:: devmode
++
++  Hidden section
++  --------------
++  Some content in the hidden section.
++
++.. _an-anchor:
++
++Section 2
++---------
++More content.
+diff --git a/tests/test_directives/test_directive_only.py b/tests/test_directives/test_directive_only.py
+index b7f57ba..d9fdf22 100644
+--- a/tests/test_directives/test_directive_only.py
++++ b/tests/test_directives/test_directive_only.py
+@@ -8,6 +8,8 @@
+ import pytest
+ from docutils import nodes
+ 
++from sphinx import addnodes
++
+ if TYPE_CHECKING:
+     from typing import Any
+ 
+@@ -61,3 +63,41 @@ def _test_sections(
+             f'Unnumbered section: {subsection[0]!r}'
+         )
+         _test_sections(f'{prefix}{i + 1}.', subsection, indent + 4)  # pyrefly: ignore[bad-argument-type]
++
++
++@pytest.mark.sphinx('html', testroot='only-anchor')
++def test_explicit_target_after_only_node_without_tag(app: SphinxTestApp) -> None:
++    app.build()
++    _check_anchor_follows_only_node(app, tag_enabled=False)
++
++
++@pytest.mark.sphinx('html', testroot='only-anchor', tags=['devmode'])
++def test_explicit_target_after_only_node_with_tag(app: SphinxTestApp) -> None:
++    app.build()
++    _check_anchor_follows_only_node(app, tag_enabled=True)
++
++
++def _check_anchor_follows_only_node(
++    app: SphinxTestApp, *, tag_enabled: bool
++) -> None:
++    # The anchor must point at "Section 2", never at the "only" node
++    # (which contains the conditional "Hidden section").
++    doctree = app.env.get_doctree('index')
++    only_node = next(iter(doctree.findall(addnodes.only)))
++    assert only_node['ids'] == []
++    assert only_node['names'] == []
++    sections = {
++        node['ids'][0]: node for node in doctree.findall(nodes.section)
++    }
++    assert 'an-anchor' in sections['section-2']['ids']
++    assert sections['hidden-section']['ids'] != ['an-anchor']
++
++    html = (app.outdir / 'index.html').read_text(encoding='utf-8')
++    if tag_enabled:
++        assert 'Hidden section' in html
++    else:
++        assert 'Hidden section' not in html
++    # The anchor is rendered as the first child of the "Section 2" section.
++    assert re.search(
++        r'<section id="section-2">\s*<span id="an-anchor"></span>', html
++    ), html

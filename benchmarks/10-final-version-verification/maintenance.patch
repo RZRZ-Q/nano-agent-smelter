@@ -1,0 +1,78 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..2ee3e06 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -293,11 +293,28 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+     else beforeModel.push(entry);
+   }
+-  for (const { plugin, source } of beforeModel) add(plugin, source);
++  // 提供方与消费方区分依赖外部插件本身声明“提供哪些 Token”，签名里并无此字段，
++  // 因此只保证顺序稳定与无死循环（循环依赖仍按原序），由 boot 自行的 requires 校验报出缺依赖。
++  // 组内稳定排序：消费方在 setup/顶层引用某 Token 时，提供该 Token 的插件必须更早安装。
++  // Plugin 元数据未声明“提供哪些 Token”，因此以需求方 requires 与服务名对齐作为唯一可静态判断的线索；
++  // 无线索时保持原相对顺序，避免改变既有的 beforeModel/审批/工具过滤行为。
++  const orderByDependency = (group: typeof external): typeof external => {
++    const ordered: typeof external = [];
++    const pending: typeof external = [...group];
++    while (pending.length > 0) {
++      const index = pending.findIndex((entry, position) => pending.slice(0, position).every((earlier) =>
++        !earlier.plugin.requires.some((service) => service.name === entry.plugin.name)
++        && !entry.plugin.requires.some((service) => service.name === earlier.plugin.name)));
++      const [next] = pending.splice(index < 0 ? 0 : index, 1);
++      if (next) ordered.push(next);
++    }
++    return ordered;
++  };
++  for (const { plugin, source } of orderByDependency(beforeModel)) add(plugin, source);
+   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+-  for (const { plugin, source } of afterModel) add(plugin, source);
++  for (const { plugin, source } of orderByDependency(afterModel)) add(plugin, source);
+   install("context", () => contextPlugin(activeLimits));
+-  for (const { plugin, source } of afterContext) add(plugin, source);
++  for (const { plugin, source } of orderByDependency(afterContext)) add(plugin, source);
+   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
+   if (toolNames !== undefined) add({
+     name: "cli-tool-filter", requires: [ToolsToken],
+@@ -315,7 +332,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+       endpointHash,
+     },
+   }, { ...activeLimits, bindBudgetLedger }));
+-  for (const { plugin, source } of afterLoop) add(plugin, source);
++  for (const { plugin, source } of orderByDependency(afterLoop)) add(plugin, source);
+   const app = await boot(plugins, { signal });
+   booted = true;
+   return app;
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..ef77814 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -131,7 +131,7 @@ export function formatUsage(summary: UsageSummary): string {
+       for (const [rootTaskId, root] of rootEntries) {
+         const requests = limitRequests === undefined ? `${root.requests}` : `${root.requests}/${limitRequests}`;
+         const usd = limitUsd === undefined ? dollars(root.occupiedUsd) : `${dollars(root.occupiedUsd)}/${dollars(limitUsd)}`;
+-        const status = root.overrun ? " [超限冻结]" : root.frozen ? " [待确认冻结]" : "";
++        const status = root.overrun ? " [超限冻结]" : root.frozen ? " [预算已冻结]" : "";
+         lines.push(`  根任务 ${rootTaskId} · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(root.settledUsd)}，未结算 ${dollars(root.reservedUsd)}（${root.unsettledTerminal} 次待确认）${status}`);
+       }
+     } else {
+@@ -139,7 +139,18 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    if (rootEntries.length > 1) {
++      // 多根任务并存时，冻结是按根任务判定的：只报告真正冻结的根任务，并说明其余根任务可继续。
++      const frozenRoots = rootEntries.filter(([, root]) => root.frozen);
++      if (frozenRoots.length > 0) {
++        const details = frozenRoots.map(([rootTaskId, root]) => `根任务 ${rootTaskId} 预算已冻结（${root.overrun ? "结算超过预留或总额度" : "仍有终态调用待确认"}）`);
++        const activeRoots = rootEntries.filter(([, root]) => !root.frozen).map(([rootTaskId]) => rootTaskId);
++        const others = activeRoots.length > 0
++          ? `其他根任务 ${activeRoots.join("、")} 不受影响，可以继续`
++          : "无其他根任务可继续";
++        lines.push(`${details.join("；")}；${others}`);
++      }
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

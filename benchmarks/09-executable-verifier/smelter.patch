@@ -1,0 +1,61 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..c16fea8 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -287,15 +287,22 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+   const afterModel: typeof external = [];
+   const afterContext: typeof external = [];
+   const afterLoop: typeof external = [];
++  const afterPlugins: typeof external = [];
++  // 按核心合同 token 分组装配：提供方（如 subagent 提供 SubagentToken）依赖 Model/Session 等核心服务，
++  // 必须排在对应核心插件之后；仅声明扩展 token 依赖的消费方排到内置插件之后，保证提供方先 boot。
+   for (const entry of external) {
+     if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+     else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
+     else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
++    else if (entry.plugin.requires.some(({ key }) => !CORE_TOKEN_KEYS.has(key))) afterPlugins.push(entry);
+     else beforeModel.push(entry);
+   }
+-  for (const { plugin, source } of beforeModel) add(plugin, source);
++  const addOrdered = (entries: typeof external) => {
++    for (const { plugin, source } of entries) add(plugin, source);
++  };
++  addOrdered(beforeModel);
+   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+-  for (const { plugin, source } of afterModel) add(plugin, source);
++  addOrdered(afterModel);
+   install("context", () => contextPlugin(activeLimits));
+   for (const { plugin, source } of afterContext) add(plugin, source);
+   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
+@@ -303,6 +310,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     name: "cli-tool-filter", requires: [ToolsToken],
+     setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
+   });
++  for (const { plugin, source } of afterPlugins) add(plugin, source);
+   install("loop", () => loopPlugin({
+     systemPrompt: system, sources: [], plugins: provenance,
+     // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..61cec23 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -140,7 +140,18 @@ export function formatUsage(summary: UsageSummary): string {
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+     if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+-    else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
++    else if (budget.frozen && rootEntries.length > 1) {
++      // 多根任务共用账本：只有存在待确认终态调用的根任务被冻结提示点名。
++      const frozenRoots = rootEntries.filter(([, root]) => root.frozen);
++      const others = frozenRoots.length < rootEntries.length
++        ? "，其他根任务可继续" : "，待确认前各根任务均不可发起新请求";
++      if (frozenRoots.length === 0) lines.push("预算已冻结，仍有终态调用待确认");
++      else for (const [rootTaskId, root] of frozenRoots) {
++        lines.push(root.overrun
++          ? `根任务 ${rootTaskId} 预算已冻结，结算超过预留或总额度${others}`
++          : `根任务 ${rootTaskId} 预算已冻结，仍有终态调用待确认${others}`);
++      }
++    } else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {
+     const { input, output, cacheRead, cacheWrite } = usage.tokens;

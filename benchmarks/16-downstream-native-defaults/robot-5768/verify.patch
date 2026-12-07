@@ -1,0 +1,293 @@
+diff --git a/src/robot/htmldata/rebot/print.css b/src/robot/htmldata/rebot/print.css
+index 109bb7c..c005406 100644
+--- a/src/robot/htmldata/rebot/print.css
++++ b/src/robot/htmldata/rebot/print.css
+@@ -13,7 +13,7 @@ a:link, a:visited {
+     width: 100%;
+ }
+ #generated-ago, #top-right-header, #normal-selector, #search-buttons,
+-.folding-button, .expand, .hidden, .details-col-toggle {
++.folding-button, .expand, .hidden, .details-col-toggle, .details-col-resizer {
+     display: none;
+ }
+ .element-header-text, .children {
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa..2cb0c91 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -181,6 +181,28 @@ input[type='submit']:hover, input[type='button']:hover {
+ #test-details th, #test-details td {
+     padding: 0.2em;
+ }
++#test-details th {
++    position: relative;
++}
++/* Column resizing */
++.details-col-resizer {
++    position: absolute;
++    top: 0;
++    bottom: 0;
++    right: -3px;
++    width: 7px;
++    cursor: col-resize;
++    z-index: 2;
++}
++.details-col-resizer:hover, body.resizing-column .details-col-resizer {
++    background: #ccc; /* Fallback value */
++    background: var(--secondary-color);
++}
++body.resizing-column {
++    cursor: col-resize;
++    user-select: none;
++    -webkit-user-select: none;
++}
+ #test-details .metadata {
+     table-layout: auto;
+     width: 100%;
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd869..53d3ac0 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -52,6 +52,7 @@ $(document).ready(function () {
+     }
+     window.prevLocationHash = '';
+     initLayout(topsuite.name, 'Report');
++    initColumnResizing();
+     setStatusColor(topsuite);
+     addSummary(topsuite);
+     addStatistics();
+@@ -305,6 +306,7 @@ function renderTestDetailsHeader() {
+     var header = $.tmpl('testDetailsTableTemplate');
+     hideHiddenDetailsColumns(header);
+     header.appendTo('#test-details-container');
++    addColumnResizers($('#test-details'));
+ }
+ 
+ function sortByStatus(t1, t2) {
+@@ -367,6 +369,9 @@ function configureTableSorter(sortByStatus) {
+     if (sortByStatus)
+         config['sortList'] = [[4, 0]];
+     $('#test-details').tablesorter(config);
++    // Tablesorter rewrites the header contents so resizers must be
++    // added only after it has been initialized.
++    addColumnResizers($('#test-details'));
+ }
+ 
+ function popUpTo(list, upTo) {
+@@ -385,6 +390,147 @@ function toggleDetailsColumn(name) {
+     }
+     storage.set(name, hidden ? 'hidden' : 'visible');
+     column.find('.details-col-toggle').html(hidden ? '&hellip;' : '&times;');
++    fitColumnWidthsToTable(column.closest('table'));
++}
++
++/* Column resizing */
++var minColumnWidth = 40;
++
++function addColumnResizers(table) {
++    if (!table.length)
++        return;
++    table.find('thead .details-col-resizer').remove();
++    var headerCells = table.find('thead th');
++    headerCells.each(function (index) {
++        if (index === headerCells.length - 1)
++            return;
++        $('<div class="details-col-resizer"></div>')
++            .on('click', stopPropagation)
++            .appendTo(this);
++    });
++}
++
++function initColumnResizing() {
++    $(document).on('mousedown.column-resize-init', '.details-col-resizer',
++                   startColumnResize);
++}
++
++function startColumnResize(event) {
++    event.preventDefault();
++    event.stopPropagation();
++    var cell = $(event.target).closest('.details-col-resizer').closest('th');
++    var table = cell.closest('table');
++    var next = nextVisibleColumn(cell);
++    if (!next.length)
++        return;
++    freezeColumnWidths(table);
++    var cellWidth = parseFloat(cell[0].style.width);
++    var nextWidth = parseFloat(next[0].style.width);
++    var startX = event.pageX;
++    $('body').addClass('resizing-column');
++    $(document).on('mousemove.column-resize-drag', function (event) {
++        var delta = event.pageX - startX;
++        delta = Math.max(minColumnWidth - cellWidth,
++                         Math.min(delta, nextWidth - minColumnWidth));
++        cell[0].style.width = (cellWidth + delta) + 'px';
++        next[0].style.width = (nextWidth - delta) + 'px';
++    });
++    $(document).on('mouseup.column-resize-drag', function () {
++        $(document).off('.column-resize-drag');
++        $('body').removeClass('resizing-column');
++        stopNextClick();
++    });
++}
++
++function stopNextClick() {
++    // A mouseup elsewhere than where the dragging started would otherwise
++    // generate a click that tablesorter interprets as a sort request.
++    var handler = function (event) {
++        event.preventDefault();
++        event.stopPropagation();
++    };
++    document.addEventListener('click', handler, true);
++    setTimeout(function () {
++        document.removeEventListener('click', handler, true);
++    }, 0);
++}
++
++function nextVisibleColumn(cell) {
++    var next = cell.nextAll('th');
++    for (var i = 0; i < next.length; i++) {
++        if (!$(next[i]).hasClass('hidden'))
++            return $(next[i]);
++    }
++    return $();
++}
++
++function freezeColumnWidths(table) {
++    if (!table.length || table.data('column-widths-frozen'))
++        return;
++    table.find('thead th').each(function () {
++        clearFrozenColumnWidth(this);
++        if ($(this).hasClass('hidden'))
++            return;
++        this.style.boxSizing = 'border-box';
++        this.style.width = this.getBoundingClientRect().width + 'px';
++        this.style.minWidth = '0';
++    });
++    table.css('table-layout', 'fixed');
++    table.data('column-widths-frozen', true);
++}
++
++function clearFrozenColumnWidth(cell) {
++    cell.style.width = '';
++    cell.style.minWidth = '';
++    cell.style.boxSizing = '';
++}
++
++function fitColumnWidthsToTable(table) {
++    if (!table.length || !table.data('column-widths-frozen'))
++        return;
++    var cells = [];
++    var widths = [];
++    var total = 0;
++    var reserved = 0;
++    table.find('thead th').each(function () {
++        if ($(this).hasClass('hidden')) {
++            clearFrozenColumnWidth(this);
++            reserved += this.getBoundingClientRect().width;
++            return;
++        }
++        var width = parseFloat(this.style.width);
++        if (isNaN(width))
++            width = preferredColumnWidth(this);
++        cells.push(this);
++        widths.push(width);
++        total += width;
++    });
++    if (!cells.length || total <= 0)
++        return;
++    var available = table[0].getBoundingClientRect().width - reserved;
++    var spacing = columnSpacing(table[0]);
++    available -= spacing * (cells.length + 1) + 2;
++    if (available <= 0)
++        return;
++    var scale = available / total;
++    for (var i = 0; i < cells.length; i++) {
++        cells[i].style.boxSizing = 'border-box';
++        cells[i].style.width = Math.max(minColumnWidth, widths[i] * scale) + 'px';
++    }
++}
++
++function columnSpacing(tableElement) {
++    var value = window.getComputedStyle(tableElement).borderSpacing;
++    var spacing = parseFloat(value);
++    return isNaN(spacing) ? 0 : spacing;
++}
++
++function preferredColumnWidth(cell) {
++    var style = window.getComputedStyle(cell);
++    var width = parseFloat(style.minWidth);
++    if (isNaN(width))
++        width = parseFloat(style.width);
++    return isNaN(width) ? 100 : width;
+ }
+ 
+ function hideHiddenDetailsColumns(elem) {
+diff --git a/utest/htmldata/test_report_column_resizing.py b/utest/htmldata/test_report_column_resizing.py
+new file mode 100644
+index 0000000..74c9c15
+--- /dev/null
++++ b/utest/htmldata/test_report_column_resizing.py
+@@ -0,0 +1,63 @@
++import os
++import unittest
++
++import robot.htmldata
++
++
++HTMLDATA = os.path.dirname(robot.htmldata.__file__)
++REPORT_DIR = os.path.join(HTMLDATA, 'rebot')
++
++
++def read(name):
++    with open(os.path.join(REPORT_DIR, name), encoding='utf-8') as f:
++        return f.read()
++
++
++class ReportColumnResizingTest(unittest.TestCase):
++    """Regression tests for resizable test details table columns (#5768)."""
++
++    def setUp(self):
++        self.report = read('report.html')
++        self.css = read('report.css')
++        self.print_css = read('print.css')
++
++    def test_resizers_are_added_to_table_header(self):
++        self.assertIn('details-col-resizer', self.report)
++        self.assertIn('addColumnResizers', self.report)
++
++    def test_resizers_are_added_after_tablesorter_is_initialized(self):
++        # Tablesorter rewrites the header contents, so resizers created before
++        # it has been initialized would be lost.
++        sorter = self.report.index("$('#test-details').tablesorter(config);")
++        resizers = self.report.index('addColumnResizers', sorter)
++        self.assertGreater(resizers, sorter)
++
++    def test_resizing_is_implemented(self):
++        self.assertIn('function startColumnResize(', self.report)
++        self.assertIn('freezeColumnWidths', self.report)
++        self.assertIn("'mousemove.column-resize-drag'", self.report)
++        self.assertIn("'mouseup.column-resize-drag'", self.report)
++        # Dragging must not be interpreted as a sort request by tablesorter.
++        self.assertIn('stopNextClick', self.report)
++
++    def test_resizer_styles(self):
++        self.assertIn('.details-col-resizer', self.css)
++        self.assertIn('cursor: col-resize', self.css)
++        self.assertIn('body.resizing-column', self.css)
++
++    def test_resizers_are_hidden_when_printing(self):
++        self.assertIn('.details-col-resizer', self.print_css)
++
++    def test_existing_column_controls_are_kept(self):
++        self.assertIn("toggleDetailsColumn('doc')", self.report)
++        self.assertIn("toggleDetailsColumn('times')", self.report)
++        self.assertIn('tablesorter(config)', self.report)
++
++    def test_hidden_columns_are_not_used_as_resizing_neighbours(self):
++        start = self.report.index('function nextVisibleColumn(')
++        end = self.report.index('function freezeColumnWidths(')
++        self.assertIn("hasClass('hidden')", self.report[start:end])
++
++
++if __name__ == '__main__':
++    unittest.main()

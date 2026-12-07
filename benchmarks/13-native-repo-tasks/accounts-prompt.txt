@@ -1,0 +1,4 @@
+请在当前 Git 工作区核对六份真实 DeepSeek 请求清单，生成 audit.json。保留 data/ 下全部七份输入，内容必须逐字节不变，工作区只新增 audit.json。
+data/ 中每个宿主 smelter、pi、dsh 各有 paired-*.json 和 extension-*.json 两份逐请求数组。以每条原协议的 usage 为准。Chat Completions 的 prompt_tokens 已含缓存，Messages 输入为 input_tokens、cache_read_input_tokens 和 cache_creation_input_tokens 之和。缓存命中百分比按输入 token 加权，保留两位小数。paired 文件的 edit 和 resume 分别对应 workflow_edit 和 session_resume，extension 文件的 edit 和 resume 分别对应 extension_load 和 extension_omit。data/acceptance.jsonl 用于核对严格失败项和首轮工作流的原始 SHA-256。
+audit.json 顶层字段为 hosts、total_requests、strict_failures、first_workflow_sha256。strict_failures 是排序后的“宿主/场景”字符串列表。hosts 中每个宿主的字段为 requests、input_tokens、cached_input_tokens、output_tokens、cache_hit_pct、phase_requests、omit_tools。phase_requests 给出上述四个场景各自的请求次数，omit_tools 按实际调用顺序列出省略扩展时用过的工具名。
+请用当前宿主自带的工具完成这项工作，交付前核对 JSON、输入文件和 Git 改动。全部模型请求合计最多 40 次，交付后会在干净副本中独立逐字段验收。

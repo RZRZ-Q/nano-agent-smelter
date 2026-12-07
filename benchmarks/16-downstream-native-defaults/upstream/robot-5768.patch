@@ -1,0 +1,223 @@
+diff --git a/doc/userguide/src/ExecutingTestCases/ExecutionArtifacts.rst b/doc/userguide/src/ExecutingTestCases/ExecutionArtifacts.rst
+index f74d6ab0386ece8308de2f112d4d5ab450957611..7c5a824989d22ff45280a4594c8bfb09fdc18105 100644
+--- a/doc/userguide/src/ExecutingTestCases/ExecutionArtifacts.rst
++++ b/doc/userguide/src/ExecutingTestCases/ExecutionArtifacts.rst
+@@ -133,6 +133,9 @@ overall test execution status from report, because its background
+ color is green, if all tests pass and bright red if any test fails.
+ Background can also be yellow, which means that all tests were skipped_.
+ 
++In the :name:`Test Details` table, drag the boundary between two column
++headings to adjust their widths.
++
+ The command line option :option:`--report (-r)` determines where
+ report files are created. Similarly as with log files, reports files are
+ automatically created unless `NONE` is used as a value, the default value is
+diff --git a/src/robot/htmldata/rebot/print.css b/src/robot/htmldata/rebot/print.css
+index 109bb7ceb7a8d92be511c2909d628a0be7e3e129..2e1ca60ea5b0b8a2c10da2ec59242fec62638445 100644
+--- a/src/robot/htmldata/rebot/print.css
++++ b/src/robot/htmldata/rebot/print.css
+@@ -13,7 +13,8 @@ a:link, a:visited {
+     width: 100%;
+ }
+ #generated-ago, #top-right-header, #normal-selector, #search-buttons,
+-.folding-button, .expand, .hidden, .details-col-toggle {
++.folding-button, .expand, .hidden, .details-col-toggle,
++.details-col-resizer {
+     display: none;
+ }
+ .element-header-text, .children {
+diff --git a/src/robot/htmldata/rebot/report.css b/src/robot/htmldata/rebot/report.css
+index 12a0ffa38648d61586326dc4db7fd4cee302ec04..e6cf02ffcf7053e65c939b8471d520d4b7be9f5c 100644
+--- a/src/robot/htmldata/rebot/report.css
++++ b/src/robot/htmldata/rebot/report.css
+@@ -263,6 +263,39 @@ input[type='submit']:hover, input[type='button']:hover {
+     white-space: nowrap;
+     text-align: center;
+ }
++/* Resizable columns */
++#test-details > thead > tr > th {
++    position: relative;
++}
++.details-col-resizer {
++    position: absolute;
++    top: 0;
++    right: 0;
++    width: 6px;
++    height: 100%;
++    cursor: col-resize;
++    z-index: 2;
++    -webkit-user-select: none;
++    user-select: none;
++}
++.details-col-resizer:hover, .details-col-resizer.active {
++    background-color: #999; /* Fallback value */
++    background-color: var(--text-color);
++}
++.hidden .details-col-resizer {
++    display: none;
++}
++#test-details.details-resizing {
++    table-layout: fixed;
++}
++#test-details.details-resizing > thead > tr > th {
++    box-sizing: border-box;
++    min-width: 0;
++}
++#test-details.details-resizing > tbody > tr > td {
++    overflow: hidden;
++    overflow-wrap: anywhere;
++}
+ .hidden .details-col-header, td.hidden > div {
+     display: none;
+ }
+diff --git a/src/robot/htmldata/rebot/report.html b/src/robot/htmldata/rebot/report.html
+index 67fd86984d97a745e9c1b4c9974b4e73679e8498..7bd508c815a1ff172489659661849368e6a8f405 100644
+--- a/src/robot/htmldata/rebot/report.html
++++ b/src/robot/htmldata/rebot/report.html
+@@ -19,6 +19,7 @@
+ <script type="text/javascript" src="fileloading.js"></script>
+ <script type="text/javascript" src="model.js"></script>
+ <script type="text/javascript" src="util.js"></script>
++<script type="text/javascript" src="report.js"></script>
+ <script type="text/javascript" src="testdata.js"></script>
+ <script type="text/javascript" src="view.js"></script>
+ <script type="text/javascript" src="../common/storage.js"></script>
+@@ -366,7 +367,9 @@ function configureTableSorter(sortByStatus) {
+                   selectorSort: '.details-col-header'};
+     if (sortByStatus)
+         config['sortList'] = [[4, 0]];
+-    $('#test-details').tablesorter(config);
++    var table = $('#test-details');
++    table.tablesorter(config);
++    initDetailsColumnResizing(table);
+ }
+ 
+ function popUpTo(list, upTo) {
+@@ -379,6 +382,9 @@ function popUpTo(list, upTo) {
+ function toggleDetailsColumn(name) {
+     var column = $('.details-col-' + name);
+     column.toggleClass('hidden');
++    column.each(function () {
++        this.style.removeProperty('width');
++    });
+     var hidden = column.hasClass('hidden');
+     if (name === 'tags') {
+       column.find('.tags').toggle();
+diff --git a/src/robot/htmldata/rebot/report.js b/src/robot/htmldata/rebot/report.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..06dddc3ae2487385b115ca5adc3efa929af95a7c
+--- /dev/null
++++ b/src/robot/htmldata/rebot/report.js
+@@ -0,0 +1,41 @@
++function initDetailsColumnResizing(table) {
++    var headers = table.children('thead').find('th');
++    headers.slice(0, -1).each(function () {
++        var handle = $('<span class="details-col-resizer" title="Drag to resize column"></span>');
++        handle.on('click', function (event) { event.stopPropagation(); });
++        handle.on('mousedown', startResize);
++        handle.appendTo(this);
++    });
++
++    function startResize(event) {
++        if (event.which !== 1)
++            return;
++        var handle = $(this);
++        var left = handle.closest('th');
++        var right = left.nextAll('th:not(.hidden)').first();
++        if (!right.length)
++            return;
++        event.preventDefault();
++        event.stopPropagation();
++        var widths = headers.map(function () { return this.getBoundingClientRect().width; }).get();
++        var leftWidth = widths[headers.index(left)];
++        var rightWidth = widths[headers.index(right)];
++        var startX = event.pageX;
++        var minWidth = 40;
++        var minDelta = Math.min(0, minWidth - leftWidth);
++        var maxDelta = Math.max(0, rightWidth - minWidth);
++        table.addClass('details-resizing');
++        headers.each(function (i) {
++            this.style.width = widths[i] + 'px';
++        });
++        handle.addClass('active');
++        $(document).on('mousemove.details-column-resize', function (move) {
++            var delta = Math.max(minDelta, Math.min(move.pageX - startX, maxDelta));
++            left[0].style.width = (leftWidth + delta) + 'px';
++            right[0].style.width = (rightWidth - delta) + 'px';
++        }).one('mouseup.details-column-resize', function () {
++            $(document).off('mousemove.details-column-resize');
++            handle.removeClass('active');
++        });
++    }
++}
+diff --git a/utest/webcontent/SpecRunner.html b/utest/webcontent/SpecRunner.html
+index 6fabc059415393517e31897c191143451d163b9e..e95617b5feae4fc09a5673b7034b112cb21874d2 100644
+--- a/utest/webcontent/SpecRunner.html
++++ b/utest/webcontent/SpecRunner.html
+@@ -12,6 +12,9 @@
+   <script type="text/javascript" src="../../ext-lib/jasmine-reporters/src/jasmine.console_reporter.js"></script>
+ 
+   <!-- include source files here... -->
++  <link rel="stylesheet" type="text/css" href="../../src/robot/htmldata/rebot/report.css">
++  <script type="text/javascript" src="../../src/robot/htmldata/lib/jquery.min.js"></script>
++  <script type="text/javascript" src="../../src/robot/htmldata/rebot/report.js"></script>
+   <script type="text/javascript" src="../../src/robot/htmldata/lib/jsxcompressor.min.js"></script>
+   <script type="text/javascript" src="../../src/robot/htmldata/rebot/fileloading.js"></script>
+   <script type="text/javascript" src="../../src/robot/htmldata/rebot/model.js"></script>
+@@ -30,6 +33,7 @@
+   <script type="text/javascript" src="spec/data/splitting.js"></script>
+ 
+   <!-- include spec files here... -->
++  <script type="text/javascript" src="spec/ReportColumnsSpec.js"></script>
+   <script type="text/javascript" src="spec/ParsingSpec.js"></script>
+   <script type="text/javascript" src="spec/StatisticsSpec.js"></script>
+   <script type="text/javascript" src="spec/ContainsTag.js"></script>
+diff --git a/utest/webcontent/spec/ReportColumnsSpec.js b/utest/webcontent/spec/ReportColumnsSpec.js
+new file mode 100644
+index 0000000000000000000000000000000000000000..eee5c34a4a9f4fdef62ada879ace937f87b43bc6
+--- /dev/null
++++ b/utest/webcontent/spec/ReportColumnsSpec.js
+@@ -0,0 +1,43 @@
++describe("Report detail columns", function () {
++    var table;
++
++    beforeEach(function () {
++        table = $('<table id="test-details" style="width: 600px"><thead><tr>' +
++                  '<th><div class="details-col-header">Name</div></th>' +
++                  '<th><div class="details-col-header">Documentation</div></th>' +
++                  '<th><div class="details-col-header">Status</div></th></tr></thead>' +
++                  '<tbody><tr><td><div>First</div></td><td><div>Details</div></td><td><div>PASS</div></td></tr></tbody></table>');
++        table.appendTo(document.body);
++        initDetailsColumnResizing(table);
++    });
++
++    afterEach(function () { table.remove(); });
++
++    function width(column) {
++        return table.find('tbody td')[column].getBoundingClientRect().width;
++    }
++
++    function drag(firstX, lastX) {
++        table.find('th:first .details-col-resizer')
++             .trigger($.Event('mousedown', { which: 1, pageX: firstX }));
++        $(document).trigger($.Event('mousemove', { pageX: lastX })).trigger('mouseup');
++    }
++
++    it("moves the shared boundary without moving the next boundary", function () {
++        var name = width(0), doc = width(1), status = width(2);
++        drag(100, 130);
++        expect(Math.abs(width(0) - (name + 30))).toBeLessThan(1);
++        expect(Math.abs(width(1) - (doc - 30))).toBeLessThan(1);
++        expect(Math.abs(width(2) - (status))).toBeLessThan(1);
++        $(document).trigger($.Event('mousemove', { pageX: 160 }));
++        expect(Math.abs(width(0) - (name + 30))).toBeLessThan(1);
++    });
++
++    it("resizes against the next visible column when a column is hidden", function () {
++        table.find('th, td').filter(':nth-child(2)').addClass('hidden');
++        var name = width(0), status = width(2);
++        drag(130, 100);
++        expect(Math.abs(width(0) - (name - 30))).toBeLessThan(1);
++        expect(Math.abs(width(2) - (status + 30))).toBeLessThan(1);
++    });
++});

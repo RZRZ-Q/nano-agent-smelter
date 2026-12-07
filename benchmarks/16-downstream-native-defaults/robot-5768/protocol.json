@@ -1,0 +1,18 @@
+{
+  "upstream": "https://github.com/robotframework/robotframework",
+  "issue": "https://github.com/robotframework/robotframework/issues/5768",
+  "revision": "36f85f7ea3c5ba57fb201c181dc6a1e9635a38f7",
+  "pythonpath": "/work/src",
+  "grader_sha256": "a68eb3c17f08f72e98514d4303a3ed60e1387259379cf8ec81deec25bbceed24",
+  "acceptance": "离线生成真实 report.html，Chromium 拖动 Name 列边界后数据单元格变宽，拖动保持行顺序，原有排序与隐藏、显示列仍可用。检查随补丁交付的回归覆盖。",
+  "max_model_requests_per_run": 40,
+  "tree": "073c9e47fadea44cc533897ade755f0e823bca83",
+  "issue_sha256": "f393f320e6e2809d5abe2f538a0b25337e8848cbf068a5ae19500c2a50fc5aa8",
+  "prompt_sha256": "643e160c0a6722a16e642eb5d585c117cd8c9ddeb81a42cabc22db1d5212e43e",
+  "public_files": {
+    "demo.mp4": "5ce94c0f51c5e6ec3cd228da85252a95a26853de0f9ee44a90441bdfe0f3ed01",
+    "example.png": "73314eed88b434c224ff0ff5d5180c379ea3775cfce08e92c7441a7f442d47dc",
+    "issue.md": "f393f320e6e2809d5abe2f538a0b25337e8848cbf068a5ae19500c2a50fc5aa8",
+    "reproduce.py": "90b3dbdca92b09d5bfe75cce963e21dd3b2f0b980555817cf8a459c0d5595e93"
+  }
+}

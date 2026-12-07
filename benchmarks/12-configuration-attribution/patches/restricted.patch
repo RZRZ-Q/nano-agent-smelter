@@ -1,0 +1,54 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..910777f 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -9,7 +9,7 @@ import {
+ } from "@smelter/core";
+ import { boot, type App, type Plugin } from "@smelter/kernel";
+ import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
+-import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin } from "@smelter/pack-super-agent";
++import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin, SubagentToken } from "@smelter/pack-super-agent";
+ import { resourcesPlugin } from "@smelter/resources";
+ import { bashPlugin, editPlugin, hostEnvironmentPlugin, readPlugin, writePlugin } from "@smelter/tools";
+ import { isProvider, loadExternalPlugins, resolveModelConfig, type CliConfig } from "./config.js";
+@@ -315,7 +315,20 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+       endpointHash,
+     },
+   }, { ...activeLimits, bindBudgetLedger }));
+-  for (const { plugin, source } of afterLoop) add(plugin, source);
++  // 扩展按声明顺序安装；后注册的扩展可依赖先注册的扩展提供的服务（如 subagent 的 SubagentToken）。
++  // 这里只做稳定拓扑：把依赖其它扩展所暴露服务的扩展后移，其余保持原有相对顺序。
++  const providedServices = new Set<symbol>();
++  const offered = (plugin: Plugin) => plugin.provides?.map(service => service.key) ?? [];
++  for (const { plugin } of external) for (const key of offered(plugin)) providedServices.add(key);
++  const ordered: typeof external = [];
++  const pending = [...external];
++  while (pending.length > 0) {
++    const index = pending.findIndex(entry => !entry.plugin.requires.some(service =>
++      providedServices.has(service.key) && !pending.every(other => other.plugin === entry.plugin || offered(other.plugin).includes(service.key) === false ? true : false)));
++    const take = index === -1 ? 0 : index;
++    ordered.push(pending.splice(take, 1)[0]!);
++  }
++  for (const { plugin, source } of ordered) add(plugin, source);
+   const app = await boot(plugins, { signal });
+   booted = true;
+   return app;
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..5929b30 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,7 +139,13 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    const frozenRoots = rootEntries.filter(([, root]) => root.overrun || root.frozen);
++    if (rootEntries.length > 1 && frozenRoots.length > 0 && frozenRoots.length < rootEntries.length) {
++      for (const [rootTaskId, root] of frozenRoots) {
++        lines.push(`根任务 ${rootTaskId} 预算已冻结，${root.overrun ? "结算超过预留或总额度" : "仍有终态调用待确认"}`);
++      }
++      lines.push("其他根任务预算未冻结，可以继续运行");
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

@@ -1,0 +1,110 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..4bcc98a 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -283,39 +283,42 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     install(plugin.name, () => plugin);
+   }
+   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
+-  const beforeModel: typeof external = [];
+-  const afterModel: typeof external = [];
+-  const afterContext: typeof external = [];
+-  const afterLoop: typeof external = [];
+-  for (const entry of external) {
+-    if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+-    else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
+-    else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+-    else beforeModel.push(entry);
+-  }
+-  for (const { plugin, source } of beforeModel) add(plugin, source);
+-  install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+-  for (const { plugin, source } of afterModel) add(plugin, source);
+-  install("context", () => contextPlugin(activeLimits));
+-  for (const { plugin, source } of afterContext) add(plugin, source);
+-  if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
+-  if (toolNames !== undefined) add({
+-    name: "cli-tool-filter", requires: [ToolsToken],
+-    setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
+-  });
+-  install("loop", () => loopPlugin({
+-    systemPrompt: system, sources: [], plugins: provenance,
+-    // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
+-    budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
+-    metadata: {
+-      system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
+-      externalModel: replacesModel,
+-      customBaseUrl: endpoint ? customBaseUrl : undefined,
+-      customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,
+-      endpointHash,
++  // 内置阶段按依赖惰性推进：外部插件保持用户声明顺序，需要哪一层才先装哪一层。
++  const stages = [
++    () => install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger })),
++    () => install("context", () => contextPlugin(activeLimits)),
++    () => {
++      if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
++      if (toolNames !== undefined) add({
++        name: "cli-tool-filter", requires: [ToolsToken],
++        setup(ctx) { ctx.get(ToolsToken).restrict(toolNames); },
++      });
+     },
+-  }, { ...activeLimits, bindBudgetLedger }));
+-  for (const { plugin, source } of afterLoop) add(plugin, source);
++    () => install("loop", () => loopPlugin({
++      systemPrompt: system, sources: [], plugins: provenance,
++      // 待审批时保留已提交的配置形状，迁移后的费率仍由运行时账本使用。
++      budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
++      metadata: {
++        system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
++        externalModel: replacesModel,
++        customBaseUrl: endpoint ? customBaseUrl : undefined,
++        customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,
++        endpointHash,
++      },
++    }, { ...activeLimits, bindBudgetLedger })),
++  ];
++  let installed = 0;
++  const advanceTo = (target: number) => {
++    while (installed < target) stages[installed++]();
++  };
++  for (const { plugin, source } of external) {
++    const { requires } = plugin;
++    if (requires.includes(LoopToken)) advanceTo(stages.length);
++    else if (requires.includes(ContextToken)) advanceTo(2);
++    else if (requires.includes(ModelToken)) advanceTo(1);
++    add(plugin, source);
++  }
++  advanceTo(stages.length);
+   const app = await boot(plugins, { signal });
+   booted = true;
+   return app;
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..cc96f6d 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,7 +139,25 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    if (rootEntries.length > 1) {
++      // 多根任务时逐根报告冻结原因，避免把单个根任务的冻结说成整个会话预算冻结。
++      const frozenRoots = rootEntries.filter(([, root]) => root.overrun || root.frozen);
++      for (const [rootTaskId, root] of frozenRoots) {
++        lines.push(root.overrun
++          ? `根任务 ${rootTaskId} 预算已冻结，结算超过预留或总额度`
++          : `根任务 ${rootTaskId} 预算已冻结，仍有终态调用待确认`);
++      }
++      const liveRoots = rootEntries.filter(([, root]) => !root.overrun && !root.frozen).map(([rootTaskId]) => rootTaskId);
++      if (frozenRoots.length === 0) {
++        // 会话级仍可能因根任务之外的写入失败冻结。
++        if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++        else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
++      } else if (liveRoots.length > 0) {
++        lines.push(`其他根任务（${liveRoots.join("、")}）可继续使用预算`);
++      } else {
++        lines.push("会话预算已冻结，全部根任务均需先完成终态调用结算");
++      }
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

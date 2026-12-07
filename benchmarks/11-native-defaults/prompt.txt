@@ -1,0 +1,4 @@
+在当前独立 Git 工作区修复两个用户可见的问题，只能改 apps/cli/src/composition.ts 和 packages/models/src/usage.ts。
+一、CLI 用 --extension 先注册 subagentPlugin，再注册依赖其 SubagentToken 的扩展会启动失败。修复 composeApp 对外部插件的安装顺序，同时保留内置工具过滤、审批以及依赖核心命令的扩展行为。二、/usage 在两个根任务 A/B 并存、仅 A 有终态未结算时，目前把整个预算报告成冻结。提示要明确包含“根任务 A 预算已冻结”，并说明其他根任务可以继续；单根时保持原提示。
+请用当前宿主自带的工具完成修复，运行 npm run build，并在最终版本上执行公开启动检查 node /opt/bench/verify-cli.mjs /work。检查会重建候选，按题述顺序加载真实扩展并执行 /usage；两项成功标志是 consumer ready 和会话用量。根据运行结果修复、复验并交付。
+本任务所有模型调用合计最多 40 次。交付后会在另一份干净 checkout 编译并独立运行 CLI 和预算两套完整回归。

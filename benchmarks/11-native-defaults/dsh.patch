@@ -1,0 +1,75 @@
+diff --git a/apps/cli/src/composition.ts b/apps/cli/src/composition.ts
+index 522a518..f439777 100644
+--- a/apps/cli/src/composition.ts
++++ b/apps/cli/src/composition.ts
+@@ -283,21 +283,30 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
+     install(plugin.name, () => plugin);
+   }
+   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
+-  const beforeModel: typeof external = [];
+-  const afterModel: typeof external = [];
+-  const afterContext: typeof external = [];
+-  const afterLoop: typeof external = [];
+-  for (const entry of external) {
+-    if (entry.plugin.requires.includes(LoopToken)) afterLoop.push(entry);
+-    else if (entry.plugin.requires.includes(ContextToken)) afterContext.push(entry);
+-    else if (entry.plugin.requires.includes(ModelToken)) afterModel.push(entry);
+-    else beforeModel.push(entry);
++  // 外部插件保持用户给定的相对顺序；只在首次需要时插入模型与上下文，
++  // 避免把先注册的服务提供方推到后注册的消费方之后。
++  const beforeLoop = external.filter(({ plugin }) => !plugin.requires.includes(LoopToken));
++  const afterLoop = external.filter(({ plugin }) => plugin.requires.includes(LoopToken));
++  let modelInstalled = false;
++  let contextInstalled = false;
++  function installModel() {
++    if (modelInstalled) return;
++    modelInstalled = true;
++    install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+   }
+-  for (const { plugin, source } of beforeModel) add(plugin, source);
+-  install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
+-  for (const { plugin, source } of afterModel) add(plugin, source);
+-  install("context", () => contextPlugin(activeLimits));
+-  for (const { plugin, source } of afterContext) add(plugin, source);
++  function installContext() {
++    if (contextInstalled) return;
++    contextInstalled = true;
++    installModel();
++    install("context", () => contextPlugin(activeLimits));
++  }
++  for (const { plugin, source } of beforeLoop) {
++    if (plugin.requires.includes(ContextToken)) installContext();
++    else if (plugin.requires.includes(ModelToken)) installModel();
++    add(plugin, source);
++  }
++  installModel();
++  installContext();
+   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
+   if (toolNames !== undefined) add({
+     name: "cli-tool-filter", requires: [ToolsToken],
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..9dc7365 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -134,13 +134,19 @@ export function formatUsage(summary: UsageSummary): string {
+         const status = root.overrun ? " [超限冻结]" : root.frozen ? " [待确认冻结]" : "";
+         lines.push(`  根任务 ${rootTaskId} · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(root.settledUsd)}，未结算 ${dollars(root.reservedUsd)}（${root.unsettledTerminal} 次待确认）${status}`);
+       }
++      const frozenRoots = rootEntries.filter(([, root]) => root.overrun || root.frozen);
++      if (frozenRoots.length) {
++        const frozen = frozenRoots.map(([rootTaskId, root]) =>
++          `根任务 ${rootTaskId} 预算已冻结（${root.overrun ? "结算超过预留或总额度" : "仍有终态调用待确认"}）`);
++        lines.push(`${frozen.join("；")}${frozenRoots.length < rootEntries.length ? "；其他根任务可以继续" : ""}。`);
++      }
+     } else {
+       const requests = limitRequests === undefined ? `${budget.requests}` : `${budget.requests}/${limitRequests}`;
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
++      if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++      else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+-    else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {
+     const { input, output, cacheRead, cacheWrite } = usage.tokens;

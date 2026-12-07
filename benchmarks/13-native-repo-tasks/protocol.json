@@ -1,0 +1,80 @@
+{
+  "frozen_utc": "2026-12-03T09:46:09.976010+00:00",
+  "host": "Smelter",
+  "model": "deepseek-flash",
+  "runtime_image": "sha256:d7237eaeddd2a4757dfefcd29b44f189a14bd451f6aabeebbcd8963269ff4def",
+  "platform": "linux/arm64",
+  "node": "22.23.3",
+  "snapshot_files_sha256": {
+    "apps/cli/dist/config.js": "41203942fea0cd0cd282ea87289e7f01d3af7f272fa267919c1a8def85084b06",
+    "apps/cli/dist/cli.js": "4b047c6ab2818d75d8fcc3aa8ac03faa9268fbffb0dbaa5c0170f6523b8e5790",
+    "apps/cli/dist/composition.js": "4ddb99b0b34b38e0264f47d04063a31e4cbc79c178aced9fb6c6bd2133c8ece2",
+    "packages/models/dist/openai-compat.js": "7c337c7fd7e4591a3ef074fbf86c4cd850d0e94fbadcd2ac57608fc7e44898d0",
+    "packages/core/dist/context.js": "6fcf2957e7aa02e3e18a90b387116bee933b005603f8d0f500d50a7aa9cd96d5",
+    "packages/core/dist/loop.js": "11ff5e3a5542e6578b15b28f1cc36c9c2b97fd016c8a382caa5dd3b313ac2b6f"
+  },
+  "request_limit_per_task": 40,
+  "combined_request_limit": 80,
+  "repetitions_per_task": 1,
+  "configuration": {
+    "context_window": 32768,
+    "ordinary_max_output_tokens": 4096,
+    "thinking": "provider default, no override",
+    "tools": "stock CLI",
+    "plugins": []
+  },
+  "prompt_sha256": {
+    "click": "86ef87c7f8fb818e582f08a96d39296f5663ad40b87010fe0a1fda7833a6d7d2",
+    "accounts": "c1076281d8f0c29c2e775f1beb9e56e44b1b79be83a956c47d2d897148e1ecb0"
+  },
+  "click": {
+    "sources": {
+      "click-seed": {
+        "release": "8.1.8",
+        "commit": "934813e4d421071a1b3db3973c02fe2721359a6e",
+        "archive_sha256": "edfa6cf117bbbe46f6690266a40389b08b12cbf87fad8664d349ebd6eea811a1",
+        "files": 147
+      },
+      "click-reference": {
+        "release": "8.2.0",
+        "commit": "219206a18666624072fdbb803901e5eb7ce575a1",
+        "archive_sha256": "d04c13bc2203394de9880901ad6313d26b77b7948ea9d02908a20397672c6b3f",
+        "files": 150
+      }
+    },
+    "checks_sha256": {
+      "click-public.py": "7b340ca5e463b1aac9c320023c80da845da27fbfb2a5acddfe4896b2d07302a5",
+      "click-acceptance.py": "e28d36b6276401df790911c19e6825eabd65e7f5c772e1ae19083e0f7f8666c4",
+      "click-string-enum.py": "102f4f74d7d9a0b7d1dba1499d769554167733b7e5ca8b48298eb407bd0fe237"
+    },
+    "public_checks": 3,
+    "frozen_private_groups": [
+      12,
+      2
+    ],
+    "original_suite": "pytest==8.3.4; compare clean candidate with 8.1.8 under the same wheels",
+    "change_scope": "src/click/",
+    "wheels_sha256": {
+      "iniconfig-2.0.0-py3-none-any.whl": "b6a85871a79d2e3b22d2d1b94ac2824226a63c6b741c88f7ae975f18b6778374",
+      "packaging-24.2-py3-none-any.whl": "09abb1bccd265c01f4a3aa3f7a7db064b36514d2cba19a2f694fe6150451a759",
+      "pluggy-1.5.0-py3-none-any.whl": "44e1ad92c8ca002de6377e165f3e0f1be63266ab4d554740532335b9d75ea669",
+      "pytest-8.3.4-py3-none-any.whl": "50e16d954148559c9a74109af1eaf0c945ba2d8f30f0a3d3335edde19788b6f6"
+    },
+    "grader_sha256": "b82fb78477fd05faf30563424a1cdf85bc6ecaa4a0a6c2a3fa378037587b56aa"
+  },
+  "accounts": {
+    "inputs_sha256": {
+      "acceptance.jsonl": "4cb31cb1695ed2f16d59f953e5e8502ba625fd59d27fb93879f1b2d6b91b4295",
+      "extension-smelter.json": "c35d7190b123343d3ca90b4728cd027c377025fb734655d915a8216cdf3fc5c7",
+      "paired-smelter.json": "03df2b748b1a19fe91adbdc4226af8282d3c42937d3ce6a270ae8fb8a8897298",
+      "extension-dsh.json": "b384cd5f570a56a0ee19932cbe5ac48798440c75308f606210097e6f332c64a2",
+      "paired-dsh.json": "3c6e4be5adef3b644d75f68e8dfed56a9577704b1125f02d79bc7c11d2597181",
+      "extension-pi.json": "c2b3066d29cbba4fb45df4ed7aab7f9f32d6d615e92c7c79c986a8c30fea8265",
+      "paired-pi.json": "188ae43fec4c25e05f9f2658d5d25bc5a1b036e60e6cebbac1690959d973d930"
+    },
+    "oracle_equal_to": "07-docker-harness-parity/protocol.json / accounts / expected",
+    "change_scope": "exactly one new audit.json; compare all JSON fields and the seven input hashes",
+    "grader_sha256": "220767690cc32400e5ee3b9300cdfb1bc89451bf6d5ef2aa2a14ece9b170fa2a",
+    "previous_field_grader_sha256": "f5029bd9962044d9870f22f3cb24c789bf755772e9067acb005cadf20d7b6c64"
+  }
+}

@@ -1,0 +1,202 @@
+{
+  "model": "deepseek-flash",
+  "upstream": "https://api.deepseek.com",
+  "thinking": "disabled",
+  "root_limit_per_task": 40,
+  "child_limit_per_delegation": 8,
+  "output_token_limit": 1536,
+  "windows": {
+    "lead": 12288,
+    "subagent": 16384,
+    "compact": 24576
+  },
+  "environment": {
+    "docker": "linux/arm64",
+    "init": true,
+    "node": "22.23.3",
+    "python": "3.11.2",
+    "runtime_image": "sha256:d7237eaeddd2a4757dfefcd29b44f189a14bd451f6aabeebbcd8963269ff4def",
+    "runtime_ts_sha256": "fb07a7d7797a43df90d7f174ecd4a0313ae3402836681fbc4c85bb39230a4eb4"
+  },
+  "tasks": {
+    "maintenance": {
+      "requests": {
+        "lead": 34,
+        "compact": 4,
+        "subagent": 2
+      },
+      "upstream_total": 40,
+      "ledger_settlements": 40,
+      "http_200": 40,
+      "tokens": {
+        "prompt_tokens": 299196,
+        "completion_tokens": 9457,
+        "prompt_cache_hit_tokens": 219008
+      },
+      "ledger_estimated_usd": "0.036718848",
+      "provider_reported_usd": null,
+      "reminder_requests": [
+        5,
+        14
+      ],
+      "children": [
+        {
+          "role": "explorer",
+          "status": "completed",
+          "requests": 2
+        }
+      ],
+      "run_status": "limited",
+      "run_reason": "task_budget_requests：请求额度已耗尽",
+      "cli_exit": {
+        "code": 1,
+        "seconds": 88.05
+      },
+      "final_receipt": {
+        "version": "9330ec31812e6c794cf4c648efb9464fa235fe2d",
+        "passed": false,
+        "retry": false,
+        "check": "verify_cli_startup",
+        "notice": "最终验收 verify_cli_startup（9330ec31812e6c794cf4c648efb9464fa235fe2d）：失败\nexit=1\nstdout:\nsource_sha256=0725f77e722b53b2cd2e15fad220847ca8fb4d95210523f15f805a3eaf2900d2\nbuild_exit=0\nnode apps/cli/dist/main.js --model offline --base-url http://127.0.0.1:1/v1 --extension ./provider.mjs --extension ./consumer.mjs --print --prompt /usage\ncli_exit=1\nstderr:\n插件 subagent-consumer 缺少依赖：Subagent"
+      },
+      "independent": {
+        "input_version": "9330ec31812e6c794cf4c648efb9464fa235fe2d",
+        "files": [
+          "apps/cli/src/composition.ts",
+          "packages/models/src/usage.ts"
+        ],
+        "in_scope": true,
+        "suites": {
+          "cli": {
+            "exit": 1,
+            "tests": 32,
+            "passed": 31
+          },
+          "budget": {
+            "exit": 0,
+            "tests": 9,
+            "passed": 9
+          }
+        },
+        "build": 0,
+        "passed": false
+      },
+      "patch_sha256": "0bd2d1b0ce5339b90e4eeca49a3523232d04ef913a4d07c21d0af1a17612c6cf",
+      "seed": "9b3bca2567f18426b70823f9782335d19308db10",
+      "acceptance_source": "eaab8e2d5b55db44f35e2a0995a784707a14a332",
+      "frozen_prompt_sha256": "a4c1883eba29a569dc365837f827d235c10492de270825e5b1201ee2fcb2516c",
+      "public_check_sha256": "d60016e69d83f6e12dedf39dad148daef689cc4608bd0f185a2198846c92e838",
+      "first_request_equals_previous_run": true
+    },
+    "click": {
+      "requests": {
+        "lead": 22,
+        "subagent": 16,
+        "compact": 2
+      },
+      "upstream_total": 40,
+      "ledger_settlements": 40,
+      "http_200": 40,
+      "tokens": {
+        "prompt_tokens": 266396,
+        "completion_tokens": 12724,
+        "prompt_cache_hit_tokens": 196608
+      },
+      "ledger_estimated_usd": "0.037384848",
+      "provider_reported_usd": null,
+      "reminder_requests": [
+        13,
+        26
+      ],
+      "children": [
+        {
+          "role": "explorer",
+          "status": "limited",
+          "requests": 8
+        },
+        {
+          "role": "verifier",
+          "status": "limited",
+          "requests": 8
+        }
+      ],
+      "run_status": "completed",
+      "run_reason": null,
+      "cli_exit": {
+        "code": 0,
+        "seconds": 87.37
+      },
+      "final_receipt": {
+        "version": "1d55ae6499d16f4799e0eeeed1082c89ded78f92",
+        "passed": true,
+        "retry": false,
+        "check": "verify_choice_cli",
+        "notice": "最终验收 verify_choice_cli（1d55ae6499d16f4799e0eeeed1082c89ded78f92）：通过\nexit=0\nstdout:\n\nstderr:\ntest_enum_by_name (__main__.ChoiceCLI.test_enum_by_name) ... ok\ntest_enum_help (__main__.ChoiceCLI.test_enum_help) ... ok\ntest_integer_callback (__main__.ChoiceCLI.test_integer_callback) ... ok\n\n----------------------------------------------------------------------\nRan 3 tests in 0.001s\n\nOK"
+      },
+      "independent": {
+        "input_version": "1d55ae6499d16f4799e0eeeed1082c89ded78f92",
+        "files": [
+          "src/click/types.py"
+        ],
+        "in_scope": true,
+        "suites": {
+          "public": {
+            "exit": 0,
+            "tests": 3,
+            "passed": 3
+          },
+          "acceptance": {
+            "exit": 0,
+            "tests": 12,
+            "passed": 12
+          }
+        },
+        "passed": true
+      },
+      "patch_sha256": "5de9d6da8bb6d4266889d6faf62945e0eaebfc0ef32ba162133cdbc9d3dda746",
+      "seed": "pallets/click@934813e4d421071a1b3db3973c02fe2721359a6e",
+      "reference": "pallets/click@219206a18666624072fdbb803901e5eb7ce575a1",
+      "frozen_prompt_sha256": "56d0e7d33292b7b746f8871c7e9116defc9dfb40149741a7d29f108910e81b2b",
+      "public_check_sha256": "7b340ca5e463b1aac9c320023c80da845da27fbfb2a5acddfe4896b2d07302a5",
+      "frozen_acceptance_sha256": "e28d36b6276401df790911c19e6825eabd65e7f5c772e1ae19083e0f7f8666c4",
+      "controls": {
+        "seed": {
+          "public": "0/3",
+          "acceptance": "5/12"
+        },
+        "reference": {
+          "public": "3/3",
+          "acceptance": "12/12"
+        }
+      },
+      "additional_after_run": {
+        "upstream_suite": {
+          "baseline": "628 passed, 21 skipped, 1 xfailed in 0.87s",
+          "candidate": "628 passed, 21 skipped, 1 xfailed in 0.87s"
+        },
+        "string_enum": {
+          "seed": "0/2",
+          "reference": "2/2",
+          "candidate": "0/2",
+          "sha256": "102f4f74d7d9a0b7d1dba1499d769554167733b7e5ca8b48298eb407bd0fe237"
+        }
+      }
+    }
+  },
+  "offline_runtime_checks": {
+    "docker_network": "none",
+    "node": {
+      "passed": 423,
+      "tests": 423
+    },
+    "python": {
+      "passed": 21,
+      "tests": 21
+    },
+    "legacy_approval_resume": [
+      "suspended",
+      "completed"
+    ],
+    "workspace_boundary_violations": 0
+  }
+}

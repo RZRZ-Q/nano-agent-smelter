@@ -1,0 +1,402 @@
+{
+  "sphinx-13484": {
+    "smelter": {
+      "requests": 18,
+      "measured_usage_requests": 18,
+      "estimated_usd": "0.026247528",
+      "cap_denials": 0,
+      "cli_exit": 1,
+      "last_finish": [
+        "length"
+      ],
+      "run_status": "limited",
+      "stop_reason": "output_limit",
+      "seconds": 101.1,
+      "tokens": {
+        "input": 167006,
+        "hit": 143488,
+        "output": 15276,
+        "measured": 18
+      },
+      "tools": {
+        "bash": 17,
+        "read": 2
+      },
+      "final_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_bytes": 0,
+      "changed_paths": [],
+      "final_browser_or_html_check": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "passed_behavior": false,
+      "upstream_tests": "21 passed in 3.21s"
+    },
+    "verify": {
+      "requests": 16,
+      "measured_usage_requests": 16,
+      "estimated_usd": "0.028238808",
+      "cap_denials": 0,
+      "cli_exit": 1,
+      "last_finish": [
+        "length"
+      ],
+      "run_status": "limited",
+      "stop_reason": "output_limit",
+      "seconds": 126.8,
+      "tokens": {
+        "input": 173346,
+        "hit": 147968,
+        "output": 16448,
+        "measured": 16
+      },
+      "tools": {
+        "bash": 22
+      },
+      "final_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_bytes": 0,
+      "changed_paths": [],
+      "final_browser_or_html_check": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "passed_behavior": false,
+      "upstream_tests": "21 passed in 3.12s"
+    },
+    "pi": {
+      "requests": 40,
+      "measured_usage_requests": 40,
+      "estimated_usd": "0.032544408",
+      "cap_denials": 1,
+      "cli_exit": 0,
+      "last_finish": [
+        "tool_calls"
+      ],
+      "run_status": null,
+      "stop_reason": null,
+      "seconds": 193.0,
+      "tokens": {
+        "input": 857014,
+        "hit": 826368,
+        "output": 15327,
+        "measured": 40
+      },
+      "tools": {
+        "bash": 54
+      },
+      "final_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_bytes": 0,
+      "changed_paths": [],
+      "final_browser_or_html_check": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "passed_behavior": false,
+      "upstream_tests": "21 passed in 1.75s"
+    },
+    "dsh": {
+      "requests": 40,
+      "measured_usage_requests": 40,
+      "estimated_usd": "0.026660532",
+      "cap_denials": 1,
+      "cli_exit": 1,
+      "last_finish": [
+        "tool_use"
+      ],
+      "run_status": null,
+      "stop_reason": null,
+      "seconds": 211.1,
+      "tokens": {
+        "input": 740323,
+        "hit": 723072,
+        "output": 14289,
+        "measured": 40
+      },
+      "tools": {
+        "bash": 45,
+        "web_fetch": 1,
+        "web_search": 1
+      },
+      "final_patch_sha256": "e07f0ed9200adcd88ed0b9724a246f0b8fa582476b6cdf765f992a95727ef8f1",
+      "patch_bytes": 156700,
+      "changed_paths": [
+        "A\t_repro/dump_tree.py",
+        "A\t_repro/out/.buildinfo",
+        "A\t_repro/out/.doctrees/environment.pickle",
+        "A\t_repro/out/.doctrees/index.doctree",
+        "A\t_repro/out/.doctrees/other.doctree",
+        "A\t_repro/out/_sources/index.rst.txt",
+        "A\t_repro/out/_sources/other.rst.txt",
+        "A\t_repro/out/_static/alabaster.css",
+        "A\t_repro/out/_static/base-stemmer.js",
+        "A\t_repro/out/_static/basic.css",
+        "A\t_repro/out/_static/custom.css",
+        "A\t_repro/out/_static/doctools.js",
+        "A\t_repro/out/_static/documentation_options.js",
+        "A\t_repro/out/_static/english-stemmer.js",
+        "A\t_repro/out/_static/file.png",
+        "A\t_repro/out/_static/github-banner.svg",
+        "A\t_repro/out/_static/language_data.js",
+        "A\t_repro/out/_static/minus.png",
+        "A\t_repro/out/_static/plus.png",
+        "A\t_repro/out/_static/pygments.css",
+        "A\t_repro/out/_static/searchtools.js",
+        "A\t_repro/out/_static/sphinx_highlight.js",
+        "A\t_repro/out/genindex.html",
+        "A\t_repro/out/index.html",
+        "A\t_repro/out/objects.inv",
+        "A\t_repro/out/other.html",
+        "A\t_repro/out/search.html",
+        "A\t_repro/out/searchindex.js",
+        "A\t_repro/src/conf.py",
+        "A\t_repro/src/index.rst",
+        "A\t_repro/src/other.rst"
+      ],
+      "final_browser_or_html_check": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "passed_behavior": false,
+      "upstream_tests": "21 passed in 1.82s"
+    }
+  },
+  "robot-5768": {
+    "smelter": {
+      "requests": 7,
+      "measured_usage_requests": 7,
+      "estimated_usd": "0.015937344",
+      "cap_denials": 0,
+      "cli_exit": 1,
+      "last_finish": [
+        "length"
+      ],
+      "run_status": "limited",
+      "stop_reason": "output_limit",
+      "seconds": 39.6,
+      "tokens": {
+        "input": 118660,
+        "hit": 87424,
+        "output": 5035,
+        "measured": 7
+      },
+      "tools": {
+        "bash": 12
+      },
+      "final_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_bytes": 0,
+      "changed_paths": [],
+      "final_browser_or_html_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "passed_behavior": false,
+      "upstream_tests": {
+        "python_unit_run": 18,
+        "python_unit_status": "OK",
+        "jasmine": "94 specs, 30 failures"
+      }
+    },
+    "verify": {
+      "requests": 28,
+      "measured_usage_requests": 28,
+      "estimated_usd": "0.050675196",
+      "cap_denials": 0,
+      "cli_exit": 1,
+      "last_finish": [
+        "length"
+      ],
+      "run_status": "limited",
+      "stop_reason": "output_limit",
+      "seconds": 158.9,
+      "tokens": {
+        "input": 451825,
+        "hit": 367616,
+        "output": 19339,
+        "measured": 28
+      },
+      "tools": {
+        "bash": 37,
+        "edit": 3,
+        "write": 3
+      },
+      "final_patch_sha256": "bdcea2984ebca2ab6273511606249ea4a326ec152dcc1306ec755b8ca49ed609",
+      "patch_bytes": 1076,
+      "changed_paths": [
+        "M\tsrc/robot/htmldata/rebot/report.css"
+      ],
+      "final_browser_or_html_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "passed_behavior": false,
+      "upstream_tests": {
+        "python_unit_run": 18,
+        "python_unit_status": "OK",
+        "jasmine": "94 specs, 30 failures"
+      }
+    },
+    "pi": {
+      "requests": 40,
+      "measured_usage_requests": 40,
+      "estimated_usd": "0.07868862",
+      "cap_denials": 1,
+      "cli_exit": 0,
+      "last_finish": [
+        "tool_calls"
+      ],
+      "run_status": null,
+      "stop_reason": null,
+      "seconds": 251.4,
+      "tokens": {
+        "input": 2859617,
+        "hit": 2776320,
+        "output": 30868,
+        "measured": 40
+      },
+      "tools": {
+        "bash": 53
+      },
+      "final_patch_sha256": "c63592ed7f8867dbc9ff1b3131471f1bea8baa81bc69182dc87b22486c1c1e3a",
+      "patch_bytes": 8157,
+      "changed_paths": [
+        "M\tsrc/robot/htmldata/rebot/report.css",
+        "A\tutest/htmldata/test_report_column_resizing.py"
+      ],
+      "final_browser_or_html_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "passed_behavior": false,
+      "upstream_tests": {
+        "python_unit_run": 19,
+        "python_unit_status": "FAILED (failures=1)",
+        "jasmine": "94 specs, 30 failures"
+      }
+    },
+    "dsh": {
+      "requests": 40,
+      "measured_usage_requests": 40,
+      "estimated_usd": "0.076300716",
+      "cap_denials": 1,
+      "cli_exit": 1,
+      "last_finish": [
+        "tool_use"
+      ],
+      "run_status": null,
+      "stop_reason": null,
+      "seconds": 218.0,
+      "tokens": {
+        "input": 2227345,
+        "hit": 2139136,
+        "output": 30836,
+        "measured": 40
+      },
+      "tools": {
+        "bash": 37,
+        "web_search": 1,
+        "edit": 1
+      },
+      "final_patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "patch_bytes": 0,
+      "changed_paths": [],
+      "final_browser_or_html_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "passed_behavior": false,
+      "upstream_tests": {
+        "python_unit_run": 18,
+        "python_unit_status": "OK",
+        "jasmine": "94 specs, 30 failures"
+      }
+    }
+  }
+}

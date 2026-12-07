@@ -1,0 +1,16 @@
+{
+  "upstream": "https://github.com/sphinx-doc/sphinx",
+  "issue": "https://github.com/sphinx-doc/sphinx/issues/13484",
+  "revision": "83b12d758bb27b8eb1f56fcf7f3d5258259f0d3e",
+  "pythonpath": "/work",
+  "grader_sha256": "73d276c5880c33b8175e1ed729bc824a887843d4d77c0890b4d1a20b60e9af00",
+  "acceptance": "在公开版和 devmode 版的最终 HTML 中，显式锚点和跨文件引用都必须落在 Section 2，各自正确保留或移除条件章节。上游相关测试通过。",
+  "max_model_requests_per_run": 40,
+  "tree": "8e604a749c7746d7f019fdfac600cba3dd024153",
+  "issue_sha256": "92a21b902e125a9f80eaadd70758accdb0d6f82ec0672dad19a5362a031b8821",
+  "prompt_sha256": "438eb0ec6e20579efca31e16481ca722538979581045daf3967625795963a861",
+  "public_files": {
+    "issue.md": "92a21b902e125a9f80eaadd70758accdb0d6f82ec0672dad19a5362a031b8821",
+    "reproduce.py": "20654775f2dab8f82c2cb950fc4608c854b10b5c4e8f0715de5779ee3d53d238"
+  }
+}

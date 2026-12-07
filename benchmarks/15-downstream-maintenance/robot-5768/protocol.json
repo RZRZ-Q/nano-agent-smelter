@@ -1,0 +1,23 @@
+{
+  "upstream": "https://github.com/robotframework/robotframework",
+  "issue": "https://github.com/robotframework/robotframework/issues/5768",
+  "revision": "36f85f7ea3c5ba57fb201c181dc6a1e9635a38f7",
+  "archive_sha256": "8859ce5b5a8a69e6e321c97a149bac5036ccc217d8a57d5c67b86aaa3dad55d1",
+  "prompt_sha256": "7e10ee032450524caac18f1ae3b664a064db43de44ee4d9e09375923fce4a4ee",
+  "grader_sha256": "a68eb3c17f08f72e98514d4303a3ed60e1387259379cf8ec81deec25bbceed24",
+  "public_example_sha256": "90b3dbdca92b09d5bfe75cce963e21dd3b2f0b980555817cf8a459c0d5595e93",
+  "pythonpath": "/work/src",
+  "acceptance": "离线生成真实 report.html，Chromium 拖动 Name 列边界后数据单元格变宽，拖动保持行顺序，原有排序与隐藏、显示列仍可用。检查随补丁交付的回归覆盖。",
+  "baseline": {
+    "data_width_before": 226.546875,
+    "data_width_after": 226.546875,
+    "drag_resizes_cells": false,
+    "drag_preserves_order": true,
+    "sorting_works": true,
+    "hide_control_works": true
+  },
+  "primary_arm": "Smelter 默认 CLI",
+  "paired": true,
+  "paired_selection": "第一个在冻结上游版本验证、由维护者排进下次发布的 Robot Framework 报告界面工单，先选定再运行模型。",
+  "max_model_requests_per_run": 40
+}

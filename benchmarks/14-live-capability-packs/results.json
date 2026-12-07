@@ -1,0 +1,145 @@
+{
+  "model_requests": 44,
+  "usage": {
+    "super": {
+      "requests": 10,
+      "roles": {
+        "lead": 6,
+        "subagent": 4
+      },
+      "input": 31269,
+      "cache_read": 22528,
+      "output": 4905
+    },
+    "browser": {
+      "requests": 7,
+      "roles": {
+        "lead": 7
+      },
+      "input": 18964,
+      "cache_read": 6144,
+      "output": 1183
+    },
+    "personal": {
+      "requests": 2,
+      "roles": {
+        "lead": 2
+      },
+      "input": 2797,
+      "cache_read": 2176,
+      "output": 246
+    },
+    "judge": {
+      "requests": 14,
+      "roles": {
+        "lead": 5,
+        "judge": 9
+      },
+      "input": 14979,
+      "cache_read": 9856,
+      "output": 1666
+    },
+    "evolution": {
+      "requests": 11,
+      "roles": {
+        "evolution": 11
+      },
+      "input": 5200,
+      "cache_read": 1024,
+      "output": 9617
+    }
+  },
+  "super_agent": {
+    "passed": true,
+    "child_overlap_ms": 4964,
+    "upstream_overlap_ms": 4098,
+    "totals_correct": true,
+    "speculative_read_reused": true
+  },
+  "http_mcp": {
+    "passed": true,
+    "successful_initializations": 2,
+    "catalog_fetches": 2,
+    "post_restart_attempts": 2,
+    "in_flight_error": "terminated"
+  },
+  "browser": {
+    "passed": true,
+    "actual_clicks": 2,
+    "fields_correct": {
+      "title": true,
+      "price": true,
+      "stock": true,
+      "url": true
+    }
+  },
+  "personal": {
+    "passed": true,
+    "pending_before_restart": true,
+    "writes": 1,
+    "final_receipts": 1,
+    "new_model_requests_on_redelivery": 0
+  },
+  "sandbox": {
+    "passed": true,
+    "elapsed_before_cancel_ms": 20482,
+    "cleanup_ms": 1292,
+    "completed_workloads": [
+      20,
+      25
+    ],
+    "cancelled_commands": 2
+  },
+  "judge_router": {
+    "passed": true,
+    "cases": 8,
+    "blind_correct": 8,
+    "final_correct": 8,
+    "semantic_route_correct": true
+  },
+  "evolution": {
+    "pipeline_completed": true,
+    "improved_heldout_delivery": false,
+    "selection": "accepted",
+    "scores": {
+      "development": {
+        "baseline": {
+          "files": 2,
+          "total_files": 2,
+          "fields": 8,
+          "total_fields": 8
+        },
+        "candidate": {
+          "files": 2,
+          "total_files": 2,
+          "fields": 8,
+          "total_fields": 8
+        }
+      },
+      "external_holdout": {
+        "baseline": {
+          "files": 3,
+          "total_files": 3,
+          "fields": 12,
+          "total_fields": 12
+        },
+        "candidate": {
+          "files": 2,
+          "total_files": 3,
+          "fields": 11,
+          "total_fields": 12
+        }
+      }
+    },
+    "differences": [
+      {
+        "group": "external_holdout",
+        "file": "extension-dsh.json",
+        "side": "candidate",
+        "field": "output_tokens",
+        "expected": 144,
+        "actual": 53
+      }
+    ]
+  }
+}

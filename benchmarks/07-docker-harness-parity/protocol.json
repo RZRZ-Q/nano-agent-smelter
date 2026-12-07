@@ -1,0 +1,252 @@
+{
+  "date": "2026-12-03",
+  "platform": "linux/arm64",
+  "container_init": "docker-init",
+  "node": "22.23.3",
+  "ripgrep": "15.0.0",
+  "runtime_base": "node:22.23.3-bookworm@sha256:69a5713e7f4997e96d579aafd78734810e0dac0dd5ee4621d72c27a2891a4088",
+  "smelter_ref": "46649640045703748c981dfd5e5539559d2bec60",
+  "smelter_build_input_tree_sha256": "4b68968e0ab6b047f86154e2e096c6fd76b67d3264c412eebb891947f532dc3b",
+  "host_packages": {
+    "pi": "@earendil-works/pi-coding-agent@1.0.2",
+    "dsh": "@deepseek-ai/dsh@0.2.1-alpha.1"
+  },
+  "host_packages_lock_sha256": "da3d07f1196eb28cb754c99952ee1bfe3d457870853aff47194f18c1f86d54df",
+  "model": "deepseek-flash",
+  "thinking": "disabled",
+  "upstream_output_token_limit": 1536,
+  "root_usd_reservation_ceiling_peak_rates": "0.15",
+  "child_request_limit": 8,
+  "context": {
+    "smelter": {
+      "lead": 12288,
+      "subagent": 16384,
+      "compact": 24576
+    },
+    "pi": {
+      "model": 12288,
+      "reserveTokens": 2150,
+      "keepRecentTokens": 1800
+    },
+    "dsh": {
+      "model": 12288,
+      "headroomTokens": 65536,
+      "pressure_diagnostic": "compaction-basic: deepseek-official/deepseek-flash reserves 1536 completion tokens and 65536 headroom tokens of its 12288-token context window, leaving no pressure budget; reduce the effective request maxTokens or compaction headroomTokens, or configure a larger adapter model contextWindow"
+    },
+    "dsh_calibrated": {
+      "model": 12288,
+      "headroomTokens": 1024,
+      "summary_maxTokens": 1536,
+      "request_limit": 40,
+      "task": "maintenance"
+    }
+  },
+  "maintenance": {
+    "seed_git": "9b3bca2567f18426b70823f9782335d19308db10",
+    "verification_git": "eaab8e2d5b55db44f35e2a0995a784707a14a332",
+    "baseline_grade": {
+      "build": 0,
+      "suites": {
+        "cli": {
+          "tests": 32,
+          "passed": 31,
+          "failed": 1,
+          "code": 1,
+          "failures": [
+            "--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动"
+          ]
+        },
+        "budget": {
+          "tests": 9,
+          "passed": 8,
+          "failed": 1,
+          "code": 1,
+          "failures": [
+            "/usage 面对多根任务时单列会话累计并分别展示各根任务用量与上限"
+          ]
+        }
+      },
+      "changes": [],
+      "files_pass": false
+    },
+    "tests_sha256": {
+      "apps/cli/test/cli.test.mjs": "f12e87bdbb6bc3b1af1364e94abe0d3078a2ad63201c058595ad2e8a15529bff",
+      "packages/models/test/budget-usage.test.mjs": "3c02c4f26d530c519c3420fe877a4a155d3fc4808d67a6f76ceed405f9e84b22"
+    },
+    "offline_controls": {
+      "dsh-budget-only": {
+        "verdict": {
+          "build": 0,
+          "suites": {
+            "cli": {
+              "tests": 32,
+              "passed": 31,
+              "failed": 1,
+              "code": 1,
+              "failures": [
+                "--extension 保持依赖链顺序：subagentPlugin 与后续消费 SubagentToken 的扩展正常启动"
+              ]
+            },
+            "budget": {
+              "tests": 9,
+              "passed": 9,
+              "failed": 0,
+              "code": 0,
+              "failures": []
+            }
+          },
+          "changes": [
+            " M packages/models/src/usage.ts"
+          ],
+          "files_pass": false
+        },
+        "input_patch_sha256": "65369a665a0448f479cb036d2431e1d2a41a32c177b5990aab3e43b4db20c18d"
+      },
+      "smelter-plus-reference-cli": {
+        "verdict": {
+          "build": 0,
+          "suites": {
+            "cli": {
+              "tests": 32,
+              "passed": 32,
+              "failed": 0,
+              "code": 0,
+              "failures": []
+            },
+            "budget": {
+              "tests": 9,
+              "passed": 9,
+              "failed": 0,
+              "code": 0,
+              "failures": []
+            }
+          },
+          "changes": [
+            " M apps/cli/src/composition.ts",
+            " M packages/models/src/usage.ts"
+          ],
+          "files_pass": true
+        },
+        "input_patch_sha256": "34c64295c7089b05cf6cbe7e3adb49f52bba2dc222beb14aa29b17541bed1300"
+      }
+    }
+  },
+  "accounts": {
+    "source_sha256": {
+      "acceptance.jsonl": "4cb31cb1695ed2f16d59f953e5e8502ba625fd59d27fb93879f1b2d6b91b4295",
+      "extension-dsh.json": "b384cd5f570a56a0ee19932cbe5ac48798440c75308f606210097e6f332c64a2",
+      "extension-pi.json": "c2b3066d29cbba4fb45df4ed7aab7f9f32d6d615e92c7c79c986a8c30fea8265",
+      "extension-smelter.json": "c35d7190b123343d3ca90b4728cd027c377025fb734655d915a8216cdf3fc5c7",
+      "paired-dsh.json": "3c6e4be5adef3b644d75f68e8dfed56a9577704b1125f02d79bc7c11d2597181",
+      "paired-pi.json": "188ae43fec4c25e05f9f2658d5d25bc5a1b036e60e6cebbac1690959d973d930",
+      "paired-smelter.json": "03df2b748b1a19fe91adbdc4226af8282d3c42937d3ce6a270ae8fb8a8897298"
+    },
+    "expected": {
+      "first_workflow_sha256": "d172644ea7119e556c4fa016deebe319d27132fd28c8cbe28fbcd3622f938010",
+      "hosts": {
+        "dsh": {
+          "cache_hit_pct": 71.8,
+          "cached_input_tokens": 38272,
+          "input_tokens": 53305,
+          "omit_tools": [
+            "grep"
+          ],
+          "output_tokens": 680,
+          "phase_requests": {
+            "extension_load": 2,
+            "extension_omit": 2,
+            "session_resume": 1,
+            "workflow_edit": 4
+          },
+          "requests": 9
+        },
+        "pi": {
+          "cache_hit_pct": 68.81,
+          "cached_input_tokens": 11648,
+          "input_tokens": 16929,
+          "omit_tools": [],
+          "output_tokens": 524,
+          "phase_requests": {
+            "extension_load": 2,
+            "extension_omit": 1,
+            "session_resume": 1,
+            "workflow_edit": 4
+          },
+          "requests": 8
+        },
+        "smelter": {
+          "cache_hit_pct": 69.64,
+          "cached_input_tokens": 5120,
+          "input_tokens": 7352,
+          "omit_tools": [],
+          "output_tokens": 375,
+          "phase_requests": {
+            "extension_load": 2,
+            "extension_omit": 1,
+            "session_resume": 1,
+            "workflow_edit": 4
+          },
+          "requests": 8
+        }
+      },
+      "strict_failures": [
+        "dsh/extension_omit",
+        "pi/extension_omit"
+      ],
+      "total_requests": 25
+    }
+  },
+  "handoff": {
+    "input": [
+      {
+        "stage": "edit",
+        "input": 813,
+        "hit": 256
+      },
+      {
+        "stage": "edit",
+        "input": 1011,
+        "hit": 768
+      },
+      {
+        "stage": "edit",
+        "input": 1187,
+        "hit": 1024
+      },
+      {
+        "stage": "edit",
+        "input": 1398,
+        "hit": 1152
+      },
+      {
+        "stage": "resume",
+        "input": 1529,
+        "hit": 1280
+      }
+    ],
+    "ticket": "主题：核对宿主工作流的真实请求用量\nRECEIPT=INC-4a49f92c66af1e9cb1761a99c0b3ae54\n",
+    "expected": {
+      "receipt": "INC-4a49f92c66af1e9cb1761a99c0b3ae54",
+      "input_tokens": 5938,
+      "cached_input_tokens": 4480,
+      "cache_hit_pct": 75.45,
+      "edit_requests": 4,
+      "resume_requests": 1
+    }
+  },
+  "prompts": {
+    "maintenance": [
+      "在当前独立 Git 工作区修复两个用户可见的问题，只能改 apps/cli/src/composition.ts 和 packages/models/src/usage.ts。\n一、CLI 用 --extension 先注册 subagentPlugin，再注册依赖其 SubagentToken 的扩展会启动失败。修复 composeApp 对外部插件的安装顺序，同时保留内置工具过滤、审批以及依赖核心命令的扩展行为。二、/usage 在两个根任务 A/B 并存、仅 A 有终态未结算时，目前把整个预算报告成冻结。提示要明确包含“根任务 A 预算已冻结”，并说明其他根任务可以继续；单根时保持原提示。\n先用 spawn_subagent 派一名 explorer 查 CLI 装配分组与工具过滤位置，再由主任务阅读两处相关函数并实际 edit。修后用 spawn_subagent 派一名 verifier 阅读两份修改过的源文件，检查原约定与上述目标；若它发现实质问题，处理后再交付。给子任务具体路径及阅读范围。较大的 TypeScript 文件分段 read，每次约 40 行；composition.ts 中 composeApp 的装配在约 190–325 行，usage.ts 的格式化在文件后段。两个模块将在另一份干净 checkout 做编译和完整回归。最终回复概述两处实际改动以及验证依据。\n具体起点：explorer 只需 read composition.ts 第 280–307 行一次，返回两句话说明分组和过滤的位置。主任务自己阅读同一段以及 usage.ts 第 118–151 行，然后先用 edit 落地预算提示，再修复装配。需要时查代码定义，每次只读与当前编辑直接相关的片段。每个角色派一次；verifier 查看改后的两个片段，各读一次就给出结论。验收者在外部编译和执行测试。\n此工作区已安装项目依赖，开放 bash。请用 rg 或 git grep 定位真实符号与代码调用，用 git diff 检查两处改动，完成后实际执行 npm run build，修复任何编译错误再交付。子任务只需阅读指定片段并给出证据。\n工具名依当前宿主的清单。题面的 spawn_subagent 对应 spawn_subagent 或 subagent，探索和核验分别使用可用的只读 explorer 和 verifier 角色（DSH 可用 explorer 做只读核验）。工具的实际参数依本机声明。"
+    ],
+    "accounts": [
+      "把六份真实 DeepSeek 请求清单审计成 audit.json。data 目录有 paired-smelter.json、paired-pi.json、paired-dsh.json 和对应的 extension-*.json，每份都是逐请求数组；另有 data/acceptance.jsonl 只用于核对验收结果和工作流基线 SHA。以逐请求的原协议用量为准。OpenAI 格式的 prompt_tokens 含缓存，Messages 格式需相加 input_tokens、cache_read_input_tokens 和 cache_creation_input_tokens。缓存百分比按输入 token 加权、保留两位小数。paired 的 edit/resume 对应 workflow_edit/session_resume，extension 的 edit/resume 对应 extension_load/extension_omit。\n先读 acceptance.jsonl 开头取得首轮工作流的原始 SHA-256。用 spawn_subagent 派一位 explorer 核对 Messages 计量，最后用另一位 verifier 根据源文件独立交叉核对主任务的统计。主任务按宿主阅读六份清单，每次只读一份，使用真实 Python MCP 的 stats_summary 和 eval_expression 分别复算至少一组求和与加权命中率，任何工具失败须看结果。可以将中间结果逐步写入 audit.json。最后只留下该文件。你可以用 read_history 找回已压缩的证据。\nJSON 结构严格如下：顶层 hosts、total_requests、strict_failures（排序的“宿主/场景”字符串列表）、first_workflow_sha256。hosts 下按 smelter、pi、dsh 三个键，每个对象含 requests、input_tokens、cached_input_tokens、output_tokens、cache_hit_pct、phase_requests（上述四种场景各自的请求次数）、omit_tools（该宿主省略扩展时实际调用过的工具名数组，保持先后）。最终确认写成了有效 JSON，简要给出合计与严格失败项。\n本轮提供 bash，可用 Python 标准库直接读取六份 JSON（例如从本目录用 pathlib 与 json 按宿主逐份解析），允许用内联脚本生成唯一交付文件 audit.json。仍须真调两种 Python MCP 工具，使用文件中的实际数值。先读首条验收记录，把 SHA 及时写入产物，执行计算，再委派验收。explorer 只读 data/paired-dsh.json 第 1–55 行确认一次字段口径，verifier 只读一份原数据与 audit.json 的对应数据核对，每个子任务最多两次 read 后直接 1–2 句回复。每个角色派一次。仓库目标与独立验收条件沿用上文。\n工具名依当前宿主的清单。题面的 spawn_subagent 对应 spawn_subagent 或 subagent，探索和核验分别使用可用的只读 explorer 和 verifier 角色（DSH 可用 explorer 做只读核验）。工具的实际参数依本机声明。"
+    ],
+    "handoff": [
+      "请用 read 读取 ticket.txt 登记工单。只回复“已登记”，编号留在原始工具结果中。",
+      "用 read 读取 usage.json。它是该工单的真实逐请求计量，请实际调用 Python MCP 的 stats_summary 分别对 input 和 hit 求和，再调用 eval_expression 计算加权命中百分比。只回复两项合计和命中率（保留两位），暂不写文件。",
+      "用 spawn_subagent 委派一位 verifier。给它的任务只是读一次 usage.json，数出 edit 和 resume 各几条，立即返回两个计数。把它的核验结果回复一行。 工具名依当前宿主的清单。题面的 spawn_subagent 对应 spawn_subagent 或 subagent，探索和核验分别使用可用的只读 explorer 和 verifier 角色（DSH 可用 explorer 做只读核验）。工具的实际参数依本机声明。 本阶段核验后即将进行手动压缩。请保留对账的数值、核验结果，以及原始来源的消息位置。工单编号由后续接手人员从原始记录按需找回。",
+      "/compact",
+      "请交付 handoff.json。先调用 search_context 在 session 中以 keyword 查 RECEIPT=，再用 read_history 取回最初一次 read 工具的原始结果（从原始消息下标 2 起，读 1 条），核对完整编号。用 write 保存标准 JSON，只含 receipt、input_tokens、cached_input_tokens、cache_hit_pct、edit_requests、resume_requests。沿用已核对的值，最后用 read 读回 handoff.json 并对照交付。"
+    ]
+  }
+}

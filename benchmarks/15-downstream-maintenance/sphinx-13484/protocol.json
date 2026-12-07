@@ -1,0 +1,36 @@
+{
+  "upstream": "https://github.com/sphinx-doc/sphinx",
+  "issue": "https://github.com/sphinx-doc/sphinx/issues/13484",
+  "revision": "83b12d758bb27b8eb1f56fcf7f3d5258259f0d3e",
+  "archive_sha256": "63e3893072cba3eded807183eb238166b9dc14e6ccac9bc8ca1e27ecb530e34c",
+  "prompt_sha256": "760e5d61e025a843c80b8cb4e3a419fcb3b22035921fbe842860f4fe7af0015f",
+  "grader_sha256": "73d276c5880c33b8175e1ed729bc824a887843d4d77c0890b4d1a20b60e9af00",
+  "pythonpath": "/work",
+  "acceptance": "在公开版和 devmode 版的最终 HTML 中，显式锚点和跨文件引用都必须落在 Section 2，各自正确保留或移除条件章节。上游相关测试通过。",
+  "baseline": {
+    "public": {
+      "anchor_owners": [],
+      "reader_links": [
+        "index.html#an-anchor"
+      ],
+      "target_in_following_section": false,
+      "reader_reaches_following_section": false,
+      "conditional_section_correct": true
+    },
+    "devmode": {
+      "anchor_owners": [
+        "hidden-section"
+      ],
+      "reader_links": [
+        "index.html#an-anchor"
+      ],
+      "target_in_following_section": false,
+      "reader_reaches_following_section": false,
+      "conditional_section_correct": true
+    }
+  },
+  "primary_arm": "Smelter 默认 CLI",
+  "paired": true,
+  "paired_selection": "第一个在冻结上游版本复现的 Sphinx 工单，先选定再运行模型。",
+  "max_model_requests_per_run": 40
+}

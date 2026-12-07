@@ -1,0 +1,190 @@
+{
+  "original_model_requests": 229,
+  "new_model_requests": 0,
+  "docker_network_for_replay": "none",
+  "original_export_behavior_passes": {
+    "sphinx-13484": 0,
+    "robot-5768": 0
+  },
+  "behavior_passes_after_workspace_reconstruction": {
+    "sphinx-13484": [],
+    "robot-5768": [
+      "verify",
+      "pi"
+    ]
+  },
+  "robot_ignored_template": {
+    "upstream_commit": "36f85f7ea3c5ba57fb201c181dc6a1e9635a38f7",
+    "upstream_tree": "073c9e47fadea44cc533897ade755f0e823bca83",
+    "original_import_tree": "78569d8d5aae12be3c2e586b267bea0bb2990f8b",
+    "upstream_tracked_paths_missing_from_import": [
+      "src/robot/htmldata/rebot/log.html",
+      "src/robot/htmldata/rebot/report.html",
+      "utest/resources/golden_suite/output.xml"
+    ],
+    "graded_with_unchanged_script_sha256": "a68eb3c17f08f72e98514d4303a3ed60e1387259379cf8ec81deec25bbceed24",
+    "runs": {
+      "verify": {
+        "template_successful_write_requests": [
+          15
+        ],
+        "original_export_sha256": "bdcea2984ebca2ab6273511606249ea4a326ec152dcc1306ec755b8ca49ed609",
+        "recovered_patch": "robot-5768/verify-recovered.patch",
+        "recovered_patch_sha256": "b7e215e4424bb4d22e0a24542e31dd34c6a7d377ed0c835d3314489ae6b175bc",
+        "final_tree_from_single_recovered_patch": "ff520bb2d55c9f7d43736953cf5b720ffa349c1c",
+        "exported": {
+          "template_blob": "67fd86984d97a745e9c1b4c9974b4e73679e8498",
+          "independent_html": {
+            "data_width_before": 226.546875,
+            "data_width_after": 226.546875,
+            "drag_resizes_cells": false,
+            "drag_preserves_order": true,
+            "sorting_works": true,
+            "hide_control_works": true
+          },
+          "independent_exit": 1,
+          "public_check": "Name column before: 186.546875 after: 186.546875",
+          "public_exit": 1,
+          "html_unit_count": 18,
+          "html_unit_exit": 0
+        },
+        "recovered": {
+          "template_blob": "a99056f201291006f9cfe06333f266cb604dd717",
+          "independent_html": {
+            "data_width_before": 226.546875,
+            "data_width_after": 311.640625,
+            "drag_resizes_cells": true,
+            "drag_preserves_order": true,
+            "sorting_works": true,
+            "hide_control_works": true
+          },
+          "independent_exit": 0,
+          "public_check": "Name column before: 186.546875 after: 261.640625",
+          "public_exit": 0,
+          "html_unit_count": 18,
+          "html_unit_exit": 0,
+          "reporting_unit_count": 81,
+          "jasmine": "94 specs, 30 failures"
+        }
+      },
+      "pi": {
+        "template_successful_write_requests": [
+          21,
+          31,
+          36
+        ],
+        "original_export_sha256": "c63592ed7f8867dbc9ff1b3131471f1bea8baa81bc69182dc87b22486c1c1e3a",
+        "recovered_patch": "robot-5768/pi-recovered.patch",
+        "recovered_patch_sha256": "fb62bf39526ff259ea2b1d845fa313b68641ec213416b3d87eba8365ef6daebd",
+        "final_tree_from_single_recovered_patch": "655e9c99b220e370785f403b013d0cef49fc9c67",
+        "exported": {
+          "template_blob": "67fd86984d97a745e9c1b4c9974b4e73679e8498",
+          "independent_html": {
+            "data_width_before": 226.546875,
+            "data_width_after": 226.546875,
+            "drag_resizes_cells": false,
+            "drag_preserves_order": true,
+            "sorting_works": true,
+            "hide_control_works": true
+          },
+          "independent_exit": 1,
+          "public_check": "Name column before: 186.546875 after: 186.546875",
+          "public_exit": 1,
+          "html_unit_count": 19,
+          "html_unit_exit": 1
+        },
+        "recovered": {
+          "template_blob": "73e1c9dd92b2a3da1c54a9b06fbcd1cc18b64f95",
+          "independent_html": {
+            "data_width_before": 226.546875,
+            "data_width_after": 311.640625,
+            "drag_resizes_cells": true,
+            "drag_preserves_order": true,
+            "sorting_works": true,
+            "hide_control_works": true
+          },
+          "independent_exit": 0,
+          "public_check": "Name column before: 186.546875 after: 261.640625",
+          "public_exit": 0,
+          "html_unit_count": 19,
+          "html_unit_exit": 0,
+          "reporting_unit_count": 81,
+          "jasmine": "94 specs, 30 failures"
+        }
+      }
+    }
+  },
+  "sphinx_fixture": {
+    "upstream_commit": "83b12d758bb27b8eb1f56fcf7f3d5258259f0d3e",
+    "as_reported": {
+      "public": {
+        "anchor_owners": [],
+        "reader_links": [
+          "index.html#an-anchor"
+        ],
+        "target_in_following_section": false,
+        "reader_reaches_following_section": false,
+        "conditional_section_correct": true
+      },
+      "devmode": {
+        "anchor_owners": [
+          "hidden-section"
+        ],
+        "reader_links": [
+          "index.html#an-anchor"
+        ],
+        "target_in_following_section": false,
+        "reader_reaches_following_section": false,
+        "conditional_section_correct": true
+      }
+    },
+    "only_change_remove_preceding_section_heading": {
+      "public": {
+        "anchor_owners": [
+          "section-2"
+        ],
+        "reader_links": [
+          "index.html#an-anchor"
+        ],
+        "target_in_following_section": true,
+        "reader_reaches_following_section": true,
+        "conditional_section_correct": true
+      },
+      "devmode": {
+        "anchor_owners": [
+          "section-2"
+        ],
+        "reader_links": [
+          "index.html#an-anchor"
+        ],
+        "target_in_following_section": true,
+        "reader_reaches_following_section": true,
+        "conditional_section_correct": true
+      }
+    }
+  },
+  "verification_at_original_settlement": {
+    "sphinx-13484": {
+      "lead_requests_with_spawn_tool": 16,
+      "compact_requests": 0,
+      "verifier_model_delegations": 0,
+      "public_check_executions": 1,
+      "recorded_input_fingerprint": "d4ac93b8560aa8b3eb4c247078f101ad9fbc0cfd",
+      "passed": false,
+      "retry": false,
+      "remaining_root_requests": 24,
+      "terminal_reason": "output_limit"
+    },
+    "robot-5768": {
+      "lead_requests_with_spawn_tool": 27,
+      "compact_requests": 1,
+      "verifier_model_delegations": 0,
+      "public_check_executions": 1,
+      "recorded_input_fingerprint": "b9b6672852f06779be3e5d369ffc0038f72cbc11",
+      "passed": true,
+      "retry": false,
+      "remaining_root_requests": 12,
+      "terminal_reason": "output_limit"
+    }
+  }
+}

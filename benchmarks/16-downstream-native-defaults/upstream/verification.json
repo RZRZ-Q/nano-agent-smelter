@@ -1,0 +1,395 @@
+{
+  "date": "2026-12-04",
+  "timezone": "Asia/Taipei",
+  "issue_and_ref_rechecked_at": "2026-12-04T08:25:44+00:00",
+  "environment": {
+    "test_containers": "Linux arm64, docker run --rm --init --network none",
+    "upstream_python_suites": "Python 3.13.18, pytest 9.2.0, Docutils 0.23.1",
+    "robot_browser": "Chromium 156.0.8078.114, playwright-core 1.55.0, Node 22.23.3. Source scenario used Python 3.11.2; installed-wheel scenario used Python 3.13.18.",
+    "checks_mount": "Each task mounts its own benchmarks/15-downstream-maintenance/<task> at /checks.",
+    "robot_acceptance": "non-root user, upstream --exclude no-ci on Linux",
+    "model_requests": 0
+  },
+  "sphinx": {
+    "issue": "https://github.com/sphinx-doc/sphinx/issues/13484",
+    "state": "open",
+    "assignees": [],
+    "milestone": null,
+    "default_branch": "master",
+    "upstream_commit": "456bf308c6fdf530a7f3e03098462470381bca93",
+    "upstream_tree": "c9cff4fe35d088723c5a43ba4fe38ff79ca85ff0",
+    "branch": "codex/only-following-target",
+    "candidate_commit": "0b20696d7ddea873e31315212d1de27181f636f2",
+    "candidate_tree": "dcd25b8bbb8cc861c0dbaf310646cfc04732cc43",
+    "replayed_patch_tree": "dcd25b8bbb8cc861c0dbaf310646cfc04732cc43",
+    "selected_model_patch": "../sphinx-13484/verify.patch",
+    "selected_model_patch_sha256": "a23aff75214d04dc04557aa74f76fc2c5314b5a2c5391a01acdd6b4de265f5e0",
+    "final_patch": "sphinx-13484.patch",
+    "final_patch_sha256": "2521433313d4bef7c9c84fa2b6e16cbd6bdec63b89550f2bdaa9b47fbf5edbac",
+    "related_issue": "https://github.com/sphinx-doc/sphinx/issues/13861",
+    "related_pr": "https://github.com/sphinx-doc/sphinx/pull/14723",
+    "related_pr_merged": false,
+    "contribution_policy": "https://github.com/sphinx-doc/sphinx/blob/456bf308c6fdf530a7f3e03098462470381bca93/doc/internals/ai-policy.rst",
+    "original_reproducer_exit": {
+      "baseline": 1,
+      "original": 0,
+      "final": 0
+    },
+    "html": {
+      "baseline": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "final": {
+        "public": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        }
+      }
+    },
+    "additional_anchor_scenarios": {
+      "original": {
+        "public": {
+          "simple": {
+            "after-a": "section-2"
+          },
+          "aliases": {
+            "after-b": "section-2"
+          },
+          "before_after": {
+            "after-a": "section-2"
+          },
+          "two_blocks": {},
+          "include": {},
+          "external": {
+            "after-a": "section-2"
+          }
+        },
+        "devmode": {
+          "simple": {
+            "after-a": "section-2"
+          },
+          "aliases": {
+            "after-a": "hidden-section",
+            "after-b": "section-2"
+          },
+          "before_after": {
+            "before": "hidden-section",
+            "after-a": "section-2"
+          },
+          "two_blocks": {
+            "after-a": "another-hidden"
+          },
+          "include": {
+            "after-a": "hidden-section"
+          },
+          "external": {
+            "after-a": "section-2"
+          }
+        }
+      },
+      "final": {
+        "public": {
+          "simple": {
+            "after-a": "section-2"
+          },
+          "aliases": {
+            "after-b": "section-2",
+            "after-a": "section-2"
+          },
+          "before_after": {
+            "after-a": "section-2"
+          },
+          "two_blocks": {
+            "after-a": "section-2"
+          },
+          "include": {
+            "after-a": "section-2"
+          },
+          "external": {
+            "after-a": "section-2"
+          }
+        },
+        "devmode": {
+          "simple": {
+            "after-a": "section-2"
+          },
+          "aliases": {
+            "after-b": "section-2",
+            "after-a": "section-2"
+          },
+          "before_after": {
+            "before": "hidden-section",
+            "after-a": "section-2"
+          },
+          "two_blocks": {
+            "after-a": "section-2"
+          },
+          "include": {
+            "after-a": "section-2"
+          },
+          "external": {
+            "after-a": "section-2"
+          }
+        }
+      }
+    },
+    "new_tests_only_on_master": {
+      "failed": 2,
+      "existing_passed": 21,
+      "failed_tests": [
+        "tests/test_directives/test_directive_only.py::test_explicit_target_after_only_node_without_tag",
+        "tests/test_directives/test_directive_only.py::test_explicit_target_after_only_node_with_tag"
+      ]
+    },
+    "pytest": {
+      "baseline": {
+        "passed": 2394,
+        "skipped": 35
+      },
+      "candidate": {
+        "passed": 2396,
+        "skipped": 35
+      }
+    },
+    "focused": {
+      "passed_on_docutils_0.21.2": 23,
+      "passed_on_docutils_0.23.1": 23
+    },
+    "ruff_0.17.1_changed_files": "lint and format passed",
+    "mypy_2.4.0_changed_modules": 3,
+    "commands": [
+      "python3 -m pip install --no-deps --no-build-isolation -e .",
+      "python3 -m pytest -q -n 2",
+      "python3 -m pytest -q tests/test_directives/test_directive_only.py tests/test_domains/test_domain_std.py",
+      "python3 /checks/reproduce.py",
+      "python3 /checks/check_html.py"
+    ]
+  },
+  "robot": {
+    "issue": "https://github.com/robotframework/robotframework/issues/5768",
+    "state": "open",
+    "assignees": [],
+    "milestone": "v7.6",
+    "default_branch": "master",
+    "upstream_commit": "36f85f7ea3c5ba57fb201c181dc6a1e9635a38f7",
+    "upstream_tree": "073c9e47fadea44cc533897ade755f0e823bca83",
+    "branch": "codex/report-resizable-columns",
+    "candidate_commit": "0a6f3ffd67587f831344e2a34bb3b034ed3f3250",
+    "candidate_tree": "10dcac572a1f8693b233765ccb9fc19802aa00aa",
+    "replayed_patch_tree": "10dcac572a1f8693b233765ccb9fc19802aa00aa",
+    "selected_model_patch": "../robot-5768/smelter.patch",
+    "selected_model_patch_sha256": "ad24504209446bbb3583108cff612719c1434780d071a13d4efc92a8a55a3385",
+    "final_patch": "robot-5768.patch",
+    "final_patch_sha256": "09aad2fb52abfd1ca91f22052d75a50b1b4952da63c848ef7f2dbb6d0b10b6ed",
+    "related_pr_merged": "https://github.com/robotframework/robotframework/pull/5777/files",
+    "early_demo": "https://github.com/robotframework/robotframework/issues/4409#issuecomment-5427869248",
+    "maintainer_scope": "https://github.com/robotframework/robotframework/issues/5768#issuecomment-5449882026",
+    "original_reproducer_exit": {
+      "baseline": 1,
+      "original": 0,
+      "final": 0
+    },
+    "generated_report": {
+      "baseline": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "original": {
+        "data_width_before": 226.546875,
+        "data_width_after": 306.5625,
+        "drag_resizes_cells": true,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "final": {
+        "data_width_before": 226.546875,
+        "data_width_after": 306.546875,
+        "drag_resizes_cells": true,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      }
+    },
+    "hidden_column_drag": {
+      "next_visible_column": "details-col-metadata",
+      "hidden_drag_deltas": [
+        -25,
+        0,
+        25,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "hidden_drag_passed": true,
+      "restored": true
+    },
+    "report_from_installed_wheel": {
+      "data_width_before": 226.546875,
+      "data_width_after": 306.546875,
+      "drag_resizes_cells": true,
+      "drag_preserves_order": true,
+      "sorting_works": true,
+      "hide_control_works": true
+    },
+    "user_guide_generated": "RobotFrameworkUserGuide.html",
+    "jasmine": {
+      "baseline": "94 specs, 30 failures",
+      "candidate": "96 specs, 30 failures",
+      "identical_old_failing_specs_and_messages": true,
+      "old_failing_specs": 27,
+      "candidate_new_specs": [
+        {
+          "name": "Report detail columns moves the shared boundary without moving the next boundary.",
+          "passed": true,
+          "errors": []
+        },
+        {
+          "name": "Report detail columns resizes against the next visible column when a column is hidden.",
+          "passed": true,
+          "errors": []
+        }
+      ],
+      "new_specs_alone_on_master": [
+        {
+          "name": "Report detail columns moves the shared boundary without moving the next boundary.",
+          "passed": false,
+          "errors": [
+            "ReferenceError: initDetailsColumnResizing is not defined",
+            "Expected 30 to be less than 1.",
+            "Expected 30 to be less than 1.",
+            "Expected 30 to be less than 1."
+          ]
+        },
+        {
+          "name": "Report detail columns resizes against the next visible column when a column is hidden.",
+          "passed": false,
+          "errors": [
+            "ReferenceError: initDetailsColumnResizing is not defined",
+            "Expected 30 to be less than 1.",
+            "Expected 30 to be less than 1."
+          ]
+        }
+      ]
+    },
+    "python_unit": {
+      "baseline_passed": 2456,
+      "candidate_passed": 2456
+    },
+    "report_acceptance": {
+      "baseline": {
+        "tests": 172,
+        "passed": 172,
+        "failed": 0,
+        "failures": []
+      },
+      "candidate": {
+        "tests": 172,
+        "passed": 172,
+        "failed": 0,
+        "failures": []
+      }
+    },
+    "full_acceptance_no_display": {
+      "baseline": {
+        "tests": 7161,
+        "passed": 7152,
+        "failed": 9,
+        "failures": [
+          "Robot.Standard Libraries.Screenshot.Set Screenshot Directory.Set Screenshot Directory",
+          "Robot.Standard Libraries.Screenshot.Set Screenshot Directory.Set Screenshot Directory as `pathlib.Path`",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Screenshot Is Embedded in Log File",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Each Screenshot Gets Separate Index",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Basename May Be Defined",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Basename With Extension Turns Off Index Generation",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Name as `pathlib.Path`",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Screenshot Width Can Be Given",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Without Embedding"
+        ]
+      },
+      "candidate": {
+        "tests": 7161,
+        "passed": 7152,
+        "failed": 9,
+        "failures": [
+          "Robot.Standard Libraries.Screenshot.Set Screenshot Directory.Set Screenshot Directory",
+          "Robot.Standard Libraries.Screenshot.Set Screenshot Directory.Set Screenshot Directory as `pathlib.Path`",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Screenshot Is Embedded in Log File",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Each Screenshot Gets Separate Index",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Basename May Be Defined",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Basename With Extension Turns Off Index Generation",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Name as `pathlib.Path`",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Screenshot Width Can Be Given",
+          "Robot.Standard Libraries.Screenshot.Take Screenshot.Without Embedding"
+        ]
+      }
+    },
+    "screenshot_suite_xvfb_scrot": {
+      "baseline": {
+        "tests": 10,
+        "passed": 10,
+        "failed": 0,
+        "failures": []
+      },
+      "final": {
+        "tests": 10,
+        "passed": 10,
+        "failed": 0,
+        "failures": []
+      }
+    },
+    "commands": [
+      "python3 utest/run.py -q",
+      "python3 atest/run.py --interpreter python3 --exclude no-ci atest/robot",
+      "python3 atest/run.py --interpreter python3 --exclude no-ci atest/robot/cli/rebot atest/robot/rebot atest/robot/output/statistics_in_log_and_report.robot",
+      "xvfb-run -a python3 atest/run.py --interpreter python3 --exclude no-ci atest/robot/standard_libraries/screenshot",
+      "python3 /checks/reproduce.py",
+      "node /checks/check_report.cjs",
+      "doc/userguide/ug2html.py create",
+      "utest/webcontent/SpecRunner.html"
+    ]
+  }
+}

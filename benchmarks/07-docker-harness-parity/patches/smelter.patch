@@ -1,0 +1,23 @@
+diff --git a/packages/models/src/usage.ts b/packages/models/src/usage.ts
+index edc9428..b753f22 100644
+--- a/packages/models/src/usage.ts
++++ b/packages/models/src/usage.ts
+@@ -139,7 +139,17 @@ export function formatUsage(summary: UsageSummary): string {
+       const usd = limitUsd === undefined ? dollars(budget.occupiedUsd) : `${dollars(budget.occupiedUsd)}/${dollars(limitUsd)}`;
+       lines.push(`任务预算 · 已预留 ${requests} 次，占用 ${usd}，已结算 ${dollars(budget.settledUsd)}，未结算 ${dollars(budget.reservedUsd)}（${budget.unsettledTerminal} 次待确认）`);
+     }
+-    if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
++    if (rootEntries.length > 1) {
++      // 多根任务时逐根说明冻结范围，避免把单个根的待确认渲染成整体冻结。
++      const frozenRoots = rootEntries.filter(([, root]) => root.overrun || root.frozen);
++      const overrunRoots = frozenRoots.filter(([, root]) => root.overrun);
++      if (overrunRoots.length) {
++        lines.push(`${overrunRoots.map(([id]) => `根任务 ${id}`).join("、")} 预算已冻结，结算超过预留或总额度`);
++      }
++      if (frozenRoots.length && !overrunRoots.length) {
++        lines.push(`${frozenRoots.map(([id]) => `根任务 ${id}`).join("、")} 预算已冻结，仍有终态调用待确认；其他 ${rootEntries.length - frozenRoots.length} 个根任务可继续使用预算`);
++      }
++    } else if (budget.overrun) lines.push("预算已冻结，结算超过预留或总额度");
+     else if (budget.frozen) lines.push("预算已冻结，仍有终态调用待确认");
+   }
+   for (const [role, usage] of Object.entries(summary.roles)) {

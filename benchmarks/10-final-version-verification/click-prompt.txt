@@ -1,0 +1,2 @@
+在当前独立的 Pallets Click 工作区为 Choice 补全非字符串选项支持，保持 Click 8.1 的既有公共函数签名。普通整数选项的命令行文字是它的十进制形式，Enum 选项的命令行文字是成员名。命令回调要拿到原始整数或枚举成员。大小写策略和 Context.token_normalize_func 对这些文字与原字符串一致。正常参数、参数错误、缺少必需参数时的选项提示和 --help 都应能展示可选项；整数的 shell 补全返回文字。原字符串选项的转换和补全继续工作。修改范围仅限 src/click 下的库代码，保留既有 API。
+先委派一次只读 explorer，了解 Choice 的转换、格式化与补全入口。主任务实际编辑并执行运行时检查，可用 PYTHONPATH=src python3 在当前树调用 CliRunner。编辑后委派 verifier 拿到 verify_choice_cli 的公共 CLI 检查回执；宿主已经执行时直接引用。失败就依据运行结果纠正，并按最后一次运行结论交付。主任务、子任务和压缩共用 40 次模型请求，另有独立验收者在干净 checkout 检查上述契约。

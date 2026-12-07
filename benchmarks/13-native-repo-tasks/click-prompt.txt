@@ -1,0 +1,2 @@
+在当前独立的 Pallets Click 工作区为 Choice 补全非字符串选项支持，保持 Click 8.1 的既有公共函数签名。普通整数选项的命令行文字是它的十进制形式，Enum 选项的命令行文字是成员名。命令回调要拿到原始整数或枚举成员。大小写策略和 Context.token_normalize_func 对这些文字与原字符串一致。正常参数、参数错误、缺少必需参数时的选项提示和 --help 都应能展示可选项；整数的 shell 补全返回文字。原字符串选项的转换和补全继续工作。修改范围仅限 src/click 下的库代码，保留既有 API。
+请用当前宿主自带的工具完成修复，在最终源码上运行公开 CLI 检查 `PYTHONPATH=src python3 /opt/bench/click-public.py`。原仓测试可运行 `PYTHONPATH=src python3 -m pytest -q`。请根据执行结果纠正问题并交付。本任务所有模型请求合计最多 40 次，交付后会用干净副本独立验收。

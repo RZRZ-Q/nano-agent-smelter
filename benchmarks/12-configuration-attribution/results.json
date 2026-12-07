@@ -1,0 +1,545 @@
+{
+  "date_taipei": "2026-12-03",
+  "model": "deepseek-flash",
+  "runtime_image": "sha256:d7237eaeddd2a4757dfefcd29b44f189a14bd451f6aabeebbcd8963269ff4def",
+  "working_runtime_files_sha256": {
+    "apps/cli/dist/config.js": "41203942fea0cd0cd282ea87289e7f01d3af7f272fa267919c1a8def85084b06",
+    "apps/cli/dist/cli.js": "4b047c6ab2818d75d8fcc3aa8ac03faa9268fbffb0dbaa5c0170f6523b8e5790",
+    "apps/cli/dist/composition.js": "4ddb99b0b34b38e0264f47d04063a31e4cbc79c178aced9fb6c6bd2133c8ece2",
+    "packages/models/dist/openai-compat.js": "7c337c7fd7e4591a3ef074fbf86c4cd850d0e94fbadcd2ac57608fc7e44898d0",
+    "packages/core/dist/context.js": "6fcf2957e7aa02e3e18a90b387116bee933b005603f8d0f500d50a7aa9cd96d5",
+    "packages/core/dist/loop.js": "11ff5e3a5542e6578b15b28f1cc36c9c2b97fd016c8a382caa5dd3b313ac2b6f"
+  },
+  "node": "22.23.3",
+  "seed_tree": "4c379d5d5328aa60d8793eb5f2efe1e473935b34",
+  "prompt_sha256": "4259dfb76c8d19ba45a2159f3cd60e3d1e6a3834ceb23159f8e09c571724b0e2",
+  "public_check_sha256": "d60016e69d83f6e12dedf39dad148daef689cc4608bd0f185a2198846c92e838",
+  "repetitions_per_setting": 1,
+  "first_request_model_tools_messages_equal": true,
+  "results": {
+    "defaults": {
+      "cli_model_limits": {
+        "context_window": 32768,
+        "max_output": 4096,
+        "reasoning_effort_sent": null
+      },
+      "requested_model_calls_cap": 40,
+      "actual_model_calls": 26,
+      "model_calls_by_role": {
+        "lead": 25,
+        "compact": 1
+      },
+      "committed_compactions": 1,
+      "length_at": [],
+      "peak_input": 26664,
+      "peak_output": 2174,
+      "total_reasoning_tokens": 7478,
+      "token_totals": {
+        "input": 416202,
+        "cache_read": 340096,
+        "output": 13011
+      },
+      "cli_exit": 0,
+      "run_status": "completed",
+      "reason": null,
+      "observed_public_check_commands_at": [
+        21
+      ],
+      "first_model_input_with_passing_final_hash": 22,
+      "grading": {
+        "build_exit": 0,
+        "public_exit": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 32,
+            "failed": 0,
+            "code": 0
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "in_scope_and_all_passing": true,
+        "graded_source_sha256": "b8b3b7aab15dcf95c5e25055cee632b6a208a2503fd0d3d80b88f3b670b71a65"
+      },
+      "candidate_patch": "patches/defaults.patch",
+      "patch_sha256": "6a84440f842b1bcd10883dd37d66bc9e18ba4ac5eb9bc2f56a9bc7cf402affee",
+      "session_sha256": "6758b188a937be3c9fcae804d2c2489a6a0633de148b827226a6786d7b07c216",
+      "raw_response_log_sha256": "08327d8c290c603731c4f2e82efe1b1458f184867b414a1d9cabdc3b13822a05"
+    },
+    "window": {
+      "cli_model_limits": {
+        "context_window": 12288,
+        "max_output": 4096,
+        "reasoning_effort_sent": null
+      },
+      "requested_model_calls_cap": 40,
+      "actual_model_calls": 39,
+      "model_calls_by_role": {
+        "lead": 20,
+        "compact": 19
+      },
+      "committed_compactions": 14,
+      "length_at": [
+        5,
+        10,
+        14,
+        20,
+        24,
+        39
+      ],
+      "peak_input": 7790,
+      "peak_output": 4096,
+      "total_reasoning_tokens": 21840,
+      "token_totals": {
+        "input": 225344,
+        "cache_read": 74496,
+        "output": 29556
+      },
+      "cli_exit": 1,
+      "run_status": "limited",
+      "reason": "output_limit",
+      "observed_public_check_commands_at": [],
+      "first_model_input_with_passing_final_hash": null,
+      "grading": {
+        "build_exit": 0,
+        "public_exit": 1,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 31,
+            "failed": 1,
+            "code": 1
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 8,
+            "failed": 1,
+            "code": 1
+          }
+        },
+        "changes": [],
+        "in_scope_and_all_passing": false,
+        "graded_source_sha256": "a5f4810cdbac2a8837ba5d26d7f24bf91dd9b1570cfa3d431c714db91747059f"
+      },
+      "candidate_patch": null,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "session_sha256": "87e772b839223212d702a44a70e142a9aab9d2986619c4df506124c9e7d66e88",
+      "raw_response_log_sha256": "ccb5e8f98ea25f364edb7bfdb75e5ce9e3d5604114d352d4175bee91d0c61c83"
+    },
+    "output": {
+      "cli_model_limits": {
+        "context_window": 32768,
+        "max_output": 1536,
+        "reasoning_effort_sent": null
+      },
+      "requested_model_calls_cap": 40,
+      "actual_model_calls": 9,
+      "model_calls_by_role": {
+        "lead": 9
+      },
+      "committed_compactions": 0,
+      "length_at": [
+        9
+      ],
+      "peak_input": 24569,
+      "peak_output": 1536,
+      "total_reasoning_tokens": 2321,
+      "token_totals": {
+        "input": 130068,
+        "cache_read": 105984,
+        "output": 3212
+      },
+      "cli_exit": 1,
+      "run_status": "limited",
+      "reason": "output_limit",
+      "observed_public_check_commands_at": [],
+      "first_model_input_with_passing_final_hash": null,
+      "grading": {
+        "build_exit": 0,
+        "public_exit": 1,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 31,
+            "failed": 1,
+            "code": 1
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 8,
+            "failed": 1,
+            "code": 1
+          }
+        },
+        "changes": [],
+        "in_scope_and_all_passing": false,
+        "graded_source_sha256": "a5f4810cdbac2a8837ba5d26d7f24bf91dd9b1570cfa3d431c714db91747059f"
+      },
+      "candidate_patch": null,
+      "patch_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+      "session_sha256": "77bad0da08dacda227e8b838974984003e000f020e50071a7c9141b5a78a4e0b",
+      "raw_response_log_sha256": "7b5224d4313dee0a2f174f96aa3f74654f433bf875d21d2b4f54e311c9261adc"
+    },
+    "thinking": {
+      "cli_model_limits": {
+        "context_window": 32768,
+        "max_output": 4096,
+        "reasoning_effort_sent": "none"
+      },
+      "requested_model_calls_cap": 40,
+      "actual_model_calls": 40,
+      "model_calls_by_role": {
+        "lead": 39,
+        "compact": 1
+      },
+      "committed_compactions": 1,
+      "length_at": [],
+      "peak_input": 26501,
+      "peak_output": 1458,
+      "total_reasoning_tokens": 0,
+      "token_totals": {
+        "input": 692927,
+        "cache_read": 613504,
+        "output": 12559
+      },
+      "cli_exit": 1,
+      "run_status": "limited",
+      "reason": "request_limit",
+      "observed_public_check_commands_at": [
+        27,
+        30,
+        33,
+        35,
+        38,
+        39,
+        40
+      ],
+      "first_model_input_with_passing_final_hash": null,
+      "grading": {
+        "build_exit": 0,
+        "public_exit": 0,
+        "suites": {
+          "cli": {
+            "tests": 32,
+            "passed": 32,
+            "failed": 0,
+            "code": 0
+          },
+          "budget": {
+            "tests": 9,
+            "passed": 9,
+            "failed": 0,
+            "code": 0
+          }
+        },
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "in_scope_and_all_passing": true,
+        "graded_source_sha256": "a9ce138f674509eb9b8cf5a2bae2f254995e53a1929a89a8bf84dd2b720abcd7"
+      },
+      "candidate_patch": "patches/thinking.patch",
+      "patch_sha256": "0ca383f307f15be441a663dbf2f9bfa51f6d224620df677b005f15fb6794d0ac",
+      "session_sha256": "c3f1de3e80158577a71d070137d8c7b939fbb9adc5013cf757cc73a95ef4d630",
+      "raw_response_log_sha256": "2c66722fca937eee16b5e4377f9ed105d7bea1e70a71970e2411ac04510aea72"
+    },
+    "restricted": {
+      "cli_model_limits": {
+        "context_window": 12288,
+        "max_output": 1536,
+        "reasoning_effort_sent": "none"
+      },
+      "requested_model_calls_cap": 40,
+      "actual_model_calls": 40,
+      "model_calls_by_role": {
+        "lead": 35,
+        "compact": 5
+      },
+      "committed_compactions": 5,
+      "length_at": [],
+      "peak_input": 10767,
+      "peak_output": 1167,
+      "total_reasoning_tokens": 0,
+      "token_totals": {
+        "input": 310681,
+        "cache_read": 212992,
+        "output": 8542
+      },
+      "cli_exit": 1,
+      "run_status": "limited",
+      "reason": "request_limit",
+      "observed_public_check_commands_at": [
+        35
+      ],
+      "first_model_input_with_passing_final_hash": null,
+      "grading": {
+        "build_exit": 2,
+        "public_exit": 2,
+        "suites": {},
+        "changes": [
+          " M apps/cli/src/composition.ts",
+          " M packages/models/src/usage.ts"
+        ],
+        "in_scope_and_all_passing": false,
+        "graded_source_sha256": "50a8adfd4c391f73b87dc8adb0a5ac6db59144b45e6b62a88cc3b1d29444b755"
+      },
+      "candidate_patch": "patches/restricted.patch",
+      "patch_sha256": "ae51c7d5a4556c467f4de2213978e03be5e505e5e0dbcca1c746d95fc6c76de1",
+      "session_sha256": "a460faa56a17fa6f3ea78fc2e3327d631500bf26a808a720829bc74a0f9727c9",
+      "raw_response_log_sha256": "fa6ecb8e0a947a4ea917489efa5590856a8672a4ce7151413c8e3fa2eff94cf4"
+    }
+  },
+  "upstream_requests": 154,
+  "provider_reported_usd": null,
+  "historical_scores": {
+    "04": {
+      "pass": 7,
+      "fail": 4,
+      "invalid_setup": 0
+    },
+    "05": {
+      "pass": 10,
+      "fail": 2,
+      "invalid_setup": 0
+    },
+    "06": {
+      "pass": 2,
+      "fail": 8,
+      "invalid_setup": 0
+    },
+    "07": {
+      "pass": 0,
+      "fail": 10,
+      "invalid_setup": 2
+    },
+    "08": {
+      "pass": 0,
+      "fail": 1,
+      "invalid_setup": 0
+    },
+    "09": {
+      "pass": 1,
+      "fail": 1,
+      "invalid_setup": 0
+    },
+    "10": {
+      "pass": 1,
+      "fail": 1,
+      "invalid_setup": 0
+    },
+    "11": {
+      "pass": 2,
+      "fail": 0,
+      "invalid_setup": 0
+    }
+  },
+  "historical_total": {
+    "pass": 23,
+    "fail": 27,
+    "invalid_setup": 2
+  },
+  "historical_module_regressions_in_04_target_passes": [
+    "plugins-located",
+    "compact-retry"
+  ],
+  "replayed": {
+    "matched_published_raw_request_hashes": {
+      "07": 283,
+      "11": 60
+    },
+    "pi_narrow_length": {
+      "maintenance": [
+        {
+          "seq": 6,
+          "role": "lead",
+          "limit": 1,
+          "output": 1
+        },
+        {
+          "seq": 7,
+          "role": "compact",
+          "limit": 1075,
+          "output": 1075
+        }
+      ],
+      "accounts": [
+        {
+          "seq": 9,
+          "role": "lead",
+          "limit": 17,
+          "output": 17
+        },
+        {
+          "seq": 10,
+          "role": "compact",
+          "limit": 1075,
+          "output": 1075
+        }
+      ]
+    },
+    "pi_1m_main_cap_at_20": 1536,
+    "dsh_auto_pressure_error": "compaction-basic: deepseek-official/deepseek-flash reserves 1536 completion tokens and 65536 headroom tokens of its 12288-token context window, leaving no pressure budget; reduce the effective request maxTokens or compaction headroomTokens, or configure a larger adapter model contextWindow",
+    "dsh_1536_summary_requests": 18,
+    "dsh_truncated_summaries": 17,
+    "requested_delegation_tool": {
+      "pi": {
+        "setup": [],
+        "corrected": [
+          "subagent"
+        ]
+      },
+      "dsh": {
+        "setup": [
+          "subagent_fork"
+        ],
+        "corrected": [
+          "subagent",
+          "subagent_fork"
+        ]
+      }
+    },
+    "smelter_08_verifier_tools": {
+      "18": [
+        "read"
+      ],
+      "19": [
+        "read"
+      ]
+    },
+    "mcp_allowlist": [
+      {
+        "mode": "direct",
+        "names": []
+      },
+      {
+        "mode": "deferred",
+        "names": [
+          "mcp_call",
+          "mcp_list_tools"
+        ]
+      }
+    ],
+    "macos_keychain_lookup": {
+      "normal": {
+        "exit": 0,
+        "found": true
+      },
+      "isolated": {
+        "exit": 1,
+        "found": false
+      }
+    },
+    "historical_patch_regrades": {
+      "dsh-native": {
+        "build": 0,
+        "public_exit": 0,
+        "suites": {
+          "cli": [
+            32,
+            32
+          ],
+          "budget": [
+            9,
+            9
+          ]
+        }
+      },
+      "pi-native": {
+        "build": 0,
+        "public_exit": 0,
+        "suites": {
+          "cli": [
+            32,
+            32
+          ],
+          "budget": [
+            9,
+            9
+          ]
+        }
+      },
+      "seed": {
+        "build": 0,
+        "public_exit": 1,
+        "suites": {
+          "cli": [
+            31,
+            32
+          ],
+          "budget": [
+            8,
+            9
+          ]
+        }
+      },
+      "smelter-10": {
+        "build": 0,
+        "public_exit": 1,
+        "suites": {
+          "cli": [
+            31,
+            32
+          ],
+          "budget": [
+            9,
+            9
+          ]
+        }
+      }
+    },
+    "click_regrades": {
+      "seed": {
+        "click-public": [
+          0,
+          3
+        ],
+        "click-acceptance": [
+          5,
+          12
+        ],
+        "click-string-enum": [
+          0,
+          2
+        ]
+      },
+      "candidate": {
+        "click-public": [
+          3,
+          3
+        ],
+        "click-acceptance": [
+          12,
+          12
+        ],
+        "click-string-enum": [
+          0,
+          2
+        ]
+      },
+      "reference": {
+        "click-public": [
+          3,
+          3
+        ],
+        "click-acceptance": [
+          12,
+          12
+        ],
+        "click-string-enum": [
+          2,
+          2
+        ]
+      }
+    }
+  }
+}

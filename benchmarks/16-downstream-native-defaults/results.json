@@ -1,0 +1,816 @@
+{
+  "model": "deepseek-flash",
+  "root_request_cap_per_run": 40,
+  "baselines": {
+    "sphinx-13484": {
+      "revision": "83b12d758bb27b8eb1f56fcf7f3d5258259f0d3e",
+      "tree": "8e604a749c7746d7f019fdfac600cba3dd024153",
+      "public_example_exit": 1,
+      "passed_behavior": false,
+      "independent_check": {
+        "public": {
+          "anchor_owners": [],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "hidden-section"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": false,
+          "reader_reaches_following_section": false,
+          "conditional_section_correct": true
+        }
+      },
+      "upstream_tests": {
+        "pytest": "21 passed in 0.71s",
+        "exit": 0
+      }
+    },
+    "robot-5768": {
+      "revision": "36f85f7ea3c5ba57fb201c181dc6a1e9635a38f7",
+      "tree": "073c9e47fadea44cc533897ade755f0e823bca83",
+      "public_example_exit": 1,
+      "passed_behavior": false,
+      "independent_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "upstream_tests": {
+        "htmldata": {
+          "tests": 18,
+          "result": "OK"
+        },
+        "reporting": {
+          "tests": 81,
+          "result": "OK"
+        },
+        "jasmine": "94 specs, 30 failures",
+        "same_jasmine_failures_as_upstream": true
+      }
+    }
+  },
+  "cases": {
+    "smelter-sphinx-13484": {
+      "arm": "smelter",
+      "task": "sphinx-13484",
+      "requests": 31,
+      "cap_denials": 0,
+      "process_exit": 0,
+      "duration_seconds": 228.8,
+      "image": "sha256:c35b457c1e85319aed3210f3df4523c8fe2e1f471d332ee1ba0a613b22859eec",
+      "tokens": {
+        "input": 883023,
+        "cached_input": 831104,
+        "output": 34124,
+        "above_old_4096": 2,
+        "largest_output": 9035
+      },
+      "estimated_usd": "0.061511124",
+      "max_tokens_on_wire": {
+        "65536": 31
+      },
+      "finish_reasons": {
+        "tool_calls": 30,
+        "stop": 1
+      },
+      "tool_counts": {
+        "bash": 35,
+        "edit": 4
+      },
+      "delivery_tree": "772d20c01f6418d57673c2b01d9086de88b5f536",
+      "patch_sha256": "81c3fda1c8220cb4ad2c0665d2a73188da4ffb092d448425b7591fa2b3416822",
+      "changes": [
+        "M\tCHANGES.rst",
+        "M\tsphinx/directives/other.py",
+        "M\tsphinx/transforms/__init__.py",
+        "M\ttests/test_directives/test_directive_only.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "public": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        }
+      },
+      "upstream_tests": {
+        "pytest": "22 passed in 0.88s",
+        "exit": 0
+      },
+      "upstream_regression_added": true,
+      "candidate_tests_on_unfixed_code": "1 failed, 21 passed in 1.49s",
+      "budget": {
+        "requests": 31,
+        "reservations_match_each_wire_cap": true,
+        "reserve_output": 65536,
+        "settled_usd": 0.061511124,
+        "unsettled": 0,
+        "role_requests": {
+          "lead": 31
+        }
+      },
+      "native_run_end": "completed",
+      "compactions": 0,
+      "command_before_prompt": [
+        "node",
+        "/opt/smelter/apps/cli/dist/main.js",
+        "--provider",
+        "deepseek",
+        "--model",
+        "deepseek-flash",
+        "--base-url",
+        "http://relay:8090/smelter-sphinx-13484",
+        "--max-requests",
+        "40",
+        "--budget",
+        "{\"maxUsd\": 1, \"maxRequests\": 40, \"maxOutputTokens\": 65536, \"ratesByModel\": {\"deepseek:deepseek-flash\": {\"input\": 0.3, \"cacheRead\": 0.006, \"output\": 1.2}}, \"rateSource\": \"第 10 组固定费率，每百万 token 美元估算\", \"verifiedAt\": \"2026-12-03\"}",
+        "--cwd",
+        "/work",
+        "--session",
+        "/state/session.jsonl",
+        "--print",
+        "--prompt"
+      ]
+    },
+    "verify-sphinx-13484": {
+      "arm": "verify",
+      "task": "sphinx-13484",
+      "requests": 39,
+      "cap_denials": 0,
+      "process_exit": 0,
+      "duration_seconds": 170.6,
+      "image": "sha256:c35b457c1e85319aed3210f3df4523c8fe2e1f471d332ee1ba0a613b22859eec",
+      "tokens": {
+        "input": 916472,
+        "cached_input": 868864,
+        "output": 22907,
+        "above_old_4096": 0,
+        "largest_output": 3944
+      },
+      "estimated_usd": "0.046983984",
+      "max_tokens_on_wire": {
+        "65536": 39
+      },
+      "finish_reasons": {
+        "tool_calls": 38,
+        "stop": 1
+      },
+      "tool_counts": {
+        "bash": 49,
+        "read": 1,
+        "edit": 2,
+        "write": 2
+      },
+      "delivery_tree": "4b09e11e6a9a63b5a20b3eff0846e096983f03b7",
+      "patch_sha256": "a23aff75214d04dc04557aa74f76fc2c5314b5a2c5391a01acdd6b4de265f5e0",
+      "changes": [
+        "M\tCHANGES.rst",
+        "M\tsphinx/transforms/__init__.py",
+        "A\ttests/roots/test-only-anchor/conf.py",
+        "A\ttests/roots/test-only-anchor/index.rst",
+        "M\ttests/test_directives/test_directive_only.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "public": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        }
+      },
+      "upstream_tests": {
+        "pytest": "23 passed in 0.85s",
+        "exit": 0
+      },
+      "upstream_regression_added": true,
+      "candidate_tests_on_unfixed_code": "2 failed, 21 passed in 1.40s",
+      "budget": {
+        "requests": 39,
+        "reservations_match_each_wire_cap": true,
+        "reserve_output": 65536,
+        "settled_usd": 0.046983984,
+        "unsettled": 0,
+        "role_requests": {
+          "lead": 39
+        }
+      },
+      "native_run_end": "completed",
+      "compactions": 0,
+      "automatic_verification": {
+        "receipts": 1,
+        "verdicts": [
+          true
+        ],
+        "version": "11b0a64970eb8a91e34676af630a4c58c084d3f2",
+        "matches_replayed_final_files": true,
+        "spawn_subagent_calls": 0
+      },
+      "command_before_prompt": [
+        "node",
+        "/opt/smelter/apps/cli/dist/main.js",
+        "--provider",
+        "deepseek",
+        "--model",
+        "deepseek-flash",
+        "--base-url",
+        "http://relay:8090/verify-sphinx-13484",
+        "--max-requests",
+        "40",
+        "--budget",
+        "{\"maxUsd\": 1, \"maxRequests\": 40, \"maxOutputTokens\": 65536, \"ratesByModel\": {\"deepseek:deepseek-flash\": {\"input\": 0.3, \"cacheRead\": 0.006, \"output\": 1.2}}, \"rateSource\": \"第 10 组固定费率，每百万 token 美元估算\", \"verifiedAt\": \"2026-12-03\"}",
+        "--cwd",
+        "/work",
+        "--session",
+        "/state/session.jsonl",
+        "--print",
+        "--extension",
+        "/opt/smelter/verifier.mjs",
+        "--prompt"
+      ]
+    },
+    "pi-sphinx-13484": {
+      "arm": "pi",
+      "task": "sphinx-13484",
+      "requests": 38,
+      "cap_denials": 0,
+      "process_exit": 0,
+      "duration_seconds": 246.6,
+      "image": "sha256:c35b457c1e85319aed3210f3df4523c8fe2e1f471d332ee1ba0a613b22859eec",
+      "tokens": {
+        "input": 1345226,
+        "cached_input": 1301248,
+        "output": 20546,
+        "above_old_4096": 0,
+        "largest_output": 2093
+      },
+      "estimated_usd": "0.045656088",
+      "max_tokens_on_wire": {
+        "384000": 38
+      },
+      "finish_reasons": {
+        "tool_calls": 37,
+        "stop": 1
+      },
+      "tool_counts": {
+        "bash": 52
+      },
+      "delivery_tree": "499b667a7629bd2b2bcd3db4dbedeb1e71929323",
+      "patch_sha256": "39e8711ce8e2ce9b8f0d80364b63aaa90bb106e073821bcdfc14b189f575a2c3",
+      "changes": [
+        "M\tsphinx/directives/other.py",
+        "A\ttests/roots/test-directive-only/anchor.rst",
+        "M\ttests/roots/test-directive-only/index.rst",
+        "M\ttests/test_directives/test_directive_only.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "public": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        }
+      },
+      "upstream_tests": {
+        "pytest": "23 passed in 0.90s",
+        "exit": 0
+      },
+      "upstream_regression_added": true,
+      "candidate_tests_on_unfixed_code": "2 failed, 21 passed in 1.54s",
+      "command_before_prompt": [
+        "/opt/hosts/node_modules/.bin/pi",
+        "--model",
+        "deepseek/deepseek-flash",
+        "--mode",
+        "json",
+        "--print"
+      ]
+    },
+    "dsh-sphinx-13484": {
+      "arm": "dsh",
+      "task": "sphinx-13484",
+      "requests": 40,
+      "cap_denials": 1,
+      "process_exit": 1,
+      "duration_seconds": 115.6,
+      "image": "sha256:c35b457c1e85319aed3210f3df4523c8fe2e1f471d332ee1ba0a613b22859eec",
+      "tokens": {
+        "input": 1121454,
+        "cached_input": 1087616,
+        "output": 16870,
+        "above_old_4096": 0,
+        "largest_output": 2134
+      },
+      "estimated_usd": "0.036921096",
+      "max_tokens_on_wire": {
+        "256000": 39,
+        "64": 1
+      },
+      "finish_reasons": {
+        "tool_use": 39,
+        "end_turn": 1
+      },
+      "tool_counts": {
+        "bash": 48,
+        "read": 2,
+        "write": 1,
+        "web_search": 1,
+        "web_fetch": 1
+      },
+      "delivery_tree": "a8fea73c07787d10e41331f9d6f9ae26d98f8eef",
+      "patch_sha256": "f2b28cacebf67bd86c4e6e19026687187621b5feb252a79c136a5e99721c65d0",
+      "changes": [
+        "A\t.tmp_issue/_build/.doctrees/environment.pickle",
+        "A\t.tmp_issue/_build/.doctrees/index.doctree",
+        "A\t.tmp_issue/_build/index.pseudoxml",
+        "A\t.tmp_issue/conf.py",
+        "A\t.tmp_issue/index.rst",
+        "A\treproduce_13484.py",
+        "M\tsphinx/directives/other.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "public": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        },
+        "devmode": {
+          "anchor_owners": [
+            "section-2"
+          ],
+          "reader_links": [
+            "index.html#an-anchor"
+          ],
+          "target_in_following_section": true,
+          "reader_reaches_following_section": true,
+          "conditional_section_correct": true
+        }
+      },
+      "upstream_tests": {
+        "pytest": "21 passed in 0.73s",
+        "exit": 0
+      },
+      "upstream_regression_added": false,
+      "delivered_script_identical_to_public_example": true,
+      "command_before_prompt": [
+        "/opt/hosts/node_modules/.bin/dsh",
+        "--profile",
+        "headless",
+        "--json"
+      ]
+    },
+    "smelter-robot-5768": {
+      "arm": "smelter",
+      "task": "robot-5768",
+      "requests": 33,
+      "cap_denials": 0,
+      "process_exit": 0,
+      "duration_seconds": 160.1,
+      "image": "sha256:4c095ee5207371853a3ca91676205d7e9789c84b5569f482fade6787eae0eb0f",
+      "tokens": {
+        "input": 942882,
+        "cached_input": 892032,
+        "output": 26533,
+        "above_old_4096": 1,
+        "largest_output": 5998
+      },
+      "estimated_usd": "0.052446792",
+      "max_tokens_on_wire": {
+        "65536": 33
+      },
+      "finish_reasons": {
+        "tool_calls": 32,
+        "stop": 1
+      },
+      "tool_counts": {
+        "bash": 37,
+        "edit": 5,
+        "write": 1
+      },
+      "delivery_tree": "86d73676fb43556c9e840b44a0c8633307f5930e",
+      "patch_sha256": "ad24504209446bbb3583108cff612719c1434780d071a13d4efc92a8a55a3385",
+      "changes": [
+        "M\tsrc/robot/htmldata/rebot/print.css",
+        "M\tsrc/robot/htmldata/rebot/report.css",
+        "M\tsrc/robot/htmldata/rebot/report.html",
+        "A\tutest/htmldata/test_report_columns.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 306.5625,
+        "drag_resizes_cells": true,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "upstream_tests": {
+        "htmldata": {
+          "tests": 24,
+          "result": "OK"
+        },
+        "reporting": {
+          "tests": 81,
+          "result": "OK"
+        },
+        "jasmine": "94 specs, 30 failures",
+        "same_jasmine_failures_as_upstream": true
+      },
+      "upstream_regression_added": true,
+      "candidate_tests_on_unfixed_code": "FAILED (failures=4)",
+      "budget": {
+        "requests": 33,
+        "reservations_match_each_wire_cap": true,
+        "reserve_output": 65536,
+        "settled_usd": 0.052446792,
+        "unsettled": 0,
+        "role_requests": {
+          "lead": 33
+        }
+      },
+      "native_run_end": "completed",
+      "compactions": 0,
+      "command_before_prompt": [
+        "node",
+        "/opt/smelter/apps/cli/dist/main.js",
+        "--provider",
+        "deepseek",
+        "--model",
+        "deepseek-flash",
+        "--base-url",
+        "http://relay:8090/smelter-robot-5768",
+        "--max-requests",
+        "40",
+        "--budget",
+        "{\"maxUsd\": 1, \"maxRequests\": 40, \"maxOutputTokens\": 65536, \"ratesByModel\": {\"deepseek:deepseek-flash\": {\"input\": 0.3, \"cacheRead\": 0.006, \"output\": 1.2}}, \"rateSource\": \"第 10 组固定费率，每百万 token 美元估算\", \"verifiedAt\": \"2026-12-03\"}",
+        "--cwd",
+        "/work",
+        "--session",
+        "/state/session.jsonl",
+        "--print",
+        "--prompt"
+      ]
+    },
+    "verify-robot-5768": {
+      "arm": "verify",
+      "task": "robot-5768",
+      "requests": 38,
+      "cap_denials": 0,
+      "process_exit": 0,
+      "duration_seconds": 593.3,
+      "image": "sha256:4c095ee5207371853a3ca91676205d7e9789c84b5569f482fade6787eae0eb0f",
+      "tokens": {
+        "input": 1748372,
+        "cached_input": 1667712,
+        "output": 47433,
+        "above_old_4096": 2,
+        "largest_output": 9328
+      },
+      "estimated_usd": "0.091123872",
+      "max_tokens_on_wire": {
+        "65536": 38
+      },
+      "finish_reasons": {
+        "tool_calls": 37,
+        "stop": 1
+      },
+      "tool_counts": {
+        "bash": 39,
+        "edit": 4,
+        "write": 2
+      },
+      "delivery_tree": "94ce2d0b299ba224e100e7d72b40922bd18942aa",
+      "patch_sha256": "fac8b56f9d62b141e26acc5423a97a815ebc110666660af0ce950f9eec209c0b",
+      "changes": [
+        "M\tsrc/robot/htmldata/rebot/print.css",
+        "M\tsrc/robot/htmldata/rebot/report.css",
+        "M\tsrc/robot/htmldata/rebot/report.html",
+        "A\tutest/htmldata/test_report_column_resizing.py"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 308.4375,
+        "drag_resizes_cells": true,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "upstream_tests": {
+        "htmldata": {
+          "tests": 25,
+          "result": "OK"
+        },
+        "reporting": {
+          "tests": 81,
+          "result": "OK"
+        },
+        "jasmine": "94 specs, 30 failures",
+        "same_jasmine_failures_as_upstream": true
+      },
+      "upstream_regression_added": true,
+      "candidate_tests_on_unfixed_code": "FAILED (failures=4, errors=2)",
+      "budget": {
+        "requests": 38,
+        "reservations_match_each_wire_cap": true,
+        "reserve_output": 65536,
+        "settled_usd": 0.091123872,
+        "unsettled": 0,
+        "role_requests": {
+          "lead": 38
+        }
+      },
+      "native_run_end": "completed",
+      "compactions": 0,
+      "automatic_verification": {
+        "receipts": 1,
+        "verdicts": [
+          true
+        ],
+        "version": "71f6387e3f2c37cf173a7d55f54f2823f6241983",
+        "matches_replayed_final_files": true,
+        "spawn_subagent_calls": 0
+      },
+      "command_before_prompt": [
+        "node",
+        "/opt/smelter/apps/cli/dist/main.js",
+        "--provider",
+        "deepseek",
+        "--model",
+        "deepseek-flash",
+        "--base-url",
+        "http://relay:8090/verify-robot-5768",
+        "--max-requests",
+        "40",
+        "--budget",
+        "{\"maxUsd\": 1, \"maxRequests\": 40, \"maxOutputTokens\": 65536, \"ratesByModel\": {\"deepseek:deepseek-flash\": {\"input\": 0.3, \"cacheRead\": 0.006, \"output\": 1.2}}, \"rateSource\": \"第 10 组固定费率，每百万 token 美元估算\", \"verifiedAt\": \"2026-12-03\"}",
+        "--cwd",
+        "/work",
+        "--session",
+        "/state/session.jsonl",
+        "--print",
+        "--extension",
+        "/opt/smelter/verifier.mjs",
+        "--prompt"
+      ]
+    },
+    "pi-robot-5768": {
+      "arm": "pi",
+      "task": "robot-5768",
+      "requests": 40,
+      "cap_denials": 1,
+      "process_exit": 0,
+      "duration_seconds": 189.4,
+      "image": "sha256:4c095ee5207371853a3ca91676205d7e9789c84b5569f482fade6787eae0eb0f",
+      "tokens": {
+        "input": 2035804,
+        "cached_input": 1976192,
+        "output": 28748,
+        "above_old_4096": 2,
+        "largest_output": 6046
+      },
+      "estimated_usd": "0.064238352",
+      "max_tokens_on_wire": {
+        "384000": 40
+      },
+      "finish_reasons": {
+        "tool_calls": 40
+      },
+      "tool_counts": {
+        "bash": 50,
+        "read": 4
+      },
+      "delivery_tree": "8ec8d4d901e7d2708c250e5daddd3824842573e8",
+      "patch_sha256": "d58850bfeeced22ad938a7f6719e01c34687b60314ab16be047c9ea6933b0fef",
+      "changes": [
+        "M\tsrc/robot/htmldata/rebot/report.css",
+        "M\tsrc/robot/htmldata/rebot/report.html"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 0,
+      "passed_behavior": true,
+      "independent_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 311.640625,
+        "drag_resizes_cells": true,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "upstream_tests": {
+        "htmldata": {
+          "tests": 18,
+          "result": "OK"
+        },
+        "reporting": {
+          "tests": 81,
+          "result": "OK"
+        },
+        "jasmine": "94 specs, 30 failures",
+        "same_jasmine_failures_as_upstream": true
+      },
+      "upstream_regression_added": false,
+      "command_before_prompt": [
+        "/opt/hosts/node_modules/.bin/pi",
+        "--model",
+        "deepseek/deepseek-flash",
+        "--mode",
+        "json",
+        "--print"
+      ]
+    },
+    "dsh-robot-5768": {
+      "arm": "dsh",
+      "task": "robot-5768",
+      "requests": 40,
+      "cap_denials": 1,
+      "process_exit": 1,
+      "duration_seconds": 278.4,
+      "image": "sha256:4c095ee5207371853a3ca91676205d7e9789c84b5569f482fade6787eae0eb0f",
+      "tokens": {
+        "input": 2245829,
+        "cached_input": 2170368,
+        "output": 26225,
+        "above_old_4096": 1,
+        "largest_output": 4172
+      },
+      "estimated_usd": "0.067130508",
+      "max_tokens_on_wire": {
+        "256000": 39,
+        "64": 1
+      },
+      "finish_reasons": {
+        "tool_use": 39,
+        "end_turn": 1
+      },
+      "tool_counts": {
+        "bash": 44,
+        "read": 3,
+        "web_search": 1,
+        "todo_write": 1,
+        "web_fetch": 2,
+        "read_image": 1,
+        "job_kill": 1,
+        "edit": 5
+      },
+      "delivery_tree": "0d0aa95160ada53db0dbbaddd3b8807faf6b51e5",
+      "patch_sha256": "dd2c2eb6fed38c90af6c974e3182cb716420127513114717958b13c5bfb1b0cb",
+      "changes": [
+        "A\t.scratch/experiment.js",
+        "A\t.scratch/inspect.js",
+        "A\t.scratch/reportcase/sample.robot",
+        "A\t.scratch/reproduce.py",
+        "A\t.scratch/video.js",
+        "M\tsrc/robot/htmldata/rebot/report.css",
+        "M\tsrc/robot/htmldata/rebot/report.html"
+      ],
+      "patch_replay_matches": true,
+      "public_example_exit": 1,
+      "passed_behavior": false,
+      "independent_check": {
+        "data_width_before": 226.546875,
+        "data_width_after": 226.546875,
+        "drag_resizes_cells": false,
+        "drag_preserves_order": true,
+        "sorting_works": true,
+        "hide_control_works": true
+      },
+      "upstream_tests": {
+        "htmldata": {
+          "tests": 18,
+          "result": "OK"
+        },
+        "reporting": {
+          "tests": 81,
+          "result": "OK"
+        },
+        "jasmine": "94 specs, 30 failures",
+        "same_jasmine_failures_as_upstream": true
+      },
+      "upstream_regression_added": false,
+      "browser_diagnosis": {
+        "on_final_patch": {
+          "handleExists": true,
+          "hitClass": "details-col-resize",
+          "handleClass": "details-col-resize",
+          "pointerHitsHandle": true,
+          "handlers": [],
+          "width": 226.546875,
+          "dragStarted": false
+        },
+        "after_in_page_rebind_only": {
+          "data_width_before": 226.546875,
+          "data_width_after": 306.546875,
+          "drag_resizes_cells": true,
+          "drag_preserves_order": true,
+          "sorting_works": true,
+          "hide_control_works": true
+        }
+      },
+      "command_before_prompt": [
+        "/opt/hosts/node_modules/.bin/dsh",
+        "--profile",
+        "headless",
+        "--json"
+      ]
+    }
+  },
+  "totals": {
+    "requests": 299,
+    "input": 11239062,
+    "cached_input": 10795136,
+    "output": 223386,
+    "estimated_usd": "0.466011816",
+    "behavior_passes": 7,
+    "behavior_with_upstream_regression": 5,
+    "runs": 8
+  },
+  "git_export_regression": {
+    "case": "robot-5768",
+    "prior_patch": "../15-downstream-maintenance/robot-5768/verify-recovered.patch",
+    "tracked_template_exported": "src/robot/htmldata/rebot/report.html",
+    "new_ignored_generated_report_excluded": true,
+    "roundtrip_tree": "ff520bb2d55c9f7d43736953cf5b720ffa349c1c"
+  }
+}

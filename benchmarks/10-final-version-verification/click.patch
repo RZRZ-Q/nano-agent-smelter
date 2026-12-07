@@ -1,0 +1,133 @@
+diff --git a/src/click/types.py b/src/click/types.py
+index a70fd58..0080988 100644
+--- a/src/click/types.py
++++ b/src/click/types.py
+@@ -1,3 +1,4 @@
++import enum
+ import os
+ import stat
+ import sys
+@@ -224,9 +225,33 @@ class StringParamType(ParamType):
+         return "STRING"
+ 
+ 
++def normalize_choice(choice: t.Any, ctx: "Context") -> str:
++    """Normalize a choice to a string for matching and display.
++
++    Strings are passed through ``ctx.token_normalize_func`` when one is
++    set; other values are converted to their command line form (the
++    decimal form of an int, the member name of an enum) and then
++    optionally passed through ``ctx.token_normalize_func``.
++
++    :param choice: The choice value or the value entered by the user.
++    :param ctx: The invocation context, which may carry a normalize func.
++    """
++    if isinstance(choice, str):
++        normed_value = choice
++    elif isinstance(choice, enum.Enum):
++        normed_value = choice.name
++    else:
++        normed_value = str(choice)
++
++    if ctx is not None and ctx.token_normalize_func is not None:
++        normed_value = ctx.token_normalize_func(normed_value)
++
++    return normed_value
++
++
+ class Choice(ParamType):
+     """The choice type allows a value to be checked against a fixed set
+-    of supported values. All of these values have to be strings.
++    of supported values.
+ 
+     You should only pass a list or tuple of choices. Other iterables
+     (like generators) may lead to surprising results.
+@@ -235,6 +260,11 @@ class Choice(ParamType):
+     regardless of ``case_sensitive`` or any ``ctx.token_normalize_func``
+     being specified.
+ 
++    Choices may be strings, or other hashable values. Non-string choices
++    must have a ``str`` form that is the value accepted on the command
++    line: :class:`int` uses its decimal form, :class:`enum.Enum` uses the
++    member name. The original object is returned by :meth:`convert`.
++
+     See :ref:`choice-opts` for an example.
+ 
+     :param case_sensitive: Set to false to make choices case
+@@ -243,7 +273,7 @@ class Choice(ParamType):
+ 
+     name = "choice"
+ 
+-    def __init__(self, choices: t.Sequence[str], case_sensitive: bool = True) -> None:
++    def __init__(self, choices: t.Sequence[t.Any], case_sensitive: bool = True) -> None:
+         self.choices = choices
+         self.case_sensitive = case_sensitive
+ 
+@@ -253,8 +283,17 @@ class Choice(ParamType):
+         info_dict["case_sensitive"] = self.case_sensitive
+         return info_dict
+ 
++    def _normalize(self, value: t.Any, ctx: "Context") -> str:
++        """Normalize a choice to a string for matching and display."""
++        normed_choice_string = normalize_choice(value, ctx)
++
++        if not self.case_sensitive:
++            normed_choice_string = normed_choice_string.casefold()
++
++        return normed_choice_string
++
+     def get_metavar(self, param: "Parameter") -> str:
+-        choices_str = "|".join(self.choices)
++        choices_str = "|".join(normalize_choice(c, None) for c in self.choices)
+ 
+         # Use curly braces to indicate a required argument.
+         if param.required and param.param_type_name == "argument":
+@@ -264,7 +303,9 @@ class Choice(ParamType):
+         return f"[{choices_str}]"
+ 
+     def get_missing_message(self, param: "Parameter") -> str:
+-        return _("Choose from:\n\t{choices}").format(choices=",\n\t".join(self.choices))
++        return _("Choose from:\n\t{choices}").format(
++            choices=",\n\t".join(normalize_choice(c, None) for c in self.choices)
++        )
+ 
+     def convert(
+         self, value: t.Any, param: t.Optional["Parameter"], ctx: t.Optional["Context"]
+@@ -273,15 +314,11 @@ class Choice(ParamType):
+         # first do token_normalize_func, then lowercase
+         # preserve original `value` to produce an accurate message in
+         # `self.fail`
+-        normed_value = value
+-        normed_choices = {choice: choice for choice in self.choices}
++        if any(value == choice for choice in self.choices):
++            return value
+ 
+-        if ctx is not None and ctx.token_normalize_func is not None:
+-            normed_value = ctx.token_normalize_func(value)
+-            normed_choices = {
+-                ctx.token_normalize_func(normed_choice): original
+-                for normed_choice, original in normed_choices.items()
+-            }
++        normed_value = normalize_choice(value, ctx)
++        normed_choices = {normalize_choice(c, ctx): c for c in self.choices}
+ 
+         if not self.case_sensitive:
+             normed_value = normed_value.casefold()
+@@ -293,7 +330,7 @@ class Choice(ParamType):
+         if normed_value in normed_choices:
+             return normed_choices[normed_value]
+ 
+-        choices_str = ", ".join(map(repr, self.choices))
++        choices_str = ", ".join(repr(normalize_choice(c, None)) for c in self.choices)
+         self.fail(
+             ngettext(
+                 "{value!r} is not {choice}.",
+@@ -320,7 +357,7 @@ class Choice(ParamType):
+         """
+         from click.shell_completion import CompletionItem
+ 
+-        str_choices = map(str, self.choices)
++        str_choices = [normalize_choice(c, ctx) for c in self.choices]
+ 
+         if self.case_sensitive:
+             matched = (c for c in str_choices if c.startswith(incomplete))
