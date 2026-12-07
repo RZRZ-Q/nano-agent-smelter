@@ -325,7 +325,14 @@ export function subagentPlugin(options: SubagentOptions = {}): Plugin {
         },
       };
       ctx.provide(SubagentToken, service);
-      ctx.defer(ctx.get(ToolsToken).register(ctx.name, {
+      const formatSubagentResult = (result: SubagentResult) => ({
+        content: [{ type: "text" as const, text: [result.verification && verificationText(result.verification),
+          result.summary, result.reason].filter(Boolean).join("\n") || `子任务 ${result.status}` }],
+        isError: result.status !== "completed",
+        details: { ...result },
+      });
+      const tools = ctx.get(ToolsToken);
+      ctx.defer(tools.register(ctx.name, {
         schema: {
           name: "spawn_subagent",
           description: "委派子任务；explorer 只读探索，worker 完成工作，verifier 只读独立验证。",
@@ -337,13 +344,22 @@ export function subagentPlugin(options: SubagentOptions = {}): Plugin {
         effects: { readOnly: false, concurrencySafe: false },
         async execute(args, { scope }) {
           const { role, prompt } = args as SubagentRequest;
-          const result = await service.run({ role, prompt }, scope);
-          return {
-            content: [{ type: "text", text: [result.verification && verificationText(result.verification),
-              result.summary, result.reason].filter(Boolean).join("\n") || `子任务 ${result.status}` }],
-            isError: result.status !== "completed",
-            details: { ...result },
-          };
+          return formatSubagentResult(await service.run({ role, prompt }, scope));
+        },
+      }));
+      ctx.defer(tools.register(ctx.name, {
+        schema: {
+          name: "explore_subagent",
+          description: "委派只读并发探索子任务（explorer），可与其他只读工具并行执行；无法写文件或执行命令。",
+          parameters: {
+            type: "object", required: ["prompt"], additionalProperties: false,
+            properties: { prompt: { type: "string", minLength: 1 } },
+          },
+        },
+        effects: { readOnly: true, concurrencySafe: true },
+        async execute(args, { scope }) {
+          const { prompt } = args as { prompt: string };
+          return formatSubagentResult(await service.run({ role: "explorer", prompt }, scope));
         },
       }));
     },

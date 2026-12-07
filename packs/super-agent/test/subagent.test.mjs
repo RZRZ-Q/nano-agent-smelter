@@ -15,7 +15,7 @@ import { budgetLedgerPlugin, modelRegistryPlugin } from "@smelter/models";
 import { assistantReply, createFakeModel, createMockFetch, tempProject } from "@smelter/test-kit";
 import { bashPlugin, createHostEnvironment, hostEnvironmentPlugin } from "@smelter/tools";
 import { SubagentToken, subagentPlugin } from "../dist/subagent.js";
-import { verificationPlugin, verificationVersion } from "../dist/index.js";
+import { concurrentExecutorPlugin, verificationPlugin, verificationVersion } from "../dist/index.js";
 
 const observer = { text() {}, notice() {} };
 const limits = { contextWindow: 8192, maxOutputTokens: 256 };
@@ -622,5 +622,62 @@ test("验收工具经 ExecutionEnvironment.spawn 执行、禁止直接 writeByte
   assert.equal(result.status, "completed", result.reason);
   assert.equal(writeRejected, true);
   assert.equal(spawnOutput, "spawn-ok");
+  fake.assertExhausted();
+});
+
+test("explore_subagent 声明只读并发安全，可在单次多调用批次中真实并行重叠并按原序提交", async t => {
+  const project = await tempProject(t);
+  let inFlight = 0;
+  let maxInFlight = 0;
+  let releaseBoth;
+  const bothEntered = new Promise(resolve => { releaseBoth = resolve; });
+  const fake = createFakeModel([
+    () => toolTurn(
+      toolCall("exp-a", "explore_subagent", { prompt: "探索模块 A" }),
+      toolCall("exp-b", "explore_subagent", { prompt: "探索模块 B" }),
+    ),
+    async messages => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (inFlight === 2) releaseBoth();
+      await bothEntered;
+      const text = messages.find(m => m.role === "user")?.content ?? "";
+      if (text.includes("A")) await delay(25);
+      inFlight--;
+      return assistantReply({ text: `结论：${text}` });
+    },
+    async messages => {
+      inFlight++;
+      maxInFlight = Math.max(maxInFlight, inFlight);
+      if (inFlight === 2) releaseBoth();
+      await bothEntered;
+      const text = messages.find(m => m.role === "user")?.content ?? "";
+      inFlight--;
+      return assistantReply({ text: `结论：${text}` });
+    },
+    messages => {
+      const results = messages.filter(m => m.role === "toolResult");
+      assert.deepEqual(results.map(r => r.toolCallId), ["exp-a", "exp-b"]);
+      assert.match(results[0].content[0].text, /结论：探索模块 A/);
+      assert.match(results[1].content[0].text, /结论：探索模块 B/);
+      return assistantReply({ text: "汇总完成" });
+    },
+  ]);
+  const app = await boot([
+    memoryStorePlugin(), sessionPlugin({ cwd: project.cwd }), hostEnvironmentPlugin({ root: project.cwd }),
+    budgetLedgerPlugin({
+      maxRequests: 10, maxOutputTokens: limits.maxOutputTokens, maxUsd: 0,
+      rateSource: "离线测试", verifiedAt: "2025-01-01", ratesByModel: { "offline:lead": rates, "offline:child": rates },
+    }, { useSession: true }),
+    fake.plugin, hooksPlugin(), toolsPlugin(), subagentPlugin(),
+    contextPlugin(), concurrentExecutorPlugin(),
+    loopPlugin({ systemPrompt: "父前缀", sources: [], plugins: [] }, { bindBudgetLedger: true }),
+  ]);
+  t.after(() => app.close());
+  const exploreTool = app.get(ToolsToken).get("explore_subagent");
+  assert.deepEqual(exploreTool.effects, { readOnly: true, concurrencySafe: true });
+  const result = await app.get(LoopToken).run("并行探索", observer);
+  assert.equal(result.status, "completed");
+  assert.equal(maxInFlight, 2);
   fake.assertExhausted();
 });

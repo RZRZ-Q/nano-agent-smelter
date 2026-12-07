@@ -1125,3 +1125,68 @@ test("--approval checkpoint 放行只读 verificationCheck，且兼容无 extens
   assert.match(resumed.stdout, /verified-ok/);
   assert.doesNotMatch(resumed.stdout, /等待审批：审查模式要求审批工具 readonly_verify/);
 });
+
+test("CLI --preset coding 与 --verify-cmd 装配自动最终版本验收，失败回传续跑直至最终版本通过", async t => {
+  const project = await tempProject(t);
+  const git = (...args) => exec("git", args, { cwd: project.cwd, env: project.env });
+  await git("init", "-q");
+  await writeFile(join(project.cwd, "answer.txt"), "bad\n");
+  await git("add", "answer.txt");
+  await git("commit", "-q", "-m", "init");
+
+  await assert.rejects(
+    composeApp(parseArgs(["--verify-inputs", "answer.txt", "--model", "vllm/local"]), { env: project.env }),
+    /--verify-inputs 需要同时指定 --verify-cmd/,
+  );
+
+  const testKitUrl = import.meta.resolve("@smelter/test-kit");
+  const coreUrl = import.meta.resolve("@smelter/core");
+  const modelPlugin = join(project.cwd, "verify-preset-model.mjs");
+  await writeFile(modelPlugin, `
+    import { ModelToken } from ${JSON.stringify(coreUrl)};
+    import { assistantReply } from ${JSON.stringify(testKitUrl)};
+    let turn = 0;
+    export default {
+      name: "verify-preset-model",
+      requires: [],
+      setup(ctx) {
+        ctx.provide(ModelToken, {
+          selection: { provider: "fake", id: "verify-preset" },
+          limits: { contextWindow: 8192, maxOutputTokens: 256 },
+          async generate(messages) {
+            turn++;
+            if (turn === 1) {
+              if (!messages[0].content.includes("行为级回归测试")) throw new Error("缺少 coding 预设提示");
+              return assistantReply({ provider: "fake", model: "verify-preset", text: "初次尝试直接交付" });
+            }
+            if (turn === 2) {
+              const tail = messages.at(-1)?.content ?? "";
+              if (!tail.includes("最终验收 cli_verify") || !tail.includes("失败")) throw new Error("未收到验收失败反馈");
+              return assistantReply({
+                provider: "fake", model: "verify-preset", stopReason: "toolUse",
+                content: [{ type: "toolCall", id: "fix-1", name: "write", arguments: { path: "answer.txt", content: "ok\\n" } }],
+              });
+            }
+            return assistantReply({ provider: "fake", model: "verify-preset", text: "已修复并验证" });
+          },
+        });
+      },
+    };
+  `);
+
+  const session = join(project.cwd, "preset-verify.jsonl");
+  const result = await invoke(project, [
+    "--session", session,
+    "--preset", "coding",
+    "--verify-cmd", "grep -qx ok answer.txt && echo VERIFY_PASSED",
+    "--verify-inputs", "answer.txt",
+    "--max-requests", "6",
+    "--replace", `model-registry=${modelPlugin}`,
+    "--plain", "--prompt", "修复 answer.txt",
+  ]);
+  assert.equal(result.code, 0, result.stderr);
+  assert.match(result.stdout, /最终验收 cli_verify.*失败/);
+  assert.match(result.stdout, /最终验收 cli_verify.*通过/);
+  assert.match(result.stdout, /VERIFY_PASSED/);
+  assert.equal((await readFile(join(project.cwd, "answer.txt"), "utf8")).trim(), "ok");
+});

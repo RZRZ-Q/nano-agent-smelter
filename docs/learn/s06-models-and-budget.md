@@ -48,7 +48,7 @@ HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一�
 
 `ModelGroup` 连接角色与 `modelRef`。注册表再把 `modelRef` 关联到真实模型 ID、端点和输入输出额度。角色按需安装，使用该角色的调用会要求能解析相应配置。默认 CLI 将 `lead` 与 `compact` 配到同一模型，并把 `compact` 的 `thinking` 默认设为 `"off"`，避免推理 token 挤占摘要输出额度。
 
-CLI 通过 `packages/models` 的声明式模型目录（支持 `SMELTER_MODEL_CATALOG` 覆盖）按提供方、模型前缀和思考档位确定窗口与单次输出上限。例如 DeepSeek 的 `deepseek-flash` 与 `deepseek-v4-pro` 默认使用 1,000,000 窗口和 65,536 输出（`--thinking off` 为 8,192，`--thinking xhigh` 为 131,072），Claude 4、GPT-5/o3、Qwen3、豆包与 OpenRouter 透传模型也各有对应默认值；未知模型与本地预设保持 32,768 / 4,096 基线。手动缩窗时，缺省输出最多占窗口的四分之一，简写的 `--budget` 也使用最终选定的输出上限。[模型能力目录](../../packages/models/src/catalog.ts) · [模型额度](../../apps/cli/src/config.ts#L247-L266) · [预算配置](../../apps/cli/src/config.ts#L268-L282)
+CLI 通过 `packages/models` 的声明式模型目录（支持 `SMELTER_MODEL_CATALOG` 覆盖）按提供方、模型前缀和思考档位确定窗口与单次输出上限。例如 DeepSeek 的 `deepseek-flash` 与 `deepseek-v4-pro` 默认使用 1,000,000 窗口和 65,536 输出（`--thinking off` 为 8,192，`--thinking xhigh` 为 131,072），Claude 4、GPT-5/o3、Qwen3、豆包与 OpenRouter 透传模型也各有对应默认值；未知模型与本地预设保持 32,768 / 4,096 基线。手动缩窗时，缺省输出最多占窗口的四分之一，简写的 `--budget` 也使用最终选定的输出上限。[模型能力目录](../../packages/models/src/catalog.ts) · [模型额度](../../apps/cli/src/config.ts#L273-L292) · [预算配置](../../apps/cli/src/config.ts#L294-L308)
 
 | 角色 | 负责的调用 |
 | --- | --- |
@@ -74,7 +74,7 @@ token、缓存明细与费用各自独立判定。`metering.cache` 区分 `"repo
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285) · [账本持久化接口](../../packages/models/src/budget.ts#L364-L377)
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L316) · [账本持久化接口](../../packages/models/src/budget.ts#L364-L377)
 
 [packages/models/src/budget.ts](../../packages/models/src/budget.ts#L312-L342)
 

@@ -7,7 +7,7 @@ import {
 } from "@smelter/core";
 import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, createMockFetch, tempProject } from "@smelter/test-kit";
-import { httpJudgePlugin, taskMonitorPlugin, taskProgressPlugin } from "../dist/index.js";
+import { detectStallSignal, httpJudgePlugin, taskMonitorPlugin, taskProgressPlugin } from "../dist/index.js";
 
 const systemPrompt = "固定前缀\n保留空格  与标点。";
 const observer = { text() {}, notice() {} };
@@ -200,4 +200,90 @@ test("审批续跑重建 RunScope 后沿用冷却，包括从会话文件重启"
       resumed.model.assertExhausted();
     });
   }
+});
+
+test("证据驱动停滞检测命中只读探索空转与同路径错误振荡，正常验证推进零误报，且支持规则门控 Judge", async t => {
+  const mkRound = (name, args, resultText, isError = false) => ({
+    content: [{ type: "toolCall", id: `c-${Math.random()}`, name, arguments: args }],
+    results: [{ role: "toolResult", toolCallId: "x", toolName: name, content: [{ type: "text", text: resultText }], isError, timestamp: 1 }],
+  });
+
+  // 1. 复现 bench 06/08 真实停滞：每轮都换不同的 rg / sed / read 参数，旧精确匹配规则 0 触发，新规则命中 read-only-spin。
+  const spinRounds = [
+    mkRound("read", { path: "src/a.ts", offset: 1, limit: 80 }, "line 1"),
+    mkRound("bash", { command: "rg -n 'foo' src/" }, "src/a.ts:10"),
+    mkRound("bash", { command: "sed -n '1,60p' src/b.ts" }, "code"),
+    mkRound("read", { path: "src/c.ts", offset: 20, limit: 50 }, "line 20"),
+    mkRound("bash", { command: "git diff --stat" }, "0 files"),
+    mkRound("bash", { command: "rg -n 'bar' packages/" }, "packages/x.ts:5"),
+  ];
+  assert.equal(detectStallSignal(spinRounds), "read-only-spin");
+
+  // 2. 正常推进轨迹（探索后执行测试/构建命令或写入）绝不误报。
+  const healthyRounds = [
+    ...spinRounds.slice(0, 4),
+    mkRound("bash", { command: "npm test" }, "41/41 passed"),
+    mkRound("read", { path: "src/a.ts" }, "checked"),
+  ];
+  assert.equal(detectStallSignal(healthyRounds), "none");
+
+  // 3. 反复改同一文件却反复撞同一报错签名 -> error-oscillation。
+  const oscillatingRounds = [
+    mkRound("edit", { path: "src/types.py", oldText: "a", newText: "b" }, "ok"),
+    mkRound("bash", { command: "pytest tests/test_choice.py" }, "AssertionError: expected Mode.FAST on line 42", true),
+    mkRound("edit", { path: "src/types.py", oldText: "b", newText: "c" }, "ok"),
+    mkRound("bash", { command: "pytest tests/test_choice.py" }, "AssertionError: expected Mode.FAST on line 48", true),
+  ];
+  assert.equal(detectStallSignal(oscillatingRounds), "error-oscillation");
+
+  // 4. judgeOnSuspectOnly: 正常探索未达空转阈值时 0 次 Judge 请求，命中空转后触发 1 次 Judge 复核并可否决。
+  const url = "http://judge.invalid/gated";
+  let judgeCalls = 0;
+  const mock = createMockFetch([{
+    url,
+    handle({ body }) {
+      judgeCalls++;
+      const payload = JSON.parse(JSON.parse(body).input);
+      assert.equal(payload.signal, "read-only-spin");
+      return Response.json({ choice: "stalled" });
+    },
+  }]);
+  const cwd = (await tempProject(t)).cwd;
+  const model = createFakeModel([
+    assistantReply({ stopReason: "toolUse", content: [{ type: "toolCall", id: "r1", name: "read", arguments: { path: "a.ts" } }] }),
+    assistantReply({ stopReason: "toolUse", content: [{ type: "toolCall", id: "r2", name: "read", arguments: { path: "b.ts" } }] }),
+    assistantReply({ stopReason: "toolUse", content: [{ type: "toolCall", id: "r3", name: "read", arguments: { path: "c.ts" } }] }),
+    completed,
+  ]);
+  const app = await boot([
+    memoryStorePlugin(), sessionPlugin({ cwd }), model.plugin, hooksPlugin(), toolsPlugin(),
+    {
+      name: "read-fixture", requires: [ToolsToken],
+      setup(ctx) {
+        ctx.provide(ExecutionEnvironmentToken, { kind: "test", root: cwd });
+        return ctx.get(ToolsToken).register(ctx.name, {
+          schema: { name: "read", description: "读文件", parameters: { type: "object" } },
+          effects: { readOnly: true },
+          async execute(args) { return { content: [{ type: "text", text: `内容:${args.path}` }] }; },
+        });
+      },
+    },
+    httpJudgePlugin({ url, protocol: "local-http", authMode: "none", model: "fake-judge", explicitZero: true, fetch: mock.fetch }),
+    taskMonitorPlugin({
+      triggerRounds: 2, windowSize: 2, cooldownSteps: 1, readOnlySpinRounds: 3,
+      useJudge: true, judgeOnSuspectOnly: true, recordEvents: true,
+    }),
+    contextPlugin(), serialExecutorPlugin(),
+    loopPlugin({ systemPrompt, sources: [], plugins: [] }),
+  ]);
+  t.after(() => app.close());
+  assert.equal((await app.get(LoopToken).run("修复模块", observer)).status, "completed");
+  assert.equal(judgeCalls, 1);
+  const events = app.get(SessionToken).records().filter(r => r.type === "plugin-event" && r.owner === "task-monitor");
+  assert.deepEqual(events.map(e => [e.payload.step, e.payload.assessment, e.payload.source, e.payload.signal ?? null]), [
+    [2, "on_track", "rules", null],
+    [3, "stalled", "judge", "read-only-spin"],
+  ]);
+  mock.assertExhausted();
+  model.assertExhausted();
 });

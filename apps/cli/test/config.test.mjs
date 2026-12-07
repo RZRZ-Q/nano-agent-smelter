@@ -111,3 +111,15 @@ test("DeepSeek 的窗口与角色输出跟随官方模式，显式限制仍生�
   assert.equal(custom.budget.maxOutputTokens, 16_384);
   assert.equal(custom.group.compact.thinking, "off");
 });
+
+test("解析 --preset、--verify-cmd 与 --verify-inputs 选项", async t => {
+  await tempProject(t);
+  const parsed = parseArgs(["--preset", "coding", "--verify-cmd", "npm test", "--verify-inputs", "src,package.json", "--verify-inputs", "tests"]);
+  assert.equal(parsed.preset, "coding");
+  assert.equal(parsed.verifyCmd, "npm test");
+  assert.deepEqual(parsed.verifyInputs, ["src", "package.json", "tests"]);
+  assert.equal(parseArgs(["--preset", "review"]).preset, "review");
+  assert.throws(() => parseArgs(["--preset", "unknown"]), /--preset/);
+  assert.throws(() => parseArgs(["--verify-cmd", "   "]), /--verify-cmd/);
+  assert.throws(() => parseArgs(["--verify-inputs", " , "]), /--verify-inputs/);
+});

@@ -17,6 +17,18 @@ const presets = {
 
 export type CliProvider = keyof typeof presets;
 const providers = Object.keys(presets) as CliProvider[];
+export type CliPreset = "coding" | "review";
+const cliPresets = ["coding", "review"] as const;
+const presetPrompts: Record<CliPreset, string> = {
+  coding: "代码修改规范：定位根因并核查同类边界泛化（连续结构、嵌套或跨文件引用、隐藏或边缘状态），不只修单条复现示例；为修复补充先失败后通过的行为级回归测试（避免脆弱的源码字符串匹配断言）；交付前基于最终源码重跑验证。",
+  review: "代码审查规范：优先核对变更与调用路径、边界条件及测试证据，每条结论指向具体文件与行号，避免无证据推测或超出范围的重构。",
+};
+export function presetPrompt(preset: CliPreset): string {
+  return presetPrompts[preset];
+}
+export function isCliPreset(value: unknown): value is CliPreset {
+  return value === "coding" || value === "review";
+}
 const thinkingLevels = { off: "off", minimal: "low", low: "low", medium: "medium", high: "high", xhigh: "max" } as const;
 const thinkingOptions = Object.keys(thinkingLevels) as (keyof typeof thinkingLevels)[];
 type BudgetLimits = Pick<BudgetPolicy, "maxUsd" | "maxRequests">;
@@ -47,6 +59,9 @@ export interface CliConfig {
   loadIdentity: boolean;
   budget?: BudgetPolicy | BudgetLimits;
   approval?: "deny" | "checkpoint";
+  preset?: CliPreset;
+  verifyCmd?: string;
+  verifyInputs?: string[];
   plain: boolean;
   print?: boolean;
   prompt?: string;
@@ -82,6 +97,9 @@ const options = {
   "load-identity": { type: "boolean" },
   budget: { type: "string" },
   approval: { type: "string" },
+  preset: { type: "string" },
+  "verify-cmd": { type: "string" },
+  "verify-inputs": { type: "string", multiple: true },
   plain: { type: "boolean" },
   print: { type: "boolean", short: "p" },
   prompt: { type: "string" },
@@ -159,8 +177,13 @@ export function parseArgs(argv: readonly string[]): CliConfig {
     values["list-sessions"], values["no-session"]].filter(Boolean).length > 1) {
     throw new Error("--session、--resume、--continue、--list-sessions、--no-session 只能使用一个");
   }
-  for (const option of ["session", "resume", "cwd", "base-url", "api-key-env"] as const) {
+  for (const option of ["session", "resume", "cwd", "base-url", "api-key-env", "verify-cmd"] as const) {
     if (values[option] !== undefined && !values[option].trim()) throw new Error(`--${option} 需要非空参数值`);
+  }
+  const verifyInputs = values["verify-inputs"] === undefined ? undefined
+    : values["verify-inputs"].flatMap((raw) => raw.split(",")).map((item) => item.trim()).filter(Boolean);
+  if (values["verify-inputs"] !== undefined && !verifyInputs?.length) {
+    throw new Error("--verify-inputs 需要至少一个相对路径");
   }
   if (values.prompt !== undefined && positionals.length) {
     throw new Error("--prompt 与位置参数提示词只能使用一种");
@@ -215,6 +238,9 @@ export function parseArgs(argv: readonly string[]): CliConfig {
     loadIdentity: values["load-identity"] ?? false,
     budget: readBudget(values.budget),
     approval: values.approval === undefined ? undefined : readChoice(values.approval, ["deny", "checkpoint"] as const, "--approval"),
+    ...(values.preset === undefined ? {} : { preset: readChoice(values.preset, cliPresets, "--preset") }),
+    ...(values["verify-cmd"] === undefined ? {} : { verifyCmd: values["verify-cmd"].trim() }),
+    ...(verifyInputs === undefined ? {} : { verifyInputs }),
     plain: values.plain ?? false,
     ...(values.print ? { print: true } : {}),
     prompt: values.prompt ?? (positionals.length ? positionals.join(" ") : undefined),
@@ -360,6 +386,9 @@ export const cliHelp = `用法：smelter [选项] [提示词…]
   --budget <配置>              maxUsd=0.5,maxRequests=20 或完整预算 JSON
   --approval <deny|checkpoint> 工具审批，默认不启用
                                deny 仅允许只读工具，checkpoint 对其他工具调用挂起待批
+  --preset <coding|review>     启用内置任务工作流提示预设
+  --verify-cmd <命令>          装配最终版本自动验收命令（基于 Git 输入指纹）
+  --verify-inputs <路径,...>   验收指纹跟踪的相对 Git 路径，默认 "."，可重复
   -e, --extension <路径[#导出名]>  加载插件，可重复，兼容 --plugin
   --replace <内置插件名=路径[#导出名]>  替换内置插件，可重复
                                例如 model-registry=./model.mjs#factory

@@ -5,14 +5,14 @@ import {
   CommandsToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile,
   historyReadPlugin, hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile,
   readSessionLog, sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
-  type RunResult, type SlashCommand, type SlashCommandContext, type Store,
+  type RunResult, type SlashCommand, type SlashCommandContext, type Store, type ToolDefinition,
 } from "@smelter/core";
 import { boot, type App, type BootEntry, type Plugin } from "@smelter/kernel";
 import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
-import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin } from "@smelter/pack-super-agent";
+import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin, verificationPlugin } from "@smelter/pack-super-agent";
 import { resourcesPlugin } from "@smelter/resources";
 import { bashPlugin, editPlugin, hostEnvironmentPlugin, readPlugin, writePlugin } from "@smelter/tools";
-import { isProvider, loadExternalPlugins, resolveModelConfig, type CliConfig } from "./config.js";
+import { isCliPreset, isProvider, loadExternalPlugins, presetPrompt, resolveModelConfig, type CliConfig } from "./config.js";
 import { approvalPresetPlugin } from "./preset-approval.js";
 
 export * from "./config.js";
@@ -140,10 +140,39 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const approval = config.approval
     ?? (saved?.approval === "deny" || saved?.approval === "checkpoint" ? saved.approval : undefined);
   const approvalPreset = approval && approvalPresetPlugin({ mode: approval });
+  const preset = config.preset ?? (isCliPreset(saved?.preset) ? saved.preset : undefined);
+  const verifyCmd = config.verifyCmd ?? (typeof saved?.verifyCmd === "string" && saved.verifyCmd.trim() ? saved.verifyCmd : undefined);
+  const verifyInputs = config.verifyInputs ?? (Array.isArray(saved?.verifyInputs)
+    ? saved.verifyInputs.filter((item): item is string => typeof item === "string" && item.trim().length > 0) : undefined);
+  if (verifyInputs !== undefined && verifyCmd === undefined) {
+    throw new Error("--verify-inputs 需要同时指定 --verify-cmd");
+  }
+  const verifyCheck: ToolDefinition | undefined = verifyCmd === undefined ? undefined : {
+    schema: { name: "cli_verify", description: "执行 CLI 配置的最终版本验收命令", parameters: { type: "object", additionalProperties: false } },
+    effects: { readOnly: true },
+    async execute(_args, context) {
+      const outcome = await context.environment.spawn({
+        command: "/bin/bash",
+        args: ["--noprofile", "--norc", "-c", verifyCmd],
+        cwd: context.cwd,
+        timeoutMs: 120_000,
+      }, context.signal);
+      const combined = [outcome.stdout.trim(), outcome.stderr.trim()].filter(Boolean).join("\n");
+      const bounded = combined.length > 16_384 ? `…（已截断前段输出）\n${combined.slice(-16_384)}` : combined;
+      const failed = outcome.code !== 0 || outcome.timedOut || outcome.cancelled || outcome.error !== undefined;
+      const summary = outcome.error
+        ? `执行失败：${outcome.error}`
+        : outcome.timedOut
+          ? "验收命令超时"
+          : `退出码 ${outcome.code ?? "null"}${bounded ? `\n${bounded}` : ""}`;
+      return { isError: failed, content: [{ type: "text", text: summary }] };
+    },
+  };
+  const cliVerificationPlugin = verifyCheck && verificationPlugin({ check: verifyCheck, inputs: verifyInputs ?? ["."] });
   const baseSystem = config.system ?? (typeof saved?.system === "string" ? saved.system : "");
   const appendSystemPrompt = config.appendSystemPrompt ?? (config.system === undefined && Array.isArray(saved?.appendSystemPrompt)
     ? saved.appendSystemPrompt.filter((part): part is string => typeof part === "string") : undefined);
-  const system = [...(baseSystem ? [baseSystem] : []), ...(appendSystemPrompt ?? [])].join("\n\n");
+  const system = [...(baseSystem ? [baseSystem] : []), ...(preset ? [presetPrompt(preset)] : []), ...(appendSystemPrompt ?? [])].join("\n\n");
   const memory = config.memory ?? (saved?.memory === "read" || saved?.memory === "project" ? saved.memory : "off");
   const toolNames = config.tools ?? (Array.isArray(saved?.tools)
     ? saved.tools.filter((name): name is string => typeof name === "string") : undefined);
@@ -197,7 +226,9 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     executor, commandsPlugin(), coreCommandsPlugin(),
   ];
   const targets = new Set([...basePlugins, ...workflowPlugins].map(({ name }) => name).concat(
-    "model-registry", "context", "loop", ...(budget ? ["budget-ledger"] : []), ...(approvalPreset ? [approvalPreset.name] : []),
+    "model-registry", "context", "loop", ...(budget ? ["budget-ledger"] : []),
+    ...(cliVerificationPlugin ? [cliVerificationPlugin.name] : []),
+    ...(approvalPreset ? [approvalPreset.name] : []),
   ));
   const replacements = new Map<string, string>();
   for (const { target, spec } of config.replacements) {
@@ -290,6 +321,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   }
   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
   install("context", () => contextPlugin(activeLimits));
+  if (cliVerificationPlugin) install(cliVerificationPlugin.name, () => cliVerificationPlugin);
   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
   if (toolNames !== undefined) add({
     name: "cli-tool-filter", requires: [ToolsToken],
@@ -301,6 +333,9 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
     metadata: {
       system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
+      ...(preset ? { preset } : {}),
+      ...(verifyCmd !== undefined ? { verifyCmd } : {}),
+      ...(verifyInputs !== undefined ? { verifyInputs } : {}),
       ...(external.length && !legacyCheckpoint ? { extensionScheduling: "ready" } : {}),
       externalModel: replacesModel,
       customBaseUrl: endpoint ? customBaseUrl : undefined,
