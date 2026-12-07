@@ -122,3 +122,22 @@ test("kernel 预取消信号在空插件列表时也会立即中止", async () =
     (err) => err === reason,
   );
 });
+
+test("就绪组等待传递依赖，无法推进时列出阻塞项并按实际顺序回滚", async () => {
+  const a = token("A"), b = token("B"), model = token("model"), missing = token("missing");
+  const log = [];
+  function plugin(name, requires, provides) {
+    return { name, requires, setup(ctx) {
+      log.push(name);
+      if (provides) ctx.provide(provides, true);
+      ctx.defer(() => { log.push("close " + name); });
+    } };
+  }
+  await assert.rejects(boot([
+    { whenReady: [plugin("consumer", [b]), plugin("middle", [a], b), plugin("source", [model], a),
+      plugin("ready1", []), plugin("ready2", []), plugin("unresolved", [missing])] },
+    plugin("registry", [], model), plugin("seal", []),
+  ]), /unresolved.*missing/);
+  const installed = ["ready1", "ready2", "registry", "source", "middle", "consumer", "seal"];
+  assert.deepEqual(log, [...installed, ...installed.toReversed().map(n => "close " + n)]);
+});

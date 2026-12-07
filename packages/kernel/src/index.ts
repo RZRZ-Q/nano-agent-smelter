@@ -35,7 +35,10 @@ export function token<T>(name: string): Token<T> {
   return { key: Symbol(name), name };
 }
 
-export async function boot(plugins: readonly Plugin[], options: BootOptions = {}): Promise<App> {
+/** 普通列表严格按序安装；组内插件从此位置起，在依赖就绪时插入。 */
+export type BootEntry = Plugin | { readonly whenReady: readonly Plugin[] };
+
+export async function boot(plugins: readonly BootEntry[], options: BootOptions = {}): Promise<App> {
   const signal = options.signal ?? new AbortController().signal;
   const services = new Map<symbol, unknown>();
   const names = new Set<string>();
@@ -50,6 +53,27 @@ export async function boot(plugins: readonly Plugin[], options: BootOptions = {}
 
   function has(service: Token<unknown>): boolean {
     return services.has(service.key);
+  }
+
+  function* installationOrder(): Generator<Plugin> {
+    const waiting: Plugin[] = [];
+    function* ready(): Generator<Plugin> {
+      for (;;) {
+        const index = waiting.findIndex(plugin => plugin.requires.every(has));
+        if (index < 0) return;
+        yield waiting.splice(index, 1)[0];
+      }
+    }
+    for (const entry of plugins) {
+      if ("whenReady" in entry) waiting.push(...entry.whenReady);
+      else {
+        yield* ready();
+        yield entry;
+      }
+    }
+    yield* ready();
+    if (waiting.length) throw new Error(waiting.map(p =>
+      `插件 ${p.name} 缺少依赖：${p.requires.filter(t => !has(t)).map(t => t.name).join("、")}`).join("；"));
   }
 
   async function disposeAll(): Promise<unknown[]> {
@@ -70,7 +94,7 @@ export async function boot(plugins: readonly Plugin[], options: BootOptions = {}
 
   try {
     signal.throwIfAborted();
-    for (const plugin of plugins) {
+    for (const plugin of installationOrder()) {
       signal.throwIfAborted();
       if (names.has(plugin.name)) {
         throw new Error(`插件名称重复：${plugin.name}`);

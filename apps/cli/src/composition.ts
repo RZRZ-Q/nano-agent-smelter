@@ -2,13 +2,12 @@ import { realpath, stat, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { resolve } from "node:path";
 import {
-  BudgetLedgerToken, CommandsToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken,
-  ModelToken, ResourcesToken, SessionToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile,
+  CommandsToken, StoreToken, ToolsToken, commandsPlugin, contextPlugin, continueSessionFile,
   historyReadPlugin, hashPayload, hooksPlugin, jsonlStorePlugin, loopPlugin, memoryStorePlugin, newSessionFile,
   readSessionLog, sessionPlugin, toolsPlugin, type ConfigurationRecord, type Observer, type RunLimits,
   type RunResult, type SlashCommand, type SlashCommandContext, type Store,
 } from "@smelter/core";
-import { boot, type App, type Plugin } from "@smelter/kernel";
+import { boot, type App, type BootEntry, type Plugin } from "@smelter/kernel";
 import { budgetLedgerPlugin, formatUsage, modelRegistryPlugin, parseBudgetPolicy, summarizeUsage } from "@smelter/models";
 import { concurrentExecutorPlugin, handoffPlugin, sessionBranchPlugin } from "@smelter/pack-super-agent";
 import { resourcesPlugin } from "@smelter/resources";
@@ -265,7 +264,7 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
   const overriding = new Map([...replacements].map(([target, spec], index) => [target, {
     plugin: imported[index], source: resolve(cwd, spec),
   }]));
-  const plugins: Plugin[] = [];
+  const plugins: BootEntry[] = [];
   const provenance: ConfigurationRecord["plugins"] = [];
   function add(plugin: Plugin, source = "builtin") {
     plugins.push(plugin);
@@ -284,27 +283,13 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     install(plugin.name, () => plugin);
   }
   if (policy) install("budget-ledger", () => budgetLedgerPlugin(policy, { useSession: true }));
-  const preModelTokens = new Set<symbol>([
-    StoreToken.key, SessionToken.key, ExecutionEnvironmentToken.key, HooksToken.key,
-    ToolsToken.key, ResourcesToken.key, ExecutorToken.key, CommandsToken.key, BudgetLedgerToken.key,
-  ]);
-  const staged: [typeof external, typeof external, typeof external, typeof external] = [[], [], [], []];
-  let highestStage = 0;
-  for (const entry of external) {
-    const requires = entry.plugin.requires;
-    const ownStage = requires.includes(LoopToken) ? 3
-      : requires.includes(ContextToken) ? 2
-      : requires.includes(ModelToken) ? 1
-      : requires.some((token) => !preModelTokens.has(token.key)) ? highestStage : 0;
-    if (ownStage > highestStage) highestStage = ownStage;
-    staged[ownStage].push(entry);
+  const legacyCheckpoint = suspended && previous?.metadata?.extensionScheduling === undefined;
+  if (external.length) {
+    plugins.push({ whenReady: external.map(entry => entry.plugin) });
+    provenance.push(...external.map(({ plugin, source }) => ({ name: plugin.name, source })));
   }
-  const [beforeModel, afterModel, afterContext, afterLoop] = staged;
-  for (const { plugin, source } of beforeModel) add(plugin, source);
   install("model-registry", () => modelRegistryPlugin({ ...model!, bindBudgetLedger }));
-  for (const { plugin, source } of afterModel) add(plugin, source);
   install("context", () => contextPlugin(activeLimits));
-  for (const { plugin, source } of afterContext) add(plugin, source);
   if (approvalPreset) install(approvalPreset.name, () => approvalPreset);
   if (toolNames !== undefined) add({
     name: "cli-tool-filter", requires: [ToolsToken],
@@ -316,13 +301,24 @@ export async function composeApp(config: CliConfig, options: ComposeOptions = {}
     budgetPolicy: suspended && inheritedBudget ? inheritedBudget : policy,
     metadata: {
       system: baseSystem, appendSystemPrompt, memory, skills, loadIdentity, approval, tools: toolNames,
+      ...(external.length && !legacyCheckpoint ? { extensionScheduling: "ready" } : {}),
       externalModel: replacesModel,
       customBaseUrl: endpoint ? customBaseUrl : undefined,
       customApiKeyEnv: endpoint ? config.apiKeyEnv !== undefined : undefined,
       endpointHash,
     },
   }, { ...activeLimits, bindBudgetLedger }));
-  for (const { plugin, source } of afterLoop) add(plugin, source);
+  // 旧断点只记录了已采用的安装顺序，恢复时按该顺序重建原审批策略。
+  if (legacyCheckpoint && external.length && previous) {
+    const entries = plugins.flatMap(entry => "whenReady" in entry ? [...entry.whenReady] : [entry]);
+    const byName = new Map(entries.map((plugin, i) => [plugin.name, { plugin, source: provenance[i].source }]));
+    if (byName.size !== entries.length || entries.length !== previous.plugins.length ||
+        !previous.plugins.every(p => byName.get(p.name)?.source === p.source)) {
+      throw new Error("待审批任务的插件配置已改变，必须使用原配置续跑");
+    }
+    plugins.splice(0, plugins.length, ...previous.plugins.map(p => byName.get(p.name)!.plugin));
+    provenance.splice(0, provenance.length, ...previous.plugins);
+  }
   const app = await boot(plugins, { signal });
   booted = true;
   return app;

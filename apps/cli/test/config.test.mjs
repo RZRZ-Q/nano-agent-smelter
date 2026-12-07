@@ -74,3 +74,21 @@ test("系统提示词和扩展别名保留参数顺序，禁用工具优先", as
   assert.deepEqual(parseArgs(["--no-tools", "--tools", "read"]).tools, []);
   assert.deepEqual(parseArgs(["-t", "read", "--no-tools"]).tools, []);
 });
+
+test("DeepSeek 的窗口与角色输出跟随官方模式，显式限制仍生效", async t => {
+  const { env } = await tempProject(t);
+  const resolve = (model, ...args) => resolveModelConfig(parseArgs(["--model", model, ...args]), env);
+  for (const [args, output] of [[[], 65_536], [["--thinking", "off"], 8_192], [["--thinking", "low"], 65_536], [["--thinking", "xhigh"], 131_072]]) {
+    for (const model of ["deepseek-flash", "deepseek-v4-pro"]) {
+      const { registry, group } = resolve(`deepseek/${model}`, ...args);
+      assert.deepEqual(registry.models[model].limits, { contextWindow: 1_000_000, maxOutputTokens: output });
+      assert.equal(group.lead.maxOutputTokens, output);
+      assert.equal(group.compact.maxOutputTokens, output);
+    }
+  }
+  assert.equal(resolve("deepseek/deepseek-flash", "--max-context-tokens", "8192").group.lead.maxOutputTokens, 2048);
+  assert.equal(resolve("deepseek/deepseek-flash", "--max-output-tokens", "1234").group.lead.maxOutputTokens, 1234);
+  assert.deepEqual(resolve("vllm/deepseek-flash").registry.models["deepseek-flash"].limits, {
+    contextWindow: 32_768, maxOutputTokens: 4_096,
+  });
+});

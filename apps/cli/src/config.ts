@@ -241,8 +241,14 @@ export function resolveModelConfig(config: CliConfig, env: NodeJS.ProcessEnv = p
   if (!model?.trim()) throw new Error("请通过 --model 或 SMELTER_MODEL 指定模型");
   const apiKeyEnv = config.apiKeyEnv ?? (base.origin === presetBase.origin ? preset.apiKeyEnv : undefined);
   const authMode = apiKeyEnv ? (preset.adapter === "anthropic-compat" ? "x-api-key" : "bearer") : "none";
-  const contextWindow = config.maxContextTokens ?? 32_768;
-  const maxOutputTokens = config.maxOutputTokens ?? Math.max(1, Math.min(4_096, Math.floor(contextWindow / 4)));
+  const deepseekV4 = provider === "deepseek" && (model === "deepseek-flash" || model === "deepseek-v4-pro");
+  const contextWindow = config.maxContextTokens ?? (deepseekV4 ? 1_000_000 : 32_768);
+  let defaultOutput = 4_096;
+  if (deepseekV4) {
+    // 官方 Chat Completions 的缺省输出随思考模式变化，未指定时开启 high。
+    defaultOutput = config.thinking === "off" ? 8_192 : config.thinking === "max" ? 131_072 : 65_536;
+  }
+  const maxOutputTokens = config.maxOutputTokens ?? Math.max(1, Math.min(defaultOutput, Math.floor(contextWindow / 4)));
   const endpoint: ModelEndpoint = {
     provider,
     adapter: preset.adapter,
