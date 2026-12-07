@@ -42,7 +42,8 @@ export interface SessionIngressOptions {
   signal?: AbortSignal;
   decidedBy?: string;
   commandAccess?: "none" | "approval";
-  onCommitted?(session: Session, result: SessionMessageResult): Awaitable<void>;
+  inputId?: string;
+  onCommitted?(session: Session, result: SessionMessageResult, replayed?: boolean): Awaitable<void>;
 }
 
 export type SessionMessageResult =
@@ -126,6 +127,35 @@ function approvalText(result: ApprovalResolution): string {
     case "already-decided": return `审批 ${checkpointId} 已有决议。`;
     case "pending": return `审批 ${checkpointId} 仍待处理，任务状态为 ${result.run.status}。`;
     case "resolved": return `已${result.decision === "approved" ? "批准" : "拒绝"}审批 ${checkpointId}，任务状态为 ${result.run.status}。`;
+  }
+}
+
+// 输入与 run-start、审批决定或 supplement 同条落盘，进程可在回执写入前退出。
+function replayInput(records: readonly SessionRecord[], inputId: string): SessionMessageResult | undefined {
+  const journal = records.values();
+  for (const input of journal) {
+    if (!("inputId" in input) || input.inputId !== inputId) continue;
+    if (input.type === "supplement") return { kind: "supplement", supplement: input, text: "" };
+    if (input.type === "checkpoint" && input.action === "suspended") continue;
+    const runId = input.type === "run-start" ? input.runId : input.checkpoint.runId;
+    let text = "";
+    for (const record of journal) {
+      if (record.type === "message" && record.runId === runId && record.message.role === "assistant") {
+        for (const block of record.message.content) if (block.type === "text") text += block.text;
+      }
+      if (record.type !== "run-end" || record.result.runId !== runId) continue;
+      const run = record.result;
+      if (run.status === "failed" || run.status === "cancelled") {
+        throw new SessionPoolError("busy", 409,
+          `输入对应的任务以 ${run.status} 结束${run.reason ? `（${run.reason}）` : ""}，未写入通道回执，需核查后重试`);
+      }
+      if (input.type === "run-start") return { kind: "run", run, text };
+      const decision = input.action === "approved" ? "approved" : "rejected";
+      const approval: ApprovalResolution = { status: "resolved", checkpointId: input.checkpoint.id, decision, run };
+      return { kind: "command", command: decision === "approved" ? "approve" : "reject", run, approval,
+        text: [text, approvalText(approval)].filter(Boolean).join("\n") };
+    }
+    throw new SessionPoolError("busy", 409, "输入已写入会话，尚无已提交的任务终态");
   }
 }
 
@@ -240,13 +270,20 @@ export class SessionPool {
     }
     const signal = this.signal(options.signal);
     return this.useSession(sessionId, true, signal, async (entry, app) => {
+      const session = app.get(SessionToken);
+      const inputId = options.inputId;
+      const saved = inputId && replayInput(session.records(), inputId);
+      if (saved) {
+        await options.onCommitted?.(session, saved, true);
+        return saved;
+      }
       const loop = app.get(LoopToken);
       const capture = this.observer(sessionId, observer);
       if (!command) {
         if (entry.running === "run" || entry.running === "approval") {
           let supplement: SupplementRecord;
           try {
-            supplement = await loop.supplement(input);
+            supplement = await loop.supplement(input, inputId);
           } catch (error) {
             if (error instanceof Error && error.message === "当前任务无法接收补充") {
               throw new SessionPoolError("busy", 409, "当前任务已停止接收补充，请稍后重试", { cause: error });
@@ -255,17 +292,16 @@ export class SessionPool {
           }
           await this.options.onEvent?.(sessionId, { type: "supplement", supplement });
           const response: SessionMessageResult = { kind: "supplement", supplement, text: "" };
-          await options.onCommitted?.(app.get(SessionToken), response);
+          await options.onCommitted?.(session, response);
           return response;
         }
-        const run = await this.startRun(entry, app, input, capture.observe, { signal });
+        const run = await this.startRun(entry, app, input, capture.observe, { signal, inputId });
         const response: SessionMessageResult = { kind: "run", run, text: capture.text };
-        await options.onCommitted?.(app.get(SessionToken), response);
+        await options.onCommitted?.(session, response);
         return response;
       }
 
       if (approvalCommand) {
-        const session = app.get(SessionToken);
         const match = /^(\S+)(?:\s+([\s\S]+))?$/.exec(args.trim());
         const pending = session.pendingCheckpoints();
         const checkpointId = match?.[1] ?? (pending.length === 1 ? pending[0].id : undefined);
@@ -274,7 +310,7 @@ export class SessionPool {
         }
         const approval = await this.runExclusive(entry, "approval", () => resolveApprovalCommand(loop, session, {
           checkpointId, decision: command === "approve" ? "approved" : "rejected", reason: match?.[2],
-          observe: capture.observe, decidedBy: options.decidedBy, signal,
+          observe: capture.observe, decidedBy: options.decidedBy, signal, inputId,
         }));
         await capture.write(command, `${capture.text ? "\n" : ""}${approvalText(approval)}`);
         const response: SessionMessageResult = { kind: "command", command, text: capture.text, run: capture.run, approval };
@@ -364,7 +400,11 @@ export class SessionPool {
   ): Promise<{ reply: T | null; delivered: boolean } | undefined> {
     validateSessionId(sessionId);
     let records: readonly SessionRecord[] | undefined;
-    const live = this.entries.get(sessionId);
+    let live = this.entries.get(sessionId);
+    while (live?.closing) {
+      await live.closing;
+      live = this.entries.get(sessionId);
+    }
     if (live?.app && !live.closing) {
       records = live.app.get(SessionToken).records();
     } else {

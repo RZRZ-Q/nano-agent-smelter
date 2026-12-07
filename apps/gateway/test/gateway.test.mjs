@@ -332,6 +332,7 @@ test("HTTP 消息与会话详情基于已保存记录，分别统计已知 token
   assert.deepEqual(details.usage.roles.lead, {
     requests: 2, responses: 2, unansweredRequests: 0,
     tokens: { input: 17, output: 3, cacheRead: 7, cacheWrite: 2 },
+    cacheUsage: { input: 17, cacheRead: 7, cacheWrite: 2, unreported: 0 },
     unknownUsage: 1, apiUsd: 0.375, catalogUsd: null, explicitZeroCalls: 0, unknownCost: 1,
   });
   await gateway.close();
@@ -646,6 +647,143 @@ test("Gateway 重启后，首次回执失败的 Webhook 消息重投时只补发
   assert.equal(totalModelCalls, 1);
   const savedLog = await readSessionLog(runtime.opened[0].sessionLogPath);
   assert.equal(savedLog.runs.filter((run) => run.status === "completed").length, 1);
+});
+
+test("工具已执行且 run-end 已提交时，重启重投仅恢复原回答", async t => {
+  const runtime = await fixture(t, { turns: { inbox: [toolTurn(), assistantReply({ text: "记录已完成" })] } });
+  const memory = createMemoryChannel("local");
+  const message = { conversationId: "inbox", senderId: "user", id: "one", text: "记录", timestamp: Date.now() };
+  const first = await runtime.gateway({ channels: [memory], onEvent(_id, event) {
+    if (event.type === "end") throw new Error("结束观察器故障");
+  } });
+  await first.start({ listen: false });
+  await assert.rejects(memory.receive(message), /结束观察器故障/);
+  await first.close();
+  const { sessionLogPath } = runtime.opened[0];
+  const before = await readSessionLog(sessionLogPath);
+  assert.equal(before.runs[0].status, "completed");
+  assert.equal(before.records.some(r => r.type === "plugin-event" && r.eventType === "channel-committed"), false);
+  const second = await runtime.gateway({ channels: [memory] });
+  await second.start({ listen: false });
+  await memory.receive(message);
+  await memory.receive(message);
+  assert.deepEqual(memory.replies.map(reply => reply.text), ["记录已完成"]);
+  assert.equal(runtime.executions.length, 1);
+  assert.equal(runtime.opened.reduce((sum, item) => sum + item.model.calls.length, 0), 2);
+  assert.equal((await second.pool.getSession("inbox")).messages.filter(item => item.role === "user").length, 1);
+  await second.close();
+
+  // 模拟锁外查询刚好错过了前一个实例写入的送达标记。
+  const late = await runtime.gateway({ channels: [memory] });
+  t.mock.method(late.pool, "findChannelDelivery", async () => undefined, { times: 1 });
+  await late.start({ listen: false });
+  await memory.receive(message);
+  assert.equal(memory.replies.length, 1);
+  await late.close();
+
+  // 同一份日志停在工具已执行、run-end 尚未写入的位置。
+  const end = before.records.findIndex(record => record.type === "run-end");
+  await writeFile(sessionLogPath, before.records.slice(0, end).map(record => JSON.stringify(record) + "\n").join(""));
+  const interrupted = await runtime.gateway({ channels: [memory] });
+  await interrupted.start({ listen: false });
+  await assert.rejects(memory.receive(message), /尚无已提交的任务终态/);
+  assert.equal(runtime.executions.length, 1);
+});
+
+test("审批结束观察器故障后重投无需再次决定，可恢复原续跑结果", async t => {
+  const turns = { inbox: [toolTurn(), assistantReply({ text: "已处理" })] };
+  const runtime = await fixture(t, { approval: true, turns });
+  const memory = createMemoryChannel("local");
+  const common = { channels: [memory], channelApprovers: () => true };
+  const first = await runtime.gateway({ ...common, onEvent(_id, event) {
+    if (event.type === "end" && event.result.status === "completed") throw new Error("结束观察器故障");
+  } });
+  const inbound = { conversationId: "inbox", senderId: "reviewer", timestamp: Date.now() };
+  await first.start({ listen: false });
+  await memory.receive({ ...inbound, id: "ask", text: "记录" });
+  const decision = { ...inbound, id: "decision", text: "/approve" };
+  await assert.rejects(memory.receive(decision), /结束观察器故障/);
+  await first.close();
+  const second = await runtime.gateway(common);
+  await second.start({ listen: false });
+  await memory.receive(decision);
+  assert.equal(memory.replies.at(-1).replyToId, "decision");
+  assert.match(memory.replies.at(-1).text, /已处理\n已批准审批 .*completed/);
+  assert.equal(runtime.executions.length, 1);
+  assert.equal(runtime.opened.reduce((sum, item) => sum + item.model.calls.length, 0), 2);
+});
+
+test("补充已落盘时重投不新增补充或模型轮次", async t => {
+  const entered = Promise.withResolvers();
+  const release = Promise.withResolvers();
+  const runtime = await fixture(t, { turns: { inbox: [async () => {
+    entered.resolve();
+    await release.promise;
+    return assistantReply({ text: "收到" });
+  }, assistantReply({ text: "已合并" })] } });
+  const memory = createMemoryChannel("local");
+  const first = await runtime.gateway({ channels: [memory], onEvent(_id, event) {
+    if (event.type === "supplement") throw new Error("补充观察器故障");
+  } });
+  const inbound = { conversationId: "inbox", senderId: "user", timestamp: Date.now() };
+  const extra = { ...inbound, id: "extra", text: "补充要求" };
+  await first.start({ listen: false });
+  const running = memory.receive({ ...inbound, id: "main", text: "开始" });
+  try {
+    await entered.promise;
+    await assert.rejects(memory.receive(extra), /补充观察器故障/);
+  } finally {
+    release.resolve();
+    await running;
+  }
+  await first.close();
+  const second = await runtime.gateway({ channels: [memory] });
+  await second.start({ listen: false });
+  await memory.receive(extra);
+  const log = await readSessionLog(runtime.opened[0].sessionLogPath);
+  assert.equal(log.records.filter(r => r.type === "supplement").length, 1);
+  assert.equal(log.runs.length, 1);
+  assert.equal(memory.replies.some(reply => reply.replyToId === "extra"), false);
+});
+
+test("失败或取消且未写回执的任务重投返回 409，不静默吞错或重复执行", async t => {
+  for (const mode of ["failed", "cancelled"]) await t.test(mode, async st => {
+    const entered = Promise.withResolvers();
+    let modelCalls = 0;
+    const runtime = await fixture(st, {
+      turns: {
+        inbox: [async (_messages, { signal }) => {
+          modelCalls++;
+          if (mode === "failed") throw new Error("upstream HTTP 500");
+          entered.resolve();
+          await new Promise((_, reject) => signal.addEventListener("abort", () => reject(signal.reason), { once: true }));
+        }],
+      },
+    });
+    const memory = createMemoryChannel("local");
+    const message = { conversationId: "inbox", senderId: "user", id: `msg-${mode}`, text: "处理", timestamp: Date.now() };
+    const first = await runtime.gateway({ channels: [memory] });
+    await first.start({ listen: false });
+    if (mode === "failed") {
+      await assert.rejects(memory.receive(message), /upstream HTTP 500/);
+      await first.close();
+    } else {
+      const pending = assert.rejects(memory.receive(message), /Gateway 已关闭/);
+      await entered.promise;
+      await first.close();
+      await pending;
+    }
+    const second = await runtime.gateway({ channels: [memory] });
+    await second.start({ listen: false });
+    await assert.rejects(
+      memory.receive(message),
+      error => error?.statusCode === 409 && error.code === "busy" && new RegExp(`任务以 ${mode} 结束`).test(error.message),
+    );
+    assert.equal(memory.replies.length, 0);
+    assert.equal(modelCalls, 1);
+    assert.equal(await second.pool.findChannelDelivery("inbox", "local", message.id), undefined);
+    await second.close();
+  });
 });
 
 test("Gateway 连续刷新未变化的会话列表时复用缓存，不重复读取历史日志字节", async t => {

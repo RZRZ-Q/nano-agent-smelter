@@ -283,9 +283,22 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
       }
       if (!state) {
         const canApprove = message.channel === adapter.name && options.channelApprovers?.(message) === true;
-        await pool.sendMessage(message.conversationId, message.text, undefined, {
+        const outcome = await pool.sendMessage(message.conversationId, message.text, undefined, {
           signal, decidedBy: message.senderId, commandAccess: canApprove ? "approval" : "none",
-          async onCommitted(session, result) {
+          inputId: digest(deliveryKey).toString("hex"),
+          async onCommitted(session, result, replayed) {
+            if (replayed) {
+              // 取得会话写锁前，前一个实例可能已经记录了送达。
+              const saved = await pool.findChannelDelivery<ChannelReply>(message.conversationId, adapter.name, message.id);
+              if (saved) {
+                state = saved;
+                rememberDelivery(deliveryKey, saved);
+                return;
+              }
+            }
+            if (result.kind !== "supplement" && (result.run?.status === "cancelled" || result.run?.status === "failed")) {
+              return;
+            }
             let reply: ChannelReply | null = null;
             if (result.kind !== "supplement") {
               const checkpoint = result.run?.checkpoint;
@@ -293,8 +306,6 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
               if (text) reply = { conversationId: message.conversationId, replyToId: message.id, text, checkpoint };
             }
             const delivered = reply === null;
-            state = { reply, delivered };
-            rememberDelivery(deliveryKey, state);
             if (session.writable) {
               await session.appendPluginEvent({
                 owner: "gateway-channel",
@@ -310,8 +321,16 @@ export function createGateway(options: GatewayOptions = {}): Gateway {
                 },
               });
             }
+            state = { reply, delivered };
+            rememberDelivery(deliveryKey, state);
           },
         });
+        if (!state && outcome.kind !== "supplement" &&
+            (outcome.run?.status === "cancelled" || outcome.run?.status === "failed")) {
+          signal.throwIfAborted();
+          throw new SessionPoolError("busy", 409,
+            `任务以 ${outcome.run.status} 结束${outcome.run.reason ? `（${outcome.run.reason}）` : ""}，未写入通道回执`);
+        }
       }
       if (!state || state.delivered || !state.reply || signal.aborted) return;
       await adapter.send(state.reply, signal);
