@@ -10,7 +10,7 @@
 5. **零 API CPU 门禁**：默认 `npm test` 与 `npm run test:python` 严禁发起真实外部模型 API 请求；所有测试必须显式隔离临时 cwd/home/git 配置。
 6. **开源纯净红线**：仓库内禁止提交任何明文凭据、绝对个人主目录路径或私有业务信息；每次变更必须通过 `npm run check:boundaries`。
 
-常规宿主对照沿用对应发布版的默认或官方推荐设置，统一题目、模型、根请求预算和独立验收。主动缩窗、限制输出、改变推理或工具集的轮次单列为专项实验。[实验索引](benchmarks/README.md) · [配置与验收失误复盘](docs/2026-12-03-harness-evaluation-postmortem.md)
+常规宿主对照沿用对应发布版的默认或官方推荐设置，统一题目、模型、根请求预算和独立验收。主动缩窗、限制输出、改变推理或工具集的轮次单列为专项实验。[实验索引](benchmarks/README.md) · [配置与验收失误复盘](docs/2026-12-03-harness-evaluation-postmortem.md) · [优化升级路线图](docs/2026-12-07-optimization-roadmap.md)
 
 ## 代码风格
 - Node.js ≥ 22.19.0、TypeScript 严格模式、原生 ESM（`.js` 相对导入后缀）。

@@ -44,12 +44,12 @@
                                             allow -> execute -> Session Log
 ```
 
-- **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程，只继承 `PATH`、`HOME` 等白名单中的基础环境变量。服务配置的 `env` 可显式补充或覆盖变量。宿主的 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等凭据默认不传入子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 环境白名单](../../packs/ecosystem/src/mcp-client.ts#L68-L72) · [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L144-L153) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L214-L261) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L324-L367) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L272-L316) · [握手](../../packs/ecosystem/src/mcp-client.ts#L419-L434)
-- **发现**。`eager` 启动时枚举并注册工具，默认按非只读登记，仅在宿主显式配置 `readOnlyTools` 或 `trustReadOnlyAnnotations` 时赋予只读豁免。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L624-L656) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L674-L685)
-- **派发**。延迟模式通过 `resolveHookTarget` 把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`，由执行器统一完成目标级前置策略审查、审批挂起与恢复、以及后置审计，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标委派](../../packs/ecosystem/src/mcp-client.ts#L657-L669) · [执行器目标级钩子](../../packages/core/src/executor.ts#L128-L166) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L483-L496)
+- **传输**。客户端直接处理 JSON-RPC。`stdio` 用换行分隔消息，服务是宿主启动的子进程，只继承 `PATH`、`HOME` 等白名单中的基础环境变量。服务配置的 `env` 可显式补充或覆盖变量。宿主的 `OPENAI_API_KEY`、`ANTHROPIC_API_KEY` 等凭据默认不传入子进程。Streamable HTTP 用原生 `fetch` 发 POST，接收 JSON 或 SSE 回复，并维护协商后的协议版本和服务端返回的 MCP 会话 ID。两条路都先握手、再列工具、再执行调用。 [stdio 环境白名单](../../packs/ecosystem/src/mcp-client.ts#L68-L72) · [stdio 子进程](../../packs/ecosystem/src/mcp-client.ts#L144-L153) · [stdio 换行分帧](../../packs/ecosystem/src/mcp-client.ts#L214-L261) · [HTTP 请求与会话](../../packs/ecosystem/src/mcp-client.ts#L328-L371) · [HTTP 响应解析](../../packs/ecosystem/src/mcp-client.ts#L272-L316) · [握手](../../packs/ecosystem/src/mcp-client.ts#L423-L438)
+- **发现**。`eager` 启动时枚举并注册工具，默认按非只读登记，仅在宿主显式配置 `readOnlyTools` 或 `trustReadOnlyAnnotations` 时赋予只读豁免。`deferred` 启动时注册 `mcp_list_tools` 和 `mcp_call` 两个通用工具。列表可以分页，指定工具原名时结果会带上它的 `inputSchema`，静态工具集保持稳定。 [延迟发现](../../packs/ecosystem/src/mcp-client.ts#L642-L674) · [启动时枚举](../../packs/ecosystem/src/mcp-client.ts#L692-L703)
+- **派发**。延迟模式通过 `resolveHookTarget` 把 `server` 和 `tool` 规范化成 `mcp__<server>__<tool>`，由执行器统一完成目标级前置策略审查、审批挂起与恢复、以及后置审计，外层 `mcp_call` 负责会话结果提交。实际调用还会检查服务允许列表、当前传输的工具目录和参数 Schema。 [目标委派](../../packs/ecosystem/src/mcp-client.ts#L675-L687) · [执行器目标级钩子](../../packages/core/src/executor.ts#L128-L166) · [调用校验](../../packs/ecosystem/src/mcp-client.ts#L499-L515)
 - **来源**。CaMeL 在宿主的 `CapabilityLedger` 中将 `ValueRef` 对应到来源、污点、可信级别和允许汇点。外部结果默认带 `external` 标签且允许汇点为空。宿主可配置来源分类，也可显式启用控制流传播。 [来源分类](../../packs/sandbox-security/src/camel.ts#L170-L181)
 
-`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L603-L613) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L243-L246)
+`McpServerNamesToken` 提供本次装配的只读服务名列表，`CaMeLToken` 提供来源与污点账本。两个 pack 通过公开的 Tools、Hooks 和 Session 合同接入。 [服务名列表](../../packs/ecosystem/src/mcp-client.ts#L621-L631) · [来源与污点账本](../../packs/sandbox-security/src/camel.ts#L33-L45) · [账本发布与 Hook](../../packs/sandbox-security/src/camel.ts#L243-L246)
 
 ## 源码拆解
 
@@ -57,7 +57,7 @@
 
 延迟派发通过 `resolveHookTarget` 在执行前构造规范工具名和参数交回执行器。执行器用同一套 Hook 与审批断点机制审查目标工具，因此经由 `mcp_call` 发起的调用同样能挂起审批并在批准后恢复执行。
 
-[`packs/ecosystem/src/mcp-client.ts`](../../packs/ecosystem/src/mcp-client.ts#L657-L669)
+[`packs/ecosystem/src/mcp-client.ts`](../../packs/ecosystem/src/mcp-client.ts#L675-L687)
 
 ```ts
           resolveHookTarget(args) {

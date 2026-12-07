@@ -135,6 +135,7 @@ Sphinx 和 Robot Framework 各取一道上游工单，每组使用同一 DeepSee
 - [架构全景与一下午读穿源码导览](docs/architecture-panorama.md)
 - [v2 全能力熔炉架构设计 RFC](docs/v2-rfc.md)
 - [初代原型深度审计、18 项缺陷闭环与验证台账](docs/v1-audit-and-closure.md)
+- [2026-12-07 优化升级方案与路线图](docs/2026-12-07-optimization-roadmap.md)
 
 ## 开源协议
 

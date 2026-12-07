@@ -96,7 +96,7 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
 
 循环收到模型回复后先提交助手消息，接下来才处理停止原因或进入工具批次。
 
-[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L316-L327)
+[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L332-L368)
 
 ```ts
             await commit(response);
@@ -104,7 +104,32 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
 
             if (response.stopReason === "error") return outcome("failed", response.errorMessage ?? "model");
             if (response.stopReason === "aborted") return outcome("cancelled", "model_aborted");
-            if (response.stopReason === "length") return outcome("limited", "output_limit");
+            if (response.stopReason === "length") {
+              const truncatedCalls = toolCalls(response);
+              const remaining = contextInput.remainingRequests();
+              const canContinue = !singleStep && outputLimitContinuations < maxOutputLimitContinuations
+                && (remaining === undefined || remaining > 0);
+              if (!canContinue) return outcome("limited", "output_limit");
+              outputLimitContinuations++;
+              for (const call of truncatedCalls) {
+                signal.throwIfAborted();
+                await commit({
+                  role: "toolResult", toolCallId: call.id, toolName: call.name,
+                  content: [{ type: "text", text: "上一轮响应达到输出长度上限（output_limit），未执行可能截断的工具调用。请缩小单次改动或分步执行。" }],
+                  isError: true, timestamp: Date.now(),
+                  details: { status: "truncated", reason: "output_limit" },
+                });
+              }
+              await observe.notice("loop", `响应达到输出长度上限，自动发起第 ${outputLimitContinuations}/${maxOutputLimitContinuations} 次续跑。`);
+              pendingTailObservations = [{
+                id: `output-limit:${runId}:${outputLimitContinuations}`,
+                owner: "loop", source: "output-limit-continuation", createdAt: Date.now(),
+                text: truncatedCalls.length
+                  ? "上一轮响应触发输出长度上限（output_limit），其中的工具调用未执行。请拆小单次改动或分步输出后继续。"
+                  : "上一轮响应触发输出长度上限（output_limit）并被截断。请从截断处继续未完成部分，并拆小单次输出。",
+              }];
+              continue;
+            }
             const calls = toolCalls(response);
             if (calls.length) {
               const terminal = await batch(calls);
@@ -113,7 +138,7 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
             }
 ```
 
-`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L129-L154) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L191-L216) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
+`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L137-L162) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L191-L216) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
 
 CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。 [持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172) · [追加与回滚](../../packages/core/src/store.ts#L160-L184)
 

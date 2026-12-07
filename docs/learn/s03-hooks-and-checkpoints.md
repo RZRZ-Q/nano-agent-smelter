@@ -16,7 +16,7 @@
 
 ## 解决方案
 
-执行器先验证工具参数，再运行开始前的 `beforeTool`。插件可以允许、拒绝或挂起。拒绝会给模型提交一条工具错误，挂起会提交审批断点并暂时结束当前运行。已执行工具的结果提交后通过 `afterTool` 通知观察者，拒绝通过 `onDenied` 通知观察者。
+执行器先验证工具参数，再运行开始前的 `beforeTool`（输入同时携带工具的 `effects` 声明，便于审批策略准确识别宿主注册的只读工具）。插件可以允许、拒绝或挂起。拒绝会给模型提交一条工具错误，挂起会提交审批断点并暂时结束当前运行。已执行工具的结果提交后通过 `afterTool` 通知观察者，拒绝通过 `onDenied` 通知观察者；循环在交付收束前另提供 `beforeSettle` 钩子，用于最终版本验收（见 [s07](s07-concurrency-and-subagents.md)）。
 
 ```text
 [assistant with tool calls]
@@ -63,7 +63,7 @@ CLI 的 `--approval checkpoint` 启用 `approvalPresetPlugin`，插件名为 `pr
                 return { status: "suspended", checkpoint };
 ```
 
-循环接下来写入状态为 `suspended` 的运行结束记录。 [断点回调](../../packages/core/src/loop.ts#L189-L197) · [运行收束](../../packages/core/src/loop.ts#L368-L386)
+循环接下来写入状态为 `suspended` 的运行结束记录。 [断点回调](../../packages/core/src/loop.ts#L197-L205) · [运行收束](../../packages/core/src/loop.ts#L409-L427)
 
 ### 恢复时重新过现行 Hook
 
@@ -90,7 +90,7 @@ CLI 的 `--approval checkpoint` 启用 `approvalPresetPlugin`，插件名为 `pr
 
 `policyGuardPlugin` 对去重、排序后的策略字段计算 `SHA-256`。规则变化后，之前记录的批准无法匹配新哈希，当前策略仍可拒绝或再次挂起。见[策略规范化](../../packs/sandbox-security/src/policy-guard.ts#L25-L42)。
 
-恢复时，循环先提交用户的批准或拒绝。批准会从待审批工具开始尝试继续。拒绝会记录该工具的拒绝结果，再从批次中的下一条工具开始。若进程在决议写入后、结果确认前中断，后续运行会为尚未确认的调用补中断结果。 [恢复逻辑](../../packages/core/src/loop.ts#L206-L237) · [中断收束](../../packages/core/src/loop.ts#L244-L261)
+恢复时，循环先提交用户的批准或拒绝。批准会从待审批工具开始尝试继续。拒绝会记录该工具的拒绝结果，再从批次中的下一条工具开始。若进程在决议写入后、结果确认前中断，后续运行会为尚未确认的调用补中断结果。 [恢复逻辑](../../packages/core/src/loop.ts#L214-L245) · [中断收束](../../packages/core/src/loop.ts#L252-L269)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

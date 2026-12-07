@@ -135,6 +135,7 @@ All six capability packs ran in Docker. Five passed their scenario checks. Evolu
 - [Architecture Panorama & Codebase Tour (ZH)](docs/architecture-panorama.md)
 - [v2 Smelter Architecture RFC (ZH)](docs/v2-rfc.md)
 - [v1 Deep Audit, Bug Closure & Verification Ledger (ZH)](docs/v1-audit-and-closure.md)
+- [2026-12-07 Optimization Roadmap (ZH)](docs/2026-12-07-optimization-roadmap.md)
 
 ## License
 

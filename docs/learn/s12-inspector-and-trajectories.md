@@ -45,13 +45,13 @@ Session 加载或提交记录时递归冻结记录。读取 `snapshot()` 或 `re
     browser / JSON             verl preprocessing
 ```
 
-1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L296-L311) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L128-L134)
-2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对同角色的相邻请求求 UTF-8 共同前缀（避免穿插 `judge`、`compact` 等辅助请求冲散主循环前缀对照）。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L119-L132) · [字节差异](../../apps/inspect/src/analyzer.ts#L145-L164) · [同角色相邻请求对照](../../apps/inspect/src/analyzer.ts#L308-L311)
+1. **恢复请求**。v4 会话日志的 `request` 按顺序引用消息 Blob。Inspector 解引用得到请求消息。Python bridge 读取 v4 时校验 Blob 的 SHA-256。v1、v2 `source-report-v1` 和 v3 仍可用于只读检查和导出，CLI 续接要求 v4。 [Inspector 解引用](../../apps/inspect/src/analyzer.ts#L331-L353) · [Python 版本识别](../../bridges/python/session_log.py#L139-L148) · [Python Blob 校验](../../bridges/python/session_log.py#L156-L166) · [CLI 续接](../../apps/cli/src/composition.ts#L128-L134)
+2. **定位分歧**。Inspector 把请求里的消息逐条作稳定 JSON 编码，对同角色的相邻请求求 UTF-8 共同前缀（避免穿插 `judge`、`compact` 等辅助请求冲散主循环前缀对照）。它同时展示分歧字节位置、消息索引和可读片段。报告保留比较请求的角色，以便识别主循环和 Judge、Router 等辅助请求。 [前缀编码](../../apps/inspect/src/analyzer.ts#L139-L152) · [字节差异](../../apps/inspect/src/analyzer.ts#L173-L192) · [同角色相邻请求对照](../../apps/inspect/src/analyzer.ts#L343-L353)
 3. **保留工具对应关系**。`export_trajectories` 基于会话日志为每个 run 导出一条 ChatML 风格轨迹。助手消息的 `tool_calls[].id` 与工具消息的 `tool_call_id` 对应。默认导出主轨迹，Python API 的 `include_aux=True` 可以额外保留辅助调用及其计量。 [ChatML 消息](../../bridges/python/session_log.py#L673-L699) · [训练轨迹组装与计量](../../bridges/python/session_log.py#L748-L802) · [辅助调用](../../bridges/python/session_log.py#L803-L818)
 
 Python bridge 对 v4 逐条校验。`message.id` 必须非空且在日志中唯一。`toolResult` 要与当前 run 工具批次内尚未提交结果的调用匹配 ID 和工具名，有待审批断点时须先完成决议。发出下一次模型请求或追加普通对话消息前，要补齐该批次的工具结果。审批参数按 JSON 类型严格匹配，每个断点 ID 只能挂起和决议各一次。补充只能写入活动 run，记录了待审批断点的 run 可在写入挂起的 `run-end` 前接收补充。`lead` 或 `subagent` 请求通过 `supplementIds` 按接收顺序消费已物化且未消费的补充，请求也须按相同顺序包含对应用户原文和时间戳。 [消息和批次校验](../../bridges/python/session_log.py#L181-L214) · [请求与补充校验](../../bridges/python/session_log.py#L215-L262) · [审批校验](../../bridges/python/session_log.py#L263-L302)
 
-`prefixReuseRatio` 的分母是上一请求的编码字节数。API 命中率的分母是已知的未缓存输入、缓存读取、缓存写入 token 之和。Inspect 和 Python 轨迹按同一口径，只加总缓存明细可核实的请求。旧日志中的正读取或写入数可用，无法核实来源的零读写在曲线上留空。前缀字节对照可定位本地消息的分歧。 [前缀复用率](../../apps/inspect/src/analyzer.ts#L145-L164) · [命中率公式](../../apps/inspect/src/analyzer.ts#L228-L231) · [曲线数据](../../apps/inspect/src/analyzer.ts#L275-L283)
+`prefixReuseRatio` 的分母是上一请求的编码字节数。API 命中率的分母是已知的未缓存输入、缓存读取、缓存写入 token 之和。Inspect 和 Python 轨迹按同一口径，只加总缓存明细可核实的请求。旧日志中的正读取或写入数可用，无法核实来源的零读写在曲线上留空。前缀字节对照可定位本地消息的分歧。 [前缀复用率](../../apps/inspect/src/analyzer.ts#L173-L192) · [命中率公式](../../apps/inspect/src/analyzer.ts#L256-L259) · [曲线数据](../../apps/inspect/src/analyzer.ts#L306-L317)
 
 模型运行时也能按需读取旧记录。`packs/ecosystem/src/long-context.ts` 的 `contextSearchPlugin` 注册只读的 `search_context`，以关键词、正则或分段读会话日志和文本工件。工具限制每页扫描项数、返回字节数和分段深度，会话翻页沿用 `snapshot_end`。论文中的 Recursive Language Models（RLM）让模型在外部环境中检查上下文并递归调用语言模型。本仓库的检索接口提供有界读取。 [检索定义](../../packs/ecosystem/src/long-context.ts#L275-L304) · [分页实现](../../packs/ecosystem/src/long-context.ts#L331-L360)
 
@@ -64,7 +64,7 @@ Inspector 网页服务默认监听 `127.0.0.1`。绑定非回环地址时须同�
 `stableJson` 排序对象键，消息顺序保持原样。每条消息单独编码并加换行，旧消息完全一致时，后面可以直接追加。
 比较循环停在第一个不同的字节，再用上一请求中每条消息的编码长度定位消息下标。显示片段时会对齐 UTF-8 字符边界，因此报告偏移和高亮位置分别使用字节和显示字符口径。
 
-[`apps/inspect/src/analyzer.ts`](../../apps/inspect/src/analyzer.ts#L145-L164)
+[`apps/inspect/src/analyzer.ts`](../../apps/inspect/src/analyzer.ts#L173-L192)
 
 ```ts
 function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<typeof prefix>): PrefixDiff {

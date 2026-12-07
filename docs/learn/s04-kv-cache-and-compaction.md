@@ -45,11 +45,11 @@ read_history ------------------------------------> original messages
 
 Anthropic 适配器在非空系统提示、最后一项工具声明，以及最后一条已提交消息的最后一个可标记块上设置 `cache_control: { type: "ephemeral" }`。最后一个断点跳过 `[尾部观察]` 消息和所选消息中的 `thinking`、`redacted_thinking` 块。相邻同角色消息合并前就已加标记，所以工具结果或普通用户消息与尾部观察合并时，标记仍留在已提交块上。如果所选消息没有可标记块，就省略消息断点。后续请求会回传带签名的 `thinking` 和 `redacted_thinking`，推理参数见 [s06](s06-models-and-budget.md)。 [Messages 编码](../../packages/models/src/anthropic-compat.ts#L19-L73)
 
-当静态前缀、已提交消息与尾部观察组合后的估算输入超过输入预算时，运行时自动触发压缩。也可通过 `/compact` 主动触发。输入预算为模型窗口减最大输出，再减向上取整的 5% 窗口余量。压缩后尾部观察再次加入并复核整段输入，仍超限时会提示缩小输入或尾部观察。 [输入预算](../../packages/core/src/context.ts#L52-L59) · [尾部观察检查](../../packages/core/src/context.ts#L90-L106) · [自动与手动压缩触发](../../packages/core/src/context.ts#L124-L140)
+当静态前缀、已提交消息与尾部观察组合后的估算输入超过输入预算时，运行时自动触发压缩。也可通过 `/compact` 主动触发。输入预算为模型窗口减最大输出，再减向上取整的 5% 窗口余量。压缩后尾部观察再次加入并复核整段输入，仍超限时会提示缩小输入或尾部观察。 [输入预算](../../packages/core/src/context.ts#L52-L59) · [尾部观察检查](../../packages/core/src/context.ts#L102-L128) · [自动与手动压缩触发](../../packages/core/src/context.ts#L146-L162)
 
-窗口估算对结构化图片按张加 2,000 token，只把图片类型和 MIME 类型计入序列化字节数。主模型请求保留完整图片，启用账本的协议适配器另按每张 5,000 token 做保守预留。估算通过后，上游仍可能以 HTTP 400 拒绝超窗请求。存在旧历史时，单次主循环执行最多尝试一次强制压缩。成功后将压缩记为 `auto`，用新的投影重试。再次超窗时会报告错误。 [图片估算](../../packages/core/src/context.ts#L22-L36) · [费用预留](s06-models-and-budget.md) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L286-L315)
+窗口估算对结构化图片按张加 2,000 token，只把图片类型和 MIME 类型计入序列化字节数。主模型请求保留完整图片，启用账本的协议适配器另按每张 5,000 token 做保守预留。估算通过后，上游仍可能以 HTTP 400 拒绝超窗请求。存在旧历史时，单次主循环执行最多尝试一次强制压缩。成功后将压缩记为 `auto`，用新的投影重试。再次超窗时会报告错误。 [图片估算](../../packages/core/src/context.ts#L22-L36) · [费用预留](s06-models-and-budget.md) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L296-L331)
 
-运行中补充先写入 `supplement` 记录，在下一次主模型请求前提交为用户消息，随后与其他已提交消息一起投影。[接收补充](../../packages/core/src/loop.ts#L444-L457) · [追加用户消息](../../packages/core/src/loop.ts#L117-L128) · [纳入主模型请求](../../packages/core/src/loop.ts#L289-L304)
+运行中补充先写入 `supplement` 记录，在下一次主模型请求前提交为用户消息，随后与其他已提交消息一起投影。[接收补充](../../packages/core/src/loop.ts#L485-L498) · [追加用户消息](../../packages/core/src/loop.ts#L125-L136) · [纳入主模型请求](../../packages/core/src/loop.ts#L299-L318)
 
 ## 源码拆解
 
@@ -77,9 +77,9 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 ### 检查净缩减，再提交新的历史投影
 
-压缩只选旧历史中可截断的区间，切点会保留完整工具批次。候选投影保留当前目标及受保护的补充消息，包括本次被拒请求刚消费的旧 run 补充原文。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色，其中历史、目标和补充里的图片只携带类型、MIME 类型和 Base64 长度。 [切点计算](../../packages/core/src/context-history.ts#L25-L36) · [补充保护](../../packages/core/src/context-history.ts#L3-L23) · [图片占位](../../packages/core/src/context.ts#L17-L20) · [构造压缩请求](../../packages/core/src/context.ts#L180-L210)
+压缩只选旧历史中可截断的区间，切点会保留完整工具批次。候选投影保留当前目标及受保护的补充消息，包括本次被拒请求刚消费的旧 run 补充原文。当前目标之后最新的工具批次会完整保留。更早的批次可以整体进入摘要。旧摘要与新选中的历史一起送给压缩角色，其中历史、目标和补充里的图片只携带类型、MIME 类型和 Base64 长度。 [切点计算](../../packages/core/src/context-history.ts#L25-L36) · [补充保护](../../packages/core/src/context-history.ts#L3-L23) · [图片占位](../../packages/core/src/context.ts#L17-L20) · [构造压缩请求](../../packages/core/src/context.ts#L202-L232)
 
-[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L218-L235)
+[`packages/core/src/context.ts`](../../packages/core/src/context.ts#L240-L257)
 
 ```ts
           const preservedUserMessages = supplements.filter(index => index < firstRetainedMessage);
@@ -95,7 +95,7 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
           if (candidate.tokensAfter >= tokensBefore || candidate.tokensAfter > budget) {
             throw new ContextLimitError(`compaction_insufficient: 摘要后估算 ${candidate.tokensAfter}，摘要前 ${tokensBefore}，预算 ${budget}`);
           }
-          const prepared = await collectTail(projected, scope, remainingRequests);
+          const prepared = await collectTail(projected, scope, remainingRequests, extraTailObservations);
           assertWithinBudget(contextMessages(prepared), budget);
           scope.signal.throwIfAborted();
           await session.appendCompaction(candidate);
@@ -104,11 +104,11 @@ export function contextMessages(assembly: ContextAssembly): Message[] {
 
 估算保留内容时，运行时会计入摘要前的历史回读提示。压缩模型会收到目标篇幅，取实际可腾空间与输出上限两者较小值的一半。首稿被端点标记为 `length` 时，将目标篇幅减半并要求最多三句，重试一次，两次请求分别留痕并计入同一根任务预算。
 
-`tokensAfter` 必须小于 `tokensBefore`，且不能超过当前输入预算。候选加上尾部观察仍要通过预算检查，才会追加 `compaction` 记录。若摘要太长或请求失败，原始消息仍可供审阅，已有投影仍然有效。压缩调用也会留下自己的 `request` 和 `aux-response`。见[压缩调用](../../packages/core/src/loop.ts#L129-L167)。
+`tokensAfter` 必须小于 `tokensBefore`，且不能超过当前输入预算。候选加上尾部观察仍要通过预算检查，才会追加 `compaction` 记录。若摘要太长或请求失败，原始消息仍可供审阅，已有投影仍然有效。压缩调用也会留下自己的 `request` 和 `aux-response`。见[压缩调用](../../packages/core/src/loop.ts#L137-L175)。
 
 ### 用 read_history 对照原话和原始工具输出
 
-投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。[摘要提示](../../packages/core/src/context-history.ts#L58-L73) · [回读工具](../../packages/core/src/context.ts#L242-L285)
+投影中的摘要会给出切点之前的原始消息下标范围。模型可以用只读工具 `read_history` 访问当前会话的原始消息。它按零起始下标取一组消息，再对该组的 JSONL 文本分页。组内续读用 `next_offset` 和同一组参数，读完本组再用 `next_message`，将偏移归零。每页正文受 32 KiB 上限约束，偏移使用 UTF-16。[摘要提示](../../packages/core/src/context-history.ts#L58-L73) · [回读工具](../../packages/core/src/context.ts#L264-L307)
 
 例如摘要写了“旧测试有一条失败”，可以按原始消息下标回读那条 `toolResult` 并核对失败文本。原消息及其下标来自会话日志，项目当前文件可能已经变化。
 
