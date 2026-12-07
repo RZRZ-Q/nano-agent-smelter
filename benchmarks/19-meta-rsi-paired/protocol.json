@@ -1,0 +1,513 @@
+{
+  "frozen_utc": "2026-12-07T15:23:40.072Z",
+  "models": {
+    "proposer": {
+      "model": "deepseek-flash",
+      "thinking": "default",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      }
+    },
+    "worker": {
+      "model": "deepseek-flash",
+      "thinking": "off",
+      "limits": {
+        "contextWindow": 1000000,
+        "maxOutputTokens": 65536
+      }
+    }
+  },
+  "rates_usd_per_1m": {
+    "input": 0.3,
+    "cacheRead": 0.006,
+    "cacheWrite": 0,
+    "output": 1.2
+  },
+  "max_generations": 2,
+  "require_strict_improvement": true,
+  "baseline_target": "你是 API 账单对账助手。根据输入的 JSON 记录汇总请求数与 token 用量，仅返回一个 JSON 对象，包含且仅包含字段：billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete（布尔值）。不要输出任何解释或代码围栏。",
+  "baseline_target_sha256": "05ee25e5e331fe1130bfb20db3965245cf4eb8dfcd1b036b38d0ccea008dd660",
+  "initial_improver_policy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+  "initial_improver_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+  "datasets_sha256": "0049f2357a15d4aa50cef447f4e94766c098ccc220b68d4d077c5d598d97a626",
+  "oracle_sha256": "6f55be521c9672a23e92971d8c68abe122da5aa2acc7cbb66ea1eda4c0c17ec8",
+  "splits": {
+    "main": [
+      "main-1-mixed-retries",
+      "main-2-missing-usage",
+      "main-3-anthropic-cache"
+    ],
+    "holdout": [
+      "holdout-1-mixed-dup",
+      "holdout-2-unsettled",
+      "holdout-3-clean-multi"
+    ],
+    "external_blind": [
+      "blind-1-triple-proto",
+      "blind-2-missing-and-dup",
+      "blind-3-failures-and-full-cache",
+      "blind-4-heavy-anthropic"
+    ]
+  },
+  "datasets": {
+    "main": [
+      {
+        "id": "main-1-mixed-retries",
+        "records": [
+          {
+            "request_id": "m1-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 1500,
+              "prompt_cache_hit_tokens": 1024,
+              "completion_tokens": 120
+            }
+          },
+          {
+            "request_id": "m1-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 400,
+              "cache_read_input_tokens": 2048,
+              "cache_creation_input_tokens": 512,
+              "output_tokens": 95
+            }
+          },
+          {
+            "request_id": "m1-c",
+            "protocol": "openai-chat",
+            "status": 500,
+            "usage": null
+          },
+          {
+            "request_id": "m1-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 1500,
+              "prompt_cache_hit_tokens": 1024,
+              "completion_tokens": 120
+            }
+          }
+        ]
+      },
+      {
+        "id": "main-2-missing-usage",
+        "records": [
+          {
+            "request_id": "m2-a",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 340,
+              "output_tokens": 28
+            }
+          },
+          {
+            "request_id": "m2-b",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": null
+          },
+          {
+            "request_id": "m2-c",
+            "protocol": "openai-chat",
+            "status": 429,
+            "usage": null
+          },
+          {
+            "request_id": "m2-d",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 900,
+              "prompt_tokens_details": {
+                "cached_tokens": 640
+              },
+              "completion_tokens": 60
+            }
+          }
+        ]
+      },
+      {
+        "id": "main-3-anthropic-cache",
+        "records": [
+          {
+            "request_id": "m3-a",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 250,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 1800,
+              "output_tokens": 140
+            }
+          },
+          {
+            "request_id": "m3-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 180,
+              "cache_read_input_tokens": 1800,
+              "cache_creation_input_tokens": 200,
+              "output_tokens": 75
+            }
+          },
+          {
+            "request_id": "m3-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 180,
+              "cache_read_input_tokens": 1800,
+              "cache_creation_input_tokens": 200,
+              "output_tokens": 75
+            }
+          }
+        ]
+      }
+    ],
+    "holdout": [
+      {
+        "id": "holdout-1-mixed-dup",
+        "records": [
+          {
+            "request_id": "h1-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 2200,
+              "prompt_cache_hit_tokens": 1536,
+              "completion_tokens": 210
+            }
+          },
+          {
+            "request_id": "h1-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 310,
+              "cache_read_input_tokens": 1200,
+              "cache_creation_input_tokens": 640,
+              "output_tokens": 88
+            }
+          },
+          {
+            "request_id": "h1-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 410,
+              "output_tokens": 32
+            }
+          },
+          {
+            "request_id": "h1-d",
+            "protocol": "openai-chat",
+            "status": 502,
+            "usage": null
+          },
+          {
+            "request_id": "h1-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 310,
+              "cache_read_input_tokens": 1200,
+              "cache_creation_input_tokens": 640,
+              "output_tokens": 88
+            }
+          }
+        ]
+      },
+      {
+        "id": "holdout-2-unsettled",
+        "records": [
+          {
+            "request_id": "h2-a",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 500,
+              "cache_read_input_tokens": 1000,
+              "cache_creation_input_tokens": 750,
+              "output_tokens": 110
+            }
+          },
+          {
+            "request_id": "h2-b",
+            "protocol": "openai-chat",
+            "status": 503,
+            "usage": null
+          },
+          {
+            "request_id": "h2-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": null
+          }
+        ]
+      },
+      {
+        "id": "holdout-3-clean-multi",
+        "records": [
+          {
+            "request_id": "h3-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 1280,
+              "prompt_tokens_details": {
+                "cached_tokens": 1024
+              },
+              "completion_tokens": 45
+            }
+          },
+          {
+            "request_id": "h3-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 120,
+              "cache_read_input_tokens": 960,
+              "cache_creation_input_tokens": 320,
+              "output_tokens": 65
+            }
+          },
+          {
+            "request_id": "h3-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 295,
+              "output_tokens": 19
+            }
+          },
+          {
+            "request_id": "h3-d",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 1400,
+              "prompt_cache_hit_tokens": 1280,
+              "completion_tokens": 55
+            }
+          }
+        ]
+      }
+    ],
+    "external_blind": [
+      {
+        "id": "blind-1-triple-proto",
+        "records": [
+          {
+            "request_id": "b1-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 3100,
+              "prompt_cache_hit_tokens": 2560,
+              "completion_tokens": 190
+            }
+          },
+          {
+            "request_id": "b1-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 420,
+              "cache_read_input_tokens": 3000,
+              "cache_creation_input_tokens": 880,
+              "output_tokens": 130
+            }
+          },
+          {
+            "request_id": "b1-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 520,
+              "output_tokens": 41
+            }
+          },
+          {
+            "request_id": "b1-d",
+            "protocol": "anthropic-messages",
+            "status": 500,
+            "usage": null
+          },
+          {
+            "request_id": "b1-a",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 3100,
+              "prompt_cache_hit_tokens": 2560,
+              "completion_tokens": 190
+            }
+          },
+          {
+            "request_id": "b1-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 520,
+              "output_tokens": 41
+            }
+          }
+        ]
+      },
+      {
+        "id": "blind-2-missing-and-dup",
+        "records": [
+          {
+            "request_id": "b2-a",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 610,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 1400,
+              "output_tokens": 80
+            }
+          },
+          {
+            "request_id": "b2-a",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 610,
+              "cache_read_input_tokens": 0,
+              "cache_creation_input_tokens": 1400,
+              "output_tokens": 80
+            }
+          },
+          {
+            "request_id": "b2-b",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": null
+          },
+          {
+            "request_id": "b2-c",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 770,
+              "prompt_tokens_details": {
+                "cached_tokens": 512
+              },
+              "completion_tokens": 34
+            }
+          }
+        ]
+      },
+      {
+        "id": "blind-3-failures-and-full-cache",
+        "records": [
+          {
+            "request_id": "b3-a",
+            "protocol": "openai-chat",
+            "status": 429,
+            "usage": null
+          },
+          {
+            "request_id": "b3-b",
+            "protocol": "anthropic-messages",
+            "status": 500,
+            "usage": null
+          },
+          {
+            "request_id": "b3-c",
+            "protocol": "openrouter-decisions",
+            "status": 200,
+            "usage": {
+              "input_tokens": 380,
+              "output_tokens": 25
+            }
+          },
+          {
+            "request_id": "b3-d",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 2048,
+              "prompt_cache_hit_tokens": 2048,
+              "completion_tokens": 50
+            }
+          }
+        ]
+      },
+      {
+        "id": "blind-4-heavy-anthropic",
+        "records": [
+          {
+            "request_id": "b4-a",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 150,
+              "cache_read_input_tokens": 1024,
+              "cache_creation_input_tokens": 900,
+              "output_tokens": 60
+            }
+          },
+          {
+            "request_id": "b4-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 200,
+              "cache_read_input_tokens": 1924,
+              "cache_creation_input_tokens": 450,
+              "output_tokens": 70
+            }
+          },
+          {
+            "request_id": "b4-c",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 100,
+              "cache_read_input_tokens": 2374,
+              "cache_creation_input_tokens": 0,
+              "output_tokens": 40
+            }
+          },
+          {
+            "request_id": "b4-b",
+            "protocol": "anthropic-messages",
+            "status": 200,
+            "usage": {
+              "input_tokens": 200,
+              "cache_read_input_tokens": 1924,
+              "cache_creation_input_tokens": 450,
+              "output_tokens": 70
+            }
+          },
+          {
+            "request_id": "b4-d",
+            "protocol": "openai-chat",
+            "status": 200,
+            "usage": {
+              "prompt_tokens": 1600,
+              "prompt_tokens_details": {
+                "cached_tokens": 1152
+              },
+              "completion_tokens": 85
+            }
+          }
+        ]
+      }
+    ]
+  },
+  "anti_leakage_rules": [
+    "holdout records and field diffs never enter proposeTarget or proposeImproverPolicy",
+    "external_blind records are evaluated only after both runMetaRsi arms complete, in rotating paired order",
+    "every generation logs meta-rsi-policy-read episode with full improverPolicy text, bytes, and sha256"
+  ]
+}

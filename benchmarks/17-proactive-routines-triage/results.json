@@ -1,0 +1,60 @@
+{
+  "passed": true,
+  "total_upstream_requests": 25,
+  "total_usd_frozen_rates": 0.005678976,
+  "routines": {
+    "passed": true,
+    "requests": 11,
+    "lead_requests": 9,
+    "judge_requests": 2,
+    "settled_usd": 0.003838572,
+    "store_mode": "0600",
+    "hijack_refused": true,
+    "tick1_skipped_with_zero_lead": true,
+    "tick2_alert_tokens": {
+      "INC-2026-8841": true,
+      "payment-gateway": true,
+      "38.4%": true
+    }
+  },
+  "triage": {
+    "passed": true,
+    "requests": 14,
+    "lead_requests": 8,
+    "judge_requests": 6,
+    "settled_usd": 0.001840404,
+    "state_mode": "0600",
+    "decisions_matched": "8/8",
+    "rule_ignore_zero_api_calls": true,
+    "post_restart_dedup_zero_api_calls": true,
+    "concurrent_thread_serialized": true,
+    "concurrent_gap_ms": 793,
+    "post_restart_session_continuity": true,
+    "http_sink_reply_ids": [
+      "evt-02",
+      "evt-03",
+      "evt-05",
+      "evt-06",
+      "evt-08"
+    ],
+    "reply_token_checks": {
+      "evt-02": {
+        "INC-2026-9902": true,
+        "v2.14.3": true
+      },
+      "evt-03": {
+        "helm rollback checkout 41": true
+      },
+      "evt-05": {
+        "volatile-lru": true
+      },
+      "evt-06": {
+        "16gb": true
+      },
+      "evt-08-post-restart": {
+        "INC-2026-9902": true,
+        "helm rollback checkout 41": true
+      }
+    }
+  }
+}

@@ -1,0 +1,80 @@
+{
+  "passed": true,
+  "cases": 20,
+  "resolved_models": {
+    "jev": [
+      "typesafe/jev-1.14-20261014"
+    ],
+    "deepseek": [
+      "deepseek-flash"
+    ]
+  },
+  "accuracy": {
+    "jev": {
+      "correct": 20,
+      "total": 20,
+      "pct": 100.0
+    },
+    "deepseek": {
+      "correct": 20,
+      "total": 20,
+      "pct": 100.0
+    },
+    "by_family": {
+      "tool_audit": {
+        "total": 8,
+        "jev_correct": 8,
+        "deepseek_correct": 8
+      },
+      "event_triage": {
+        "total": 6,
+        "jev_correct": 6,
+        "deepseek_correct": 6
+      },
+      "route_and_stall": {
+        "total": 6,
+        "jev_correct": 6,
+        "deepseek_correct": 6
+      }
+    },
+    "misses_or_disagreements": []
+  },
+  "cost_usd": {
+    "jev_api_reported": 0.00035742,
+    "deepseek_frozen_catalog": 0.0011082,
+    "jev_vs_deepseek_pct": -67.75
+  },
+  "tokens": {
+    "jev": {
+      "input": 8510,
+      "output": 874
+    },
+    "deepseek": {
+      "input": 3274,
+      "cache_read": 0,
+      "output": 105
+    }
+  },
+  "latency": {
+    "jev": {
+      "mean_ms": 486.5,
+      "median_ms": 482.6,
+      "p95_ms": 619.9,
+      "min_ms": 402.2,
+      "max_ms": 781.2
+    },
+    "deepseek": {
+      "mean_ms": 635.1,
+      "median_ms": 602.3,
+      "p95_ms": 1027.2,
+      "min_ms": 298.8,
+      "max_ms": 1397.8
+    }
+  },
+  "ledger_reconciliation": {
+    "jev_settled_exact": true,
+    "jev_api_reported_calls": 20,
+    "deepseek_settled_exact": true,
+    "guardrail_passed": true
+  }
+}

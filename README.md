@@ -127,7 +127,9 @@ On two upstream issues in Sphinx and Robot Framework, each run used DeepSeek V4.
 
 On the two-module repair, Smelter, DSH, and Pi used 26, 25, and 35 requests respectively with their native settings. Each final patch passed all 41 independent checks. [DSH and Pi runs](benchmarks/11-native-defaults/README.md) · [Smelter run and configuration comparisons](benchmarks/12-configuration-attribution/README.md)
 
-All six capability packs ran in Docker. Five passed their scenario checks. Evolution completed candidate selection and held-out evaluation, where its candidate delivered two of three files correctly and the baseline delivered all three. [Capability pack results](benchmarks/14-live-capability-packs/README.md) · [Experiment index](benchmarks/README.md)
+All six capability packs ran in Docker. Five passed their scenario checks. Evolution completed candidate selection and held-out evaluation, where its candidate delivered two of three files correctly and the baseline delivered all three. [Capability pack results](benchmarks/14-live-capability-packs/README.md)
+
+Follow-up live benchmarks verified proactive routines and event triage across restarts (25 calls, all checks passed), paired narrow-decision judging of live Jev (`typesafe/jev-1.14-20261014`) vs DeepSeek Flash (20/20 each; Jev −67.75% cost, −39.7% p95 latency, exact `api-reported` root ledger reconciliation), and paired Meta-RSI (`fixed-improver` improved external blind accuracy from 11/20 to 14/20 after generation-1 rejection feedback, while the non-regression gate intercepted a flawed generation-1 meta-policy in `self-modifying` and kept baseline 11/20 without regression). [Proactive routines & triage](benchmarks/17-proactive-routines-triage/README.md) · [Jev vs DeepSeek Judge](benchmarks/18-jev-vs-deepseek-judge/README.md) · [Meta-RSI paired run](benchmarks/19-meta-rsi-paired/README.md) · [Experiment index](benchmarks/README.md)
 
 ## Architecture & Audit Docs
 

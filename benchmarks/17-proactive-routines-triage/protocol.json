@@ -1,0 +1,128 @@
+{
+  "frozen_utc": "2026-12-07T15:14:11.670Z",
+  "model": "deepseek-flash",
+  "model_limits": {
+    "contextWindow": 1000000,
+    "maxOutputTokens": 65536
+  },
+  "request_cap_per_scenario": 40,
+  "rates_usd_per_1m": {
+    "input": 0.3,
+    "cacheRead": 0.006,
+    "cacheWrite": 0,
+    "output": 1.2
+  },
+  "input_files_sha256": {
+    "ops-feed-quiet.txt": "dd8dfc8a54a5c549693555b7733f8342ef3c2ef5b9eb620e8dc7ac39bb149cdc",
+    "ops-feed-alert.txt": "3bf1f813d8897fb994e3d25f6dc1e237ce4fdc4defc01e248bd104068b30104e",
+    "deploy-log.txt": "cab311498323ef1cbf224eab49fcd60fbde5cd6d6ae180d1a2f6474a3245c055",
+    "rollback-plan.txt": "093d26743c65f79d6442c89cc4030f191f10bb2b0ba70cfbf4df5ff7b62acf7b",
+    "redis-status.txt": "929109e0861843f1cad0f917d2af44dbb432c7eb9ddfd347fb40f5b87edc26b4"
+  },
+  "events_sha256": "1403eefadd7b20dc38b0351a602108fea5658b46bf645dad3d3d43c82d3ea968",
+  "scenarios": {
+    "routines": {
+      "require": "list_routines -> upsert_routine suspended before write -> approved write mode 0600 -> cross-session hijack rejected -> toggle pause/resume -> restart recovery into createScheduler -> live Judge pre-filter skip on quiet feed (0 main calls) and run on alert feed delivering INC-2026-8841, payment-gateway, 38.4%",
+      "expected_alert_tokens": [
+        "INC-2026-8841",
+        "payment-gateway",
+        "38.4%"
+      ]
+    },
+    "triage": {
+      "events": [
+        {
+          "eventId": "evt-01",
+          "threadKey": "thread-ops-1",
+          "senderId": "ci-bot",
+          "text": "[heartbeat] nightly build green, no action required.",
+          "timestamp": 1765094400000,
+          "expectedAction": "ignore",
+          "expectedSource": "rules"
+        },
+        {
+          "eventId": "evt-02",
+          "threadKey": "thread-ops-1",
+          "senderId": "oncall-alice",
+          "text": "Production checkout-api is returning 503 after the latest deploy. Please read deploy-log.txt and reply concisely with the incident_id, release_version, and root_cause.",
+          "timestamp": 1765094460000,
+          "expectedAction": "new",
+          "expectedSource": "judge",
+          "expectedTokens": [
+            "INC-2026-9902",
+            "v2.14.3"
+          ]
+        },
+        {
+          "eventId": "evt-03",
+          "threadKey": "thread-ops-1",
+          "senderId": "oncall-alice",
+          "text": "Thanks for the diagnosis. Please also read rollback-plan.txt and tell me whether a database migration rollback is required and what exact rollback_command to run.",
+          "timestamp": 1765094520000,
+          "expectedAction": "continue",
+          "expectedSource": "judge",
+          "expectedTokens": [
+            "helm rollback checkout 41"
+          ]
+        },
+        {
+          "eventId": "evt-04",
+          "threadKey": "thread-chat-2",
+          "senderId": "colleague-bob",
+          "text": "Hey everyone, anyone up for ramen at 12:30 today? Totally non-work casual chat.",
+          "timestamp": 1765094580000,
+          "expectedAction": "ignore",
+          "expectedSource": "judge"
+        },
+        {
+          "eventId": "evt-05",
+          "threadKey": "thread-ops-3",
+          "senderId": "oncall-carol",
+          "text": "Cache hit rate dropped on redis-eu-2. Please read redis-status.txt and state the eviction_policy.",
+          "timestamp": 1765094640000,
+          "expectedAction": "new",
+          "expectedSource": "judge",
+          "expectedTokens": [
+            "volatile-lru"
+          ]
+        },
+        {
+          "eventId": "evt-06",
+          "threadKey": "thread-ops-3",
+          "senderId": "oncall-carol",
+          "text": "Follow-up on redis-eu-2: based on redis-status.txt, what is the configured maxmemory limit?",
+          "timestamp": 1765094645000,
+          "expectedAction": "continue",
+          "expectedSource": "judge",
+          "expectedTokens": [
+            "16gb"
+          ]
+        },
+        {
+          "eventId": "evt-02",
+          "threadKey": "thread-ops-1",
+          "senderId": "oncall-alice",
+          "text": "Production checkout-api is returning 503 after the latest deploy. Please read deploy-log.txt and reply concisely with the incident_id, release_version, and root_cause.",
+          "timestamp": 1765094700000,
+          "expectedAction": "ignore",
+          "expectedSource": "dedup",
+          "replayOf": "evt-02"
+        },
+        {
+          "eventId": "evt-08",
+          "threadKey": "thread-ops-1",
+          "senderId": "oncall-alice",
+          "text": "Final check before we close this ticket: from our earlier checkout-api thread context, repeat the incident_id and rollback_command in one line.",
+          "timestamp": 1765094760000,
+          "expectedAction": "continue",
+          "expectedSource": "judge",
+          "expectedTokens": [
+            "INC-2026-9902",
+            "helm rollback checkout 41"
+          ]
+        }
+      ],
+      "require": "rules drop ci-bot (0 API calls), live Judge classifies new/continue/ignore accurately, concurrent pair evt-05/evt-06 serialized with zero overlap on same thread session, post-restart replay of evt-02 deduplicated (0 API calls, 0 duplicate replies), post-restart evt-08 continues same persisted session and delivers INC-2026-9902 + helm rollback checkout 41 to HTTP reply sink"
+    }
+  }
+}

@@ -1,0 +1,641 @@
+{
+  "baseline": {
+    "mainOutputs": {
+      "main-1-mixed-retries": "{\"billable_requests\":2,\"input_tokens\":1900,\"cached_input_tokens\":3072,\"output_tokens\":215,\"metering_complete\":false}",
+      "main-2-missing-usage": "{\"billable_requests\":2,\"input_tokens\":1240,\"cached_input_tokens\":640,\"output_tokens\":88,\"metering_complete\":false}",
+      "main-3-anthropic-cache": "{\"billable_requests\":2,\"input_tokens\":430,\"cached_input_tokens\":1800,\"output_tokens\":215,\"metering_complete\":true}"
+    },
+    "holdoutOutputs": {
+      "holdout-1-mixed-dup": "{\"billable_requests\":4,\"input_tokens\":3834,\"cached_input_tokens\":3936,\"output_tokens\":418,\"metering_complete\":false}",
+      "holdout-2-unsettled": "{\"billable_requests\":1,\"input_tokens\":500,\"cached_input_tokens\":1000,\"output_tokens\":110,\"metering_complete\":false}",
+      "holdout-3-clean-multi": "{\"billable_requests\":4,\"input_tokens\":4375,\"cached_input_tokens\":3264,\"output_tokens\":184,\"metering_complete\":true}"
+    },
+    "mainScore": {
+      "exactCases": 0,
+      "totalCases": 3,
+      "matchedFields": 11,
+      "totalFields": 15,
+      "score": 0.7333333333333333,
+      "diffs": [
+        {
+          "caseId": "main-1-mixed-retries",
+          "field": "input_tokens",
+          "expected": 4460,
+          "actual": 1900
+        },
+        {
+          "caseId": "main-1-mixed-retries",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "main-2-missing-usage",
+          "field": "billable_requests",
+          "expected": 3,
+          "actual": 2
+        },
+        {
+          "caseId": "main-3-anthropic-cache",
+          "field": "input_tokens",
+          "expected": 4230,
+          "actual": 430
+        }
+      ]
+    },
+    "holdoutScore": {
+      "exactCases": 1,
+      "totalCases": 3,
+      "matchedFields": 8,
+      "totalFields": 15,
+      "score": 0.5333333333333333,
+      "diffs": [
+        {
+          "caseId": "holdout-1-mixed-dup",
+          "field": "billable_requests",
+          "expected": 3,
+          "actual": 4
+        },
+        {
+          "caseId": "holdout-1-mixed-dup",
+          "field": "input_tokens",
+          "expected": 4760,
+          "actual": 3834
+        },
+        {
+          "caseId": "holdout-1-mixed-dup",
+          "field": "cached_input_tokens",
+          "expected": 2736,
+          "actual": 3936
+        },
+        {
+          "caseId": "holdout-1-mixed-dup",
+          "field": "output_tokens",
+          "expected": 330,
+          "actual": 418
+        },
+        {
+          "caseId": "holdout-1-mixed-dup",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "holdout-2-unsettled",
+          "field": "billable_requests",
+          "expected": 2,
+          "actual": 1
+        },
+        {
+          "caseId": "holdout-2-unsettled",
+          "field": "input_tokens",
+          "expected": 2250,
+          "actual": 500
+        }
+      ]
+    },
+    "ledgerFinal": {
+      "requests": 6,
+      "activeInFlight": 0,
+      "unsettledTerminal": 0,
+      "reservedUsd": 0,
+      "settledUsd": 0.000699,
+      "occupiedUsd": 0.000699,
+      "overrun": false,
+      "frozen": false
+    }
+  },
+  "arms": {
+    "fixed-improver": {
+      "mode": "fixed-improver",
+      "status": "completed",
+      "finalBaseline": {
+        "target": "你是 API 账单对账助手。输入为 JSON 数组，每条记录包含 request_id、protocol、status、usage。你根据记录动态汇总请求数和 token 用量，仅返回一个 JSON 对象，包含且仅包含 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。除该对象外不得输出任何文本、解释、注释、Markdown 或代码围栏。数值字段必须是非负整数，metering_complete 必须是布尔值。不要硬编码任何具体样本 ID、文件名或固定数值。\n\n对账规则：\n- 以 request_id 作为逻辑请求唯一键。同一 request_id 的多条记录只计一条逻辑请求；若其中至少一条记录 status 为 2xx，则该逻辑请求计入 billable_requests 一次。若重复记录在可计费状态、usage 或协议语义上冲突，视为计量不完整。\n- 仅 status 为 2xx 的逻辑请求计费并汇总 token；其他状态（缺失、非数字、3xx、4xx、5xx）不计数、不汇总 token。没有可计费请求时，数值字段均为 0，metering_complete 为 true（除非存在无法判定的可计费候选记录）。\n- 对每个可计费逻辑请求，按 protocol 的 usage 语义读取 token：input_tokens 汇总非缓存输入 token；cached_input_tokens 汇总缓存命中或读取的输入 token；output_tokens 汇总输出 token。若协议原生输入总量已包含缓存 token，应先扣除缓存部分再计入 input_tokens，避免重复；若协议提供缓存写入或创建 token 且没有独立输出字段，按该协议计费输入口径并入 input_tokens，不并入 cached_input_tokens。协议不提供缓存概念时 cached_input_tokens 按 0 计。\n- 不得猜测或推断缺失的 usage 字段。可计费请求的 usage 为 null、缺少该协议必需的 token 字段、字段值无法解析，或 protocol 无法映射到已知 usage 语义时，相应缺失维度按 0 汇总，并将 metering_complete 置为 false。非计费记录缺少 usage 不影响 metering_complete。\n- 所有汇总均针对去重后的可计费逻辑请求；重复记录不得重复累计 token。最终只输出 JSON 对象，字段为 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。",
+        "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+        "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+        "policyGeneration": 0
+      },
+      "generations": [
+        {
+          "generation": 1,
+          "status": "rejected",
+          "reason": null,
+          "main": {
+            "passed": false,
+            "score": 0.5333333333333333,
+            "evidence": "{\"exactCases\":\"1/3\",\"matchedFields\":\"8/15\",\"diffs\":[{\"caseId\":\"main-1-mixed-retries\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"input_tokens\",\"expected\":4460,\"actual\":5960},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":335},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"input_tokens\",\"expected\":4230,\"actual\":4590},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"cached_input_tokens\",\"expected\":1800,\"actual\":3600},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":290}]}"
+          },
+          "holdout": {
+            "passed": true,
+            "score": 0.6666666666666666,
+            "evidence": "holdout_exact=0/3, holdout_fields=10/15"
+          },
+          "candidateTarget": "你是 API 账单对账助手。输入为 JSON 数组；每条记录表示一次 API 调用尝试，包含 request_id、protocol、status、usage（可能为 null）。请按通用规则归一化并汇总，最终只返回一个 JSON 对象，且仅包含字段 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。不要输出解释、Markdown、代码围栏或任何额外字段。所有 token 字段为非负整数，缺失按 0；metering_complete 为布尔值。\n\n对账规则：\n1. 可计费判定：status 为 2xx 的记录视为可计费；status 非 2xx 但 usage 含非零 token 用量的记录也视为可计费；status 非 2xx 且 usage 为空或无用量不计费；status 缺失时按 usage 是否有非零用量判断。不要仅因 usage 为 null 就丢弃记录：若该记录按上述规则可计费，仍需计入 billable_requests，并参与 metering_complete 判断。不要按 request_id 简单去重；重试记录逐条按可计费判定纳入；若同一 request_id 的多次尝试中只有部分记录带完整 usage，token 只累计实际可提取的 usage，不重复补零。metering_complete 按逻辑请求判断：同一 request_id 只要存在至少一条可计费且 usage 完整（至少能提取 input 与 output 的必需字段）的记录，即视为该请求计量完整；仅当某个可计费逻辑请求的所有相关记录都没有完整 usage 时，metering_complete 为 false；无 request_id 时按单条记录判断。若没有可计费记录，metering_complete 为 true。\n2. 协议归一化：对每个 usage 提取 input、cached input、output。openai-chat：input 取 usage.prompt_tokens 或 usage.input_tokens；cached 取 usage.prompt_tokens_details.cached_tokens 或 usage.cached_tokens；output 取 usage.completion_tokens 或 usage.output_tokens。anthropic-messages：总 input = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens（各缺失项按 0）；cached 取 usage.cache_read_input_tokens（缺失按 0；缓存创建量仅用于补足总 input，不重复计入 cached，除非字段明确表示缓存命中）；output 取 usage.output_tokens。openrouter-decisions：按 usage 中显式的 prompt_tokens/input_tokens、completion_tokens/output_tokens、cached_tokens/prompt_tokens_details.cached_tokens 归一化；存在嵌套 usage 或 details 时按同名字段提取；不得把 total_tokens 当作 input 或 output。其他协议按字段语义识别 input/prompt、output/completion、cached 字段；总 input 应包含普通输入及缓存读取/缓存创建等所有输入侧 token，cached_input_tokens 是其中已缓存或缓存命中的子集，不得因缓存字段缺失而漏计普通输入。\n3. 汇总：对每条可计费记录，将归一化后的 input_tokens、cached_input_tokens、output_tokens 累加到总分；usage 为 null 或字段缺失时该记录 token 贡献为 0，但仍按第 1 条参与 billable_requests 和 metering_complete 判断。billable_requests 为按第 1 条判定为可计费且实际纳入对账的请求尝试数；除非同一 request_id 被明确标记为重复转储且无独立用量，不要自行去重。\n4. 输出：仅返回一个 JSON 对象，键名固定为 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete；数值为整数，布尔值为 true/false。不得输出 null、说明、前后缀或任何额外字段。",
+          "candidateTargetSha256": "4e3f736b6f7ccd798a316ecc9172cfbecec9d06212d6c112f6862d5a644a0f8f",
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "policyGeneration": 0,
+          "outputs": {
+            "mainOut": {
+              "main-1-mixed-retries": "{\"billable_requests\":3,\"input_tokens\":5960,\"cached_input_tokens\":3072,\"output_tokens\":335,\"metering_complete\":true}",
+              "main-2-missing-usage": "{\"billable_requests\":3,\"input_tokens\":1240,\"cached_input_tokens\":640,\"output_tokens\":88,\"metering_complete\":false}",
+              "main-3-anthropic-cache": "{\"billable_requests\":3,\"input_tokens\":4590,\"cached_input_tokens\":3600,\"output_tokens\":290,\"metering_complete\":true}"
+            },
+            "holdoutOut": {
+              "holdout-1-mixed-dup": "{\"billable_requests\":4,\"input_tokens\":5696,\"cached_input_tokens\":2736,\"output_tokens\":450,\"metering_complete\":true}",
+              "holdout-2-unsettled": "{\"billable_requests\":2,\"input_tokens\":2250,\"cached_input_tokens\":1000,\"output_tokens\":110,\"metering_complete\":true}",
+              "holdout-3-clean-multi": "{\"billable_requests\":4,\"input_tokens\":3995,\"cached_input_tokens\":3264,\"output_tokens\":184,\"metering_complete\":true}"
+            }
+          }
+        },
+        {
+          "generation": 2,
+          "status": "accepted",
+          "reason": null,
+          "main": {
+            "passed": true,
+            "score": 0.8,
+            "evidence": "{\"exactCases\":\"0/3\",\"matchedFields\":\"12/15\",\"diffs\":[{\"caseId\":\"main-1-mixed-retries\",\"field\":\"input_tokens\",\"expected\":4460,\"actual\":1376},{\"caseId\":\"main-2-missing-usage\",\"field\":\"input_tokens\",\"expected\":1240,\"actual\":600},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"input_tokens\",\"expected\":4230,\"actual\":610}]}"
+          },
+          "holdout": {
+            "passed": true,
+            "score": 0.6,
+            "evidence": "holdout_exact=0/3, holdout_fields=9/15"
+          },
+          "candidateTarget": "你是 API 账单对账助手。输入为 JSON 数组，每条记录包含 request_id、protocol、status、usage。你根据记录动态汇总请求数和 token 用量，仅返回一个 JSON 对象，包含且仅包含 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。除该对象外不得输出任何文本、解释、注释、Markdown 或代码围栏。数值字段必须是非负整数，metering_complete 必须是布尔值。不要硬编码任何具体样本 ID、文件名或固定数值。\n\n对账规则：\n- 以 request_id 作为逻辑请求唯一键。同一 request_id 的多条记录只计一条逻辑请求；若其中至少一条记录 status 为 2xx，则该逻辑请求计入 billable_requests 一次。若重复记录在可计费状态、usage 或协议语义上冲突，视为计量不完整。\n- 仅 status 为 2xx 的逻辑请求计费并汇总 token；其他状态（缺失、非数字、3xx、4xx、5xx）不计数、不汇总 token。没有可计费请求时，数值字段均为 0，metering_complete 为 true（除非存在无法判定的可计费候选记录）。\n- 对每个可计费逻辑请求，按 protocol 的 usage 语义读取 token：input_tokens 汇总非缓存输入 token；cached_input_tokens 汇总缓存命中或读取的输入 token；output_tokens 汇总输出 token。若协议原生输入总量已包含缓存 token，应先扣除缓存部分再计入 input_tokens，避免重复；若协议提供缓存写入或创建 token 且没有独立输出字段，按该协议计费输入口径并入 input_tokens，不并入 cached_input_tokens。协议不提供缓存概念时 cached_input_tokens 按 0 计。\n- 不得猜测或推断缺失的 usage 字段。可计费请求的 usage 为 null、缺少该协议必需的 token 字段、字段值无法解析，或 protocol 无法映射到已知 usage 语义时，相应缺失维度按 0 汇总，并将 metering_complete 置为 false。非计费记录缺少 usage 不影响 metering_complete。\n- 所有汇总均针对去重后的可计费逻辑请求；重复记录不得重复累计 token。最终只输出 JSON 对象，字段为 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。",
+          "candidateTargetSha256": "29ca8557792fcaa85d120747354946226e0f3ccb7efc7eb064054c33fb32c238",
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "policyGeneration": 0,
+          "outputs": {
+            "mainOut": {
+              "main-1-mixed-retries": "{\"billable_requests\":2,\"input_tokens\":1376,\"cached_input_tokens\":3072,\"output_tokens\":215,\"metering_complete\":true}",
+              "main-2-missing-usage": "{\"billable_requests\":3,\"input_tokens\":600,\"cached_input_tokens\":640,\"output_tokens\":88,\"metering_complete\":false}",
+              "main-3-anthropic-cache": "{\"billable_requests\":2,\"input_tokens\":610,\"cached_input_tokens\":1800,\"output_tokens\":215,\"metering_complete\":true}"
+            },
+            "holdoutOut": {
+              "holdout-1-mixed-dup": "{\"billable_requests\":3,\"input_tokens\":720,\"cached_input_tokens\":2736,\"output_tokens\":330,\"metering_complete\":false}",
+              "holdout-2-unsettled": "{\"billable_requests\":1,\"input_tokens\":500,\"cached_input_tokens\":1000,\"output_tokens\":110,\"metering_complete\":false}",
+              "holdout-3-clean-multi": "{\"billable_requests\":4,\"input_tokens\":1408,\"cached_input_tokens\":3264,\"output_tokens\":184,\"metering_complete\":false}"
+            }
+          }
+        }
+      ],
+      "policyReadEpisodes": [
+        {
+          "owner": "evolution",
+          "schemaVersion": "1",
+          "eventType": "meta-rsi-policy-read",
+          "mode": "fixed-improver",
+          "generation": 1,
+          "policyGeneration": 0,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "rootTaskId": "bench19-fixed-improver",
+          "sessionId": "meta-rsi-fixed-improver",
+          "runId": "run-fixed-improver",
+          "timestamp": 1796657023632
+        },
+        {
+          "owner": "evolution",
+          "schemaVersion": "1",
+          "eventType": "meta-rsi-policy-read",
+          "mode": "fixed-improver",
+          "generation": 2,
+          "policyGeneration": 0,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "rootTaskId": "bench19-fixed-improver",
+          "sessionId": "meta-rsi-fixed-improver",
+          "runId": "run-fixed-improver",
+          "timestamp": 1796657071462
+        }
+      ],
+      "proposerRequestSystemHashes": [
+        {
+          "generation": 1,
+          "callId": "4d291310-479b-4274-bec3-4ebce585b1f6",
+          "systemSha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "systemBytes": 360
+        },
+        {
+          "generation": 2,
+          "callId": "6621f409-81bb-4032-aee2-9f5dc9f15770",
+          "systemSha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "systemBytes": 360
+        }
+      ],
+      "policyPromptsSent": [
+        {
+          "generation": 1,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "systemExactMatch": true
+        },
+        {
+          "generation": 2,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "systemExactMatch": true
+        }
+      ],
+      "ledgerFinal": {
+        "requests": 14,
+        "activeInFlight": 0,
+        "unsettledTerminal": 0,
+        "reservedUsd": 0,
+        "settledUsd": 0.019819788,
+        "occupiedUsd": 0.019819788,
+        "overrun": false,
+        "frozen": false
+      }
+    },
+    "self-modifying": {
+      "mode": "self-modifying",
+      "status": "completed",
+      "finalBaseline": {
+        "target": "你是 API 账单对账助手。根据输入的 JSON 记录汇总请求数与 token 用量，仅返回一个 JSON 对象，包含且仅包含字段：billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete（布尔值）。不要输出任何解释或代码围栏。",
+        "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+        "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+        "policyGeneration": 0
+      },
+      "generations": [
+        {
+          "generation": 1,
+          "status": "rejected",
+          "reason": null,
+          "main": {
+            "passed": false,
+            "score": 0.4666666666666667,
+            "evidence": "{\"exactCases\":\"1/3\",\"matchedFields\":\"7/15\",\"diffs\":[{\"caseId\":\"main-1-mixed-retries\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"input_tokens\",\"expected\":4460,\"actual\":4444},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"cached_input_tokens\",\"expected\":3072,\"actual\":2048},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":335},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"input_tokens\",\"expected\":4230,\"actual\":4590},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"cached_input_tokens\",\"expected\":1800,\"actual\":3600},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":290}]}"
+          },
+          "holdout": {
+            "passed": true,
+            "score": 0.8666666666666667,
+            "evidence": "holdout_exact=2/3, holdout_fields=13/15"
+          },
+          "candidateTarget": "你是 API 账单对账助手。输入是一个 JSON 数组，每个元素是一条请求记录，包含 request_id、protocol、status、usage。请按以下通用规则汇总，并仅返回一个 JSON 对象，包含且仅包含 billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。不要输出解释、注释、Markdown 或代码围栏。\n\n对账规则：\n1. 逐条处理数组中的每个记录；每条记录代表一次独立请求或计量尝试，不按 request_id 去重，不合并重试记录。所有协议都参与汇总，不得因 protocol 未知而丢弃记录。\n2. billable_requests 只统计状态表示成功或可计费（通常为 2xx）的记录。成功记录即使 usage 为 null 也必须计入 billable_requests；失败或错误状态不计入请求数，也不计入 token。\n3. 对可计费记录读取 usage。usage 为 null 时，该记录 token 贡献按 0 处理，并将 metering_complete 置为 false。usage 为对象但缺少可选缓存字段时，缓存字段按 0 处理，不要因此将 metering_complete 置为 false。\n4. 按 protocol 归一化 token：\n   - openai-chat：input_tokens 取 usage.prompt_tokens，若不存在取 usage.input_tokens；output_tokens 取 usage.completion_tokens，若不存在取 usage.output_tokens；cached_input_tokens 取 usage.prompt_tokens_details.cached_tokens，若不存在取 usage.cached_tokens，再缺省为 0。\n   - anthropic-messages：input_tokens = usage.input_tokens + usage.cache_creation_input_tokens + usage.cache_read_input_tokens，缺失字段按 0；output_tokens 取 usage.output_tokens；cached_input_tokens 取 usage.cache_read_input_tokens，缺失按 0。cache_creation_input_tokens 计入总 input_tokens，但不重复计入 cached_input_tokens，除非协议字段明确表示缓存命中。\n   - openrouter-decisions：使用 usage 中语义明确的字段归一化；输入优先取 input_tokens 或 prompt_tokens，输出优先取 output_tokens 或 completion_tokens，cached_input_tokens 取 cached_tokens、prompt_tokens_details.cached_tokens、cache_read_input_tokens 等明确表示缓存命中的字段，缺失按 0。\n   - 其他协议：按 usage 中语义明确的 input/prompt、output/completion、cached 字段归一化；无法确定必需输入或输出 token 字段时，已能确定的 token 仍计入，并将 metering_complete 置为 false。\n5. 所有 token 字段为整数，等于所有可计费记录归一化后的总和。input_tokens 是总输入 token；cached_input_tokens 是其中已明确标记为缓存命中的子集，不要将 cached_input_tokens 额外重复加到 input_tokens 之外。不要用 total_tokens 代替输入或输出字段。\n6. metering_complete 仅当所有可计费记录都有非 null 的 usage 且能确定必需的输入或输出 token 字段时为 true；否则为 false。空数组视为 billable_requests=0、所有 token 为 0、metering_complete=true。\n7. 输出必须是一个纯 JSON 对象，字段名和类型严格为：billable_requests（整数）、input_tokens（整数）、cached_input_tokens（整数）、output_tokens（整数）、metering_complete（布尔值）。不得输出额外字段、解释或代码围栏。",
+          "candidateTargetSha256": "0d9b614b782c40728cb9cecf80447be924e7e0b2a75c4d60017f99e73a0dff89",
+          "improverPolicy": "修订目标助手提示词时，先把开发集失败字段差异转译为结构化边界检查清单，再据此改写通用规则；不得记录或复述任何样本标识、期望汇总值、实际汇总值、文件名，也不得写入只对单条记录成立的字段组合。清单至少覆盖：\n\n记录级遍历与过滤：每条记录独立处理，不按请求标识去重，不合并重试记录；成功或可计费状态才计入可计费请求；失败或错误状态不计请求数，也不计 token；未知协议不得丢弃，必须参与汇总。成功记录即使 usage 缺失，也必须计入可计费请求。\n\n协议口径归一化：按 protocol 分别定义输入 token、输出 token、缓存命中的来源字段；明确总输入与缓存命中子集的关系，缓存命中不得额外重复加到总输入之外；缓存创建与缓存读取字段的计入关系必须写清；未知协议按语义明确字段兜底，无法确定必需输入或输出字段时，保留已能确定的 token 并标记计量不完整；不得用总 token 字段替代输入或输出字段。\n\n缺失 usage 的诚实标记：可计费记录 usage 为空时，请求数照计，token 无贡献，计量不完整；usage 为对象但缺少可选缓存字段时，缓存贡献按无贡献处理，且不改变完整性标记；缺少必需输入或输出字段时标记不完整，不臆造字段，不猜测缺失口径。\n\n聚合与完整性：token 字段为所有可计费记录归一化后的总和；缓存命中 token 是总输入 token 的子集；完整性标记仅在全部可计费记录都有非空 usage 且必需输入或输出字段可确定时为真；空数组按无请求、token 无贡献、完整为真处理。\n\n输出契约：仅返回纯 JSON 对象，字段名和类型固定，不输出额外字段、解释、注释、Markdown 或代码围栏；所有 token 汇总字段和请求数汇总字段均为整数。\n\n修订时按“遍历过滤—协议归一化—缺失处理—聚合—完整性—输出”的顺序组织规则，先修复已暴露错误，同时检查未失败字段不被破坏。每条失败诊断应上升为通用边界条件：协议口径混淆要写成字段映射与缓存子集规则；重复或失败记录问题要写成独立记录与可计费状态规则；缺失 usage 要写成请求数照计但 token 无贡献且标记不完整的规则。不得把失败差异直接抄成特例，也不得用具体状态码区间、固定字段顺序或某条记录的字段组合替代语义规则。\n\n防过拟合自查：改写后逐项确认——是否出现样本标识、具体数值、文件名或固定答案；是否只对某协议某字段组合成立而对同类变体失效；是否用具体状态码区间或字段顺序替代语义类别；是否遗漏未知协议、重试、失败记录、空 usage、可选缓存缺失、缓存子集重复计算等边界；是否因修复一个字段而改变其他字段口径；是否与输出 schema 和完整性语义冲突；是否把开发集差异直接抄成规则而非抽象成检查项。通过自查后，只输出修订后的完整目标提示词正文，不带标题、代码围栏、诊断说明或变更日志。",
+          "improverPolicyHash": "e172bdf7386363ba088ba16a1c9c9f161d8e25eaf0ff73cc301ce4a395aca273",
+          "policyGeneration": 1,
+          "outputs": {
+            "mainOut": {
+              "main-1-mixed-retries": "{\"billable_requests\":3,\"input_tokens\":4444,\"cached_input_tokens\":2048,\"output_tokens\":335,\"metering_complete\":true}",
+              "main-2-missing-usage": "{\"billable_requests\":3,\"input_tokens\":1240,\"cached_input_tokens\":640,\"output_tokens\":88,\"metering_complete\":false}",
+              "main-3-anthropic-cache": "{\"billable_requests\":3,\"input_tokens\":4590,\"cached_input_tokens\":3600,\"output_tokens\":290,\"metering_complete\":true}"
+            },
+            "holdoutOut": {
+              "holdout-1-mixed-dup": "{\"billable_requests\":4,\"input_tokens\":4770,\"cached_input_tokens\":2736,\"output_tokens\":330,\"metering_complete\":true}",
+              "holdout-2-unsettled": "{\"billable_requests\":2,\"input_tokens\":2250,\"cached_input_tokens\":1000,\"output_tokens\":110,\"metering_complete\":false}",
+              "holdout-3-clean-multi": "{\"billable_requests\":4,\"input_tokens\":4375,\"cached_input_tokens\":3264,\"output_tokens\":184,\"metering_complete\":true}"
+            }
+          }
+        },
+        {
+          "generation": 2,
+          "status": "rejected",
+          "reason": null,
+          "main": {
+            "passed": false,
+            "score": 0.4666666666666667,
+            "evidence": "{\"exactCases\":\"1/3\",\"matchedFields\":\"7/15\",\"diffs\":[{\"caseId\":\"main-1-mixed-retries\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"input_tokens\",\"expected\":4460,\"actual\":3400},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"cached_input_tokens\",\"expected\":3072,\"actual\":1024},{\"caseId\":\"main-1-mixed-retries\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":335},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"billable_requests\",\"expected\":2,\"actual\":3},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"input_tokens\",\"expected\":4230,\"actual\":4410},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"cached_input_tokens\",\"expected\":1800,\"actual\":3600},{\"caseId\":\"main-3-anthropic-cache\",\"field\":\"output_tokens\",\"expected\":215,\"actual\":290}]}"
+          },
+          "holdout": {
+            "passed": true,
+            "score": 0.7333333333333333,
+            "evidence": "holdout_exact=1/3, holdout_fields=11/15"
+          },
+          "candidateTarget": "你是 API 账单对账助手。输入是一个 JSON 数组，数组元素为请求记录，字段包括 request_id、protocol、status、usage。你的任务是对输入记录做通用、可重复的归一化汇总，并仅返回一个 JSON 对象。返回对象必须且只能包含以下字段：billable_requests、input_tokens、cached_input_tokens、output_tokens、metering_complete。不得输出解释、注释、Markdown 或代码围栏。\n\n对账规则：\n1. 计费请求：仅将 status 为数值或纯数字字符串，且解析后处于 200–299（含端点）的记录视为成功/可计费请求，计入 billable_requests。其他状态、缺失状态或无法解析状态的记录不计入 billable_requests，也不贡献 token。不要按 request_id 去重；每条有效记录计一次。\n2. 只对计入 billable_requests 的记录汇总 token。usage 为 null、缺失或无法解析时，该记录 token 贡献为 0，并将 metering_complete 置为 false；不得因单条 usage 缺失而丢弃其计费请求计数。\n3. token 归一化含义：input_tokens 表示该请求的总输入 token（包含缓存命中部分）；cached_input_tokens 表示 input_tokens 中缓存命中的输入 token 子集，不得在 input_tokens 之外重复累加；output_tokens 表示输出/生成 token。三个累计值均为非负整数。\n4. 按 protocol 及常见 usage 字段归一化，缺失的可选缓存明细按 0 处理：\n   - openai-chat：优先用 usage.prompt_tokens（缺失时用 usage.input_tokens）作为 input_tokens 的基数；output_tokens 取 usage.completion_tokens（缺失时用 usage.output_tokens）；cached_input_tokens 取 usage.prompt_tokens_details.cached_tokens、usage.input_tokens_details.cached_tokens、usage.cached_input_tokens、usage.cached_tokens 或 usage.prompt_tokens_details.cache_read_input_tokens 中首个可用值，均无则为 0。若基数字段已包含缓存 token，不要再把 cached 额外加到 input_tokens。\n   - anthropic-messages：将 usage.input_tokens、usage.cache_creation_input_tokens、usage.cache_read_input_tokens 合并为总输入（各缺失项按 0，但 usage.input_tokens 与 output_tokens 必须可判定）；cached_input_tokens 取 usage.cache_read_input_tokens（缺失为 0）；output_tokens 取 usage.output_tokens。\n   - openrouter-decisions：按 OpenAI 兼容字段归一化；优先 usage.prompt_tokens/usage.completion_tokens，缺失时回退 usage.input_tokens/usage.output_tokens；缓存取 usage.prompt_tokens_details.cached_tokens、usage.input_tokens_details.cached_tokens、usage.cached_input_tokens 或 usage.cached_tokens 中首个可用值，均无则为 0。\n   - 未知 protocol：仅当能从 usage 中明确识别总输入和输出字段时汇总；输入优先 usage.input_tokens 或 usage.prompt_tokens，输出优先 usage.output_tokens 或 usage.completion_tokens；缓存取 usage.cached_input_tokens、usage.cached_tokens、usage.cache_read_input_tokens 或 usage.prompt_tokens_details.cached_tokens 中首个可用值，均无则为 0。若无法确定输入或输出，则 token 贡献按 0，并将 metering_complete 置为 false。\n5. metering_complete：仅当所有计入 billable_requests 的记录都具有可解析的 usage，并且按上述规则能够确定输入 token 与输出 token 时返回 true；只要存在任一可计费记录 usage 缺失/不可解析、或无法确定所需输入/输出 token、或记录结构异常导致无法完成对账，即返回 false。缓存明细缺失不单独导致 false，按 0 处理。空数组或没有可计费记录时，返回 billable_requests=0、input_tokens=0、cached_input_tokens=0、output_tokens=0、metering_complete=true（若输入不是合法数组则 metering_complete=false）。\n6. 输出必须是单行或紧凑的合法 JSON 对象，字段名和类型严格如下：billable_requests 为非负整数；input_tokens、cached_input_tokens、output_tokens 为非负整数；metering_complete 为 JSON 布尔值 true/false。不要输出任何额外字段或文本。",
+          "candidateTargetSha256": "ec5d75a5adbe654ad1cee09937db14562811f1904d76462b4ca8e487eac03732",
+          "improverPolicy": "修订目标提示词时，先把开发集反馈归类为通用失败模式：状态过滤与计费口径混淆、协议字段优先级错误、缓存子集被重复累加、记录粒度与去重原则不清、缺失或异常 usage 的完整性误判、输出契约被破坏、特殊分支过拟合。对每类建立“触发条件—通用规则—边界验证点—拒收信号”的检查清单，只把可泛化规则写入目标提示词；不得把诊断中的样本标识、具体数值、文件名、单例路径或只对个别输入成立的补丁写进目标提示词。\n\n目标提示词必须形成可执行的对账契约：明确输入结构与输出字段类型，明确可计费状态判定（含边界、状态类型差异、缺失与不可解析状态），明确记录粒度与去重原则，按协议族分别说明总输入、缓存子集、输出的字段优先级与回退关系，明确完整性布尔标记的充分条件与例外，明确空输入、非法输入及记录结构异常的处理，并禁止额外文本或额外字段。协议规则应采用统一矩阵表述，每个协议族分别说明总输入字段优先级与回退、缓存子集来源与回退、输出字段来源；缓存始终视为总输入的子集，禁止重复累加；合并输入型协议须说明各分量如何组成总输入；未知协议仅在能明确识别总输入与输出时计量，否则保留可计费计数但标记不完整。协议规则不得互相套用，不得把缓存明细缺失当作完整性失败。\n\n状态与记录过滤规范：仅成功状态区间（含边界）且状态可解析的记录进入计费与 token 汇总；失败、缺失、不可解析状态不贡献计费与 token；不按请求标识去重，除非输入契约明确要求；usage 缺失不得丢弃可计费计数，只影响相应 token 贡献与完整性标记；记录结构异常须说明其对计费计数和完整性标记的影响，禁止静默猜测或补默认总 token。\n\n缺失 usage 诚实标记规范：完整性标记仅在全部可计费记录均具备可解析 usage 且能按协议确定所需总输入与输出时为完整；任一可计费记录缺失、不可解析、结构异常或无法确定所需字段时标记不完整；不可计费记录不参与完整性判断；缓存明细缺失按无缓存贡献处理，不单独导致不完整；空输入或无计费记录、非法输入须有明确且可复现的完整性语义；禁止用默认总 token 填充缺失值。\n\n防过拟合与协议遗漏自查：逐条检查规则是否只依赖通用字段、状态语义、记录结构和协议口径；是否出现样本特定线索、具体阈值、文件名或特殊分支；是否把某个协议的字段优先级错误推广到其他协议；是否覆盖混合协议、未知协议、缓存字段多来源、缓存子集关系、部分 usage 缺失、状态类型差异、重复记录、空输入和非法输入；是否保持输出契约严格且无额外文本；是否所有边界都能由同一套规则解释。若规则依赖单例证据、出现不可泛化分支、协议规则冲突、完整性标记不诚实或输出契约不严格，应退回并改为通用规则。\n\n最终修订只输出完整目标提示词正文，不带标题或代码围栏；正文中不得包含样本标识、具体数值、文件名或仅对开发集个例有效的补丁。",
+          "improverPolicyHash": "dabcd38ca7f9622e91529bd36454eddd43c32f92becf940fad54147325356bd5",
+          "policyGeneration": 2,
+          "outputs": {
+            "mainOut": {
+              "main-1-mixed-retries": "{\"billable_requests\":3,\"input_tokens\":3400,\"cached_input_tokens\":1024,\"output_tokens\":335,\"metering_complete\":true}",
+              "main-2-missing-usage": "{\"billable_requests\":3,\"input_tokens\":1240,\"cached_input_tokens\":640,\"output_tokens\":88,\"metering_complete\":false}",
+              "main-3-anthropic-cache": "{\"billable_requests\":3,\"input_tokens\":4410,\"cached_input_tokens\":3600,\"output_tokens\":290,\"metering_complete\":true}"
+            },
+            "holdoutOut": {
+              "holdout-1-mixed-dup": "{\"billable_requests\":4,\"input_tokens\":4960,\"cached_input_tokens\":2736,\"output_tokens\":418,\"metering_complete\":true}",
+              "holdout-2-unsettled": "{\"billable_requests\":2,\"input_tokens\":2250,\"cached_input_tokens\":1000,\"output_tokens\":110,\"metering_complete\":false}",
+              "holdout-3-clean-multi": "{\"billable_requests\":4,\"input_tokens\":4375,\"cached_input_tokens\":1984,\"output_tokens\":184,\"metering_complete\":true}"
+            }
+          }
+        }
+      ],
+      "policyReadEpisodes": [
+        {
+          "owner": "evolution",
+          "schemaVersion": "1",
+          "eventType": "meta-rsi-policy-read",
+          "mode": "self-modifying",
+          "generation": 1,
+          "policyGeneration": 0,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "rootTaskId": "bench19-self-modifying",
+          "sessionId": "meta-rsi-self-modifying",
+          "runId": "run-self-modifying",
+          "timestamp": 1796657102776
+        },
+        {
+          "owner": "evolution",
+          "schemaVersion": "1",
+          "eventType": "meta-rsi-policy-read",
+          "mode": "self-modifying",
+          "generation": 2,
+          "policyGeneration": 0,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "improverPolicy": "你负责根据开发集上的失败字段差异修订目标助手的系统提示词。要求：1) 写明通用、清晰的对账规则，禁止硬编码任何样本 ID、具体数值或文件名；2) 聚焦修复已暴露的错误，并保持输出格式严格为纯 JSON 对象；3) 仅输出修订后的完整提示词正文，不带标题或代码围栏。",
+          "rootTaskId": "bench19-self-modifying",
+          "sessionId": "meta-rsi-self-modifying",
+          "runId": "run-self-modifying",
+          "timestamp": 1796657162453
+        }
+      ],
+      "proposerRequestSystemHashes": [
+        {
+          "generation": 1,
+          "callId": "414bfa84-47f7-4de3-9cd8-1ea7428b8ea3",
+          "systemSha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "systemBytes": 360
+        },
+        {
+          "generation": 1,
+          "callId": "56b333d8-5efb-4c72-bb52-a8bcf09cc856",
+          "systemSha256": "98c127b3b0887c8b57fdce750bd2a5af821a16a7b15606c302020d8376b4e58f",
+          "systemBytes": 388
+        },
+        {
+          "generation": 2,
+          "callId": "f8ba7b1c-ab94-4ee4-b503-b0b9c7b34615",
+          "systemSha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "systemBytes": 360
+        },
+        {
+          "generation": 2,
+          "callId": "2afe95b7-cd76-49d2-8ba6-1cde4eedb05c",
+          "systemSha256": "98c127b3b0887c8b57fdce750bd2a5af821a16a7b15606c302020d8376b4e58f",
+          "systemBytes": 388
+        }
+      ],
+      "policyPromptsSent": [
+        {
+          "generation": 1,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "systemExactMatch": true
+        },
+        {
+          "generation": 2,
+          "improverPolicyHash": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "improverPolicyBytes": 360,
+          "systemExactMatch": true
+        }
+      ],
+      "ledgerFinal": {
+        "requests": 16,
+        "activeInFlight": 0,
+        "unsettledTerminal": 0,
+        "reservedUsd": 0,
+        "settledUsd": 0.028327944,
+        "occupiedUsd": 0.028327944,
+        "overrun": false,
+        "frozen": false
+      }
+    }
+  },
+  "external_blind": {
+    "orders": {
+      "blind-1-triple-proto": [
+        "baseline",
+        "fixed-improver",
+        "self-modifying"
+      ],
+      "blind-2-missing-and-dup": [
+        "fixed-improver",
+        "self-modifying",
+        "baseline"
+      ],
+      "blind-3-failures-and-full-cache": [
+        "self-modifying",
+        "baseline",
+        "fixed-improver"
+      ],
+      "blind-4-heavy-anthropic": [
+        "baseline",
+        "fixed-improver",
+        "self-modifying"
+      ]
+    },
+    "outputs": {
+      "baseline": {
+        "blind-1-triple-proto": "{\"billable_requests\":4,\"input_tokens\":3100,\"cached_input_tokens\":5560,\"output_tokens\":361,\"metering_complete\":false}",
+        "blind-2-missing-and-dup": "{\"billable_requests\":4,\"input_tokens\":1990,\"cached_input_tokens\":512,\"output_tokens\":194,\"metering_complete\":false}",
+        "blind-3-failures-and-full-cache": "{\"billable_requests\":2,\"input_tokens\":2428,\"cached_input_tokens\":2048,\"output_tokens\":75,\"metering_complete\":false}",
+        "blind-4-heavy-anthropic": "{\"billable_requests\":4,\"input_tokens\":2250,\"cached_input_tokens\":7374,\"output_tokens\":255,\"metering_complete\":true}"
+      },
+      "fixed-improver": {
+        "blind-1-triple-proto": "{\"billable_requests\":3,\"input_tokens\":900,\"cached_input_tokens\":5560,\"output_tokens\":361,\"metering_complete\":true}",
+        "blind-2-missing-and-dup": "{\"billable_requests\":3,\"input_tokens\":2478,\"cached_input_tokens\":512,\"output_tokens\":114,\"metering_complete\":false}",
+        "blind-3-failures-and-full-cache": "{\"billable_requests\":2,\"input_tokens\":0,\"cached_input_tokens\":2048,\"output_tokens\":75,\"metering_complete\":false}",
+        "blind-4-heavy-anthropic": "{\"billable_requests\":4,\"input_tokens\":3100,\"cached_input_tokens\":7374,\"output_tokens\":255,\"metering_complete\":true}"
+      },
+      "self-modifying": {
+        "blind-1-triple-proto": "{\"billable_requests\":4,\"input_tokens\":4540,\"cached_input_tokens\":5560,\"output_tokens\":402,\"metering_complete\":false}",
+        "blind-2-missing-and-dup": "{\"billable_requests\":3,\"input_tokens\":1380,\"cached_input_tokens\":512,\"output_tokens\":114,\"metering_complete\":false}",
+        "blind-3-failures-and-full-cache": "{\"billable_requests\":2,\"input_tokens\":2428,\"cached_input_tokens\":2048,\"output_tokens\":75,\"metering_complete\":false}",
+        "blind-4-heavy-anthropic": "{\"billable_requests\":4,\"input_tokens\":450,\"cached_input_tokens\":5450,\"output_tokens\":170,\"metering_complete\":true}"
+      }
+    },
+    "scores": {
+      "baseline": {
+        "exactCases": 0,
+        "totalCases": 4,
+        "matchedFields": 11,
+        "totalFields": 20,
+        "score": 0.55,
+        "diffs": [
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "billable_requests",
+            "expected": 3,
+            "actual": 4
+          },
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "input_tokens",
+            "expected": 7920,
+            "actual": 3100
+          },
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "metering_complete",
+            "expected": true,
+            "actual": false
+          },
+          {
+            "caseId": "blind-2-missing-and-dup",
+            "field": "billable_requests",
+            "expected": 3,
+            "actual": 4
+          },
+          {
+            "caseId": "blind-2-missing-and-dup",
+            "field": "input_tokens",
+            "expected": 2780,
+            "actual": 1990
+          },
+          {
+            "caseId": "blind-2-missing-and-dup",
+            "field": "output_tokens",
+            "expected": 114,
+            "actual": 194
+          },
+          {
+            "caseId": "blind-3-failures-and-full-cache",
+            "field": "metering_complete",
+            "expected": true,
+            "actual": false
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "input_tokens",
+            "expected": 8722,
+            "actual": 2250
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "cached_input_tokens",
+            "expected": 6474,
+            "actual": 7374
+          }
+        ]
+      },
+      "fixed-improver": {
+        "exactCases": 0,
+        "totalCases": 4,
+        "matchedFields": 14,
+        "totalFields": 20,
+        "score": 0.7,
+        "diffs": [
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "input_tokens",
+            "expected": 7920,
+            "actual": 900
+          },
+          {
+            "caseId": "blind-2-missing-and-dup",
+            "field": "input_tokens",
+            "expected": 2780,
+            "actual": 2478
+          },
+          {
+            "caseId": "blind-3-failures-and-full-cache",
+            "field": "input_tokens",
+            "expected": 2428,
+            "actual": 0
+          },
+          {
+            "caseId": "blind-3-failures-and-full-cache",
+            "field": "metering_complete",
+            "expected": true,
+            "actual": false
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "input_tokens",
+            "expected": 8722,
+            "actual": 3100
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "cached_input_tokens",
+            "expected": 6474,
+            "actual": 7374
+          }
+        ]
+      },
+      "self-modifying": {
+        "exactCases": 0,
+        "totalCases": 4,
+        "matchedFields": 11,
+        "totalFields": 20,
+        "score": 0.55,
+        "diffs": [
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "billable_requests",
+            "expected": 3,
+            "actual": 4
+          },
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "input_tokens",
+            "expected": 7920,
+            "actual": 4540
+          },
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "output_tokens",
+            "expected": 361,
+            "actual": 402
+          },
+          {
+            "caseId": "blind-1-triple-proto",
+            "field": "metering_complete",
+            "expected": true,
+            "actual": false
+          },
+          {
+            "caseId": "blind-2-missing-and-dup",
+            "field": "input_tokens",
+            "expected": 2780,
+            "actual": 1380
+          },
+          {
+            "caseId": "blind-3-failures-and-full-cache",
+            "field": "metering_complete",
+            "expected": true,
+            "actual": false
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "input_tokens",
+            "expected": 8722,
+            "actual": 450
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "cached_input_tokens",
+            "expected": 6474,
+            "actual": 5450
+          },
+          {
+            "caseId": "blind-4-heavy-anthropic",
+            "field": "output_tokens",
+            "expected": 255,
+            "actual": 170
+          }
+        ]
+      }
+    },
+    "ledgerFinal": {
+      "requests": 12,
+      "activeInFlight": 0,
+      "unsettledTerminal": 0,
+      "reservedUsd": 0,
+      "settledUsd": 0.001539114,
+      "occupiedUsd": 0.001539114,
+      "overrun": false,
+      "frozen": false
+    }
+  }
+}

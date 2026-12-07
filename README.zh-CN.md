@@ -127,7 +127,9 @@ Sphinx 和 Robot Framework 各取一道上游工单，每组使用同一 DeepSee
 
 双模块修复题中，Smelter、DSH、Pi 沿用各自原生配置，分别用了 26、25、35 次请求，三份最终补丁均通过全部 41 项独立检查。[DSH 与 Pi 对照](benchmarks/11-native-defaults/README.md) · [Smelter 默认配置与单项对照](benchmarks/12-configuration-attribution/README.md)
 
-六个能力包均在 Docker 中跑过真实场景，五个通过了各自的交付验收。Evolution 跑完了候选选版和留出评测，三份独立文件中候选策略完整交付了两份，基线完成了三份。[能力包实测](benchmarks/14-live-capability-packs/README.md) · [实验索引](benchmarks/README.md)
+六个能力包均在 Docker 中跑过真实场景，五个通过了各自的交付验收。Evolution 跑完了候选选版和留出评测，三份独立文件中候选策略完整交付了两份，基线完成了三份。[能力包实测](benchmarks/14-live-capability-packs/README.md)
+
+后续专项实测进一步验证了主动式例程与事件分诊跨重启闭环（25 次调用全项通过）、现役 Jev（`typesafe/jev-1.14-20261014`）接入根预算账本与 DeepSeek Flash 的 20 题盲判配对对照（双方均 20/20，Jev 费用低 67.75%、P95 延迟低 39.7%，`api-reported` 结算与紧预算拦截全部吻合），以及 Meta-RSI 配对对照（`fixed-improver` 经第 1 代拒收反馈后在第 2 代将外部盲测从 11/20 提至 14/20；`self-modifying` 门禁成功拦截被局部误判污染的 `P1` 并守住基线 11/20 未回退）。[主动式例程与分诊](benchmarks/17-proactive-routines-triage/README.md) · [Jev vs DeepSeek 盲判](benchmarks/18-jev-vs-deepseek-judge/README.md) · [Meta-RSI 配对实测](benchmarks/19-meta-rsi-paired/README.md) · [实验索引](benchmarks/README.md)
 
 ## 深入文档
 

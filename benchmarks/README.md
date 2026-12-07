@@ -4,6 +4,7 @@
 
 | 要核对的问题 | 实测和验收 |
 | --- | --- |
+| 持久化例程、审批挂起与事件分诊闭环能否在真实模型和重启后端到端跑通？ | 官方 `deepseek-flash` 共 25 次请求。例程写操作审批前零落盘、批准后 `0600` 写入、越权跨会话被拒；重启后静默心跳由 Judge 跳过（0 主模型调用），告警心跳准确汇报故障字段。8 条外部事件 8/8 裁决一致，并发同线程间隔 793 ms 无重叠，重启重放 0 调用去重并续接原会话。[主动式例程与事件分诊实测](17-proactive-routines-triage/README.md) |
 | 修正 Git 基线、补齐工单原例并对齐 DeepSeek 默认值后，八组能交付多少？ | 同一模型、每组 40 次。Sphinx 4/4、Robot Framework 3/4 通过独立行为验收，5/8 同时交付有效的上游回归测试。Smelter 四组均通过，141 次调用的预算预留与出站上限逐次一致。[真实 Git 基线的八组重跑](16-downstream-native-defaults/README.md) |
 | 宿主能否交付成熟开源项目的真实工单？ | Sphinx 通过 0/4。修正导出漏掉源码模板造成的误判后，Robot Framework 的 Pi 和 Smelter 加 verifier 两组通过浏览器验收，Pi 还交付了通过的回归测试。四次 Smelter 运行均触及默认单次输出上限。[轨迹复盘、原始导出和恢复补丁](15-downstream-maintenance/README.md) |
 | Pi、DSH 按首次安装的配置能否修好历史双模块故障？ | 同一 DeepSeek V4.1 Flash，每家最多 40 次请求。DSH 用 25 次，Pi 用 35 次，各自一次交付。两份补丁在干净、断网的 Docker 中均通过真实启动和全部 41 项回归。[原生配置、题面与逐请求记录](11-native-defaults/README.md) |
@@ -28,6 +29,8 @@ Smelter 在第 10 组使用了受限窗口、指定推理设置和委派指令�
 
 | 实验 | 主要观察 |
 | --- | --- |
+| [现役 Jev vs DeepSeek 窄决策与根账本](18-jev-vs-deepseek-judge/README.md) | 20 题交替盲判双方均 20/20（100%）。Jev（`typesafe/jev-1.14-20261014`）费用低 67.75%、P95 延迟低 39.7%，20/20 `api-reported` 结算与紧预算请求前阻断均通过。 |
+| [Meta-RSI 配对实测](19-meta-rsi-paired/README.md) | 48 次真实调用，三划分零泄漏。`fixed-improver` 经 G1 拒收反馈后 G2 晋升，外部盲测 11/20 → 14/20；`self-modifying` 门禁拦截被误判污染的 `P1`，两代均未晋升并保住基线 11/20。 |
 | [前缀缓存与交付](01-prefix-cache-delivery/README.md) | 两组各 80 次请求，缓存命中率从 29.63% 升至 97.64%，两组交付评分均为 `Q=0`。 |
 | [Jev 成本与交付](02-jev-cost-vs-delivery/README.md) | 不同配对对照中，端到端成本下降约 16% 至 53%。其中一组 Jev 交付 5/6，Luna 交付 6/6。 |
 | [受限演化与评测误判](03-bounded-evolution-anti-hype/README.md) | N3 的下一轮完整读入 2,483 字节策略。评测正则误拒合规表述，影响了后续反馈。 |

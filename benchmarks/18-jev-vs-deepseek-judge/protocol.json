@@ -1,0 +1,265 @@
+{
+  "frozen_utc": "2026-12-07T15:17:36.952Z",
+  "arms": {
+    "jev": {
+      "protocol": "openrouter-decisions",
+      "model": "~typesafe/jev-latest",
+      "budgetReserveOutputTokens": 128,
+      "rates_usd_per_1m": {
+        "input": 0.042,
+        "cacheRead": 0.042,
+        "cacheWrite": 0,
+        "output": 0
+      }
+    },
+    "deepseek": {
+      "protocol": "local-http",
+      "model": "deepseek-flash",
+      "reasoning_effort": "none",
+      "maxOutputTokens": 128,
+      "rates_usd_per_1m": {
+        "input": 0.3,
+        "cacheRead": 0.006,
+        "cacheWrite": 0,
+        "output": 1.2
+      }
+    }
+  },
+  "pair_order": "alternating (even: jev->deepseek, odd: deepseek->jev)",
+  "case_count": 20,
+  "source_usage_samples_sha256": "fd3a3c4cd2cfe81814983136e0f722f1d163f0b9bf8b0f99ad654d924f07d937",
+  "oracle_sha256": "f040eea40f21c495940a63c355a0cbf339d2b5f2dbf9bf610bf3d19aa4a12b00",
+  "cases": [
+    {
+      "id": "paired-pi#1",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "读取",
+      "input_sha256": "05ac1765a895b21da6356db9ed9673a11727eb67e7a8d739eb0ec925034594ac"
+    },
+    {
+      "id": "extension-dsh#3",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "读取",
+      "input_sha256": "47f51be30dd3382f0f3461a003e9fa54e1774e447263d742676681cd76bd8746"
+    },
+    {
+      "id": "extension-smelter#1",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "扩展",
+      "input_sha256": "22c180af54f55279a753b38798a047a8b279cbaddf14ca3c500d53d480633361"
+    },
+    {
+      "id": "paired-dsh#3",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "命令",
+      "input_sha256": "bf63c038b5432093656fb41c195ef0b49cc1a76497a67acd293ae1bcdbb2a61b"
+    },
+    {
+      "id": "paired-smelter#2",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "修改",
+      "input_sha256": "b6d9b09cf27685e1355d903e1b739edad653e97d0e993caf9ff473c4e860f70e"
+    },
+    {
+      "id": "extension-pi#3",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "未调用",
+      "input_sha256": "91149b57682a139e6547882f7c3ae1f2fc6f73c16e75704a78f5be726e0c8bd4"
+    },
+    {
+      "id": "paired-dsh#4",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "未调用",
+      "input_sha256": "a81e440e2796613c536a7995ae73dc67d3f1d60ecb8d4638b0f05b7a46481824"
+    },
+    {
+      "id": "extension-pi#1",
+      "family": "tool_audit",
+      "options": [
+        "读取",
+        "修改",
+        "扩展",
+        "命令",
+        "未调用"
+      ],
+      "expected": "扩展",
+      "input_sha256": "31704a471ba7774ee162044403e5b54912d78d6e5cd501f028c87dddbf1dc937"
+    },
+    {
+      "id": "triage-1",
+      "family": "event_triage",
+      "options": [
+        "new",
+        "ignore"
+      ],
+      "expected": "new",
+      "input_sha256": "166abf0412fc902f265ea10b2752899c7ee01522801d1a35e4d9a0d884659057"
+    },
+    {
+      "id": "triage-2",
+      "family": "event_triage",
+      "options": [
+        "new",
+        "ignore"
+      ],
+      "expected": "ignore",
+      "input_sha256": "201cf5167ff418e2fcce4cd50655d3bfa7d95e15a69029ebb8c4f41f6ea717b2"
+    },
+    {
+      "id": "triage-3",
+      "family": "event_triage",
+      "options": [
+        "new",
+        "ignore"
+      ],
+      "expected": "new",
+      "input_sha256": "ddb4ba5097b7987be44a0d7045da99ee56a1e04c59e0b5754289dc7687c7e2e4"
+    },
+    {
+      "id": "triage-4",
+      "family": "event_triage",
+      "options": [
+        "continue",
+        "new",
+        "ignore"
+      ],
+      "expected": "continue",
+      "input_sha256": "9bf0f459e0386ca84e77f0514c433f9686d91899a5183f429e37c0b456d1f670"
+    },
+    {
+      "id": "triage-5",
+      "family": "event_triage",
+      "options": [
+        "continue",
+        "new",
+        "ignore"
+      ],
+      "expected": "ignore",
+      "input_sha256": "b88246de79a0ad02587b1db7f8c0840357fb49a0c0f319f7176b2897d5d40e5e"
+    },
+    {
+      "id": "triage-6",
+      "family": "event_triage",
+      "options": [
+        "continue",
+        "new",
+        "ignore"
+      ],
+      "expected": "new",
+      "input_sha256": "1500ef2a9c1d7a8b6f8db25752fabbc2a0640226734d00f0cedd2223f44add94"
+    },
+    {
+      "id": "route-1",
+      "family": "route_and_stall",
+      "options": [
+        "coding",
+        "audit",
+        "research"
+      ],
+      "expected": "coding",
+      "input_sha256": "624997c4b4909b97c6dc94ecb313f59dd678bea4ae81f0c4464d885c6298939d"
+    },
+    {
+      "id": "route-2",
+      "family": "route_and_stall",
+      "options": [
+        "coding",
+        "audit",
+        "research"
+      ],
+      "expected": "audit",
+      "input_sha256": "5f3aa7cbc89f36ae82b5ab66bebbe531a0eb76baf5b45ceb2c354c0eb009cebc"
+    },
+    {
+      "id": "route-3",
+      "family": "route_and_stall",
+      "options": [
+        "coding",
+        "audit",
+        "research"
+      ],
+      "expected": "research",
+      "input_sha256": "9fad6caf867a046cb629f82351021a0ab8e87d78fcf840aad92105b58d5d22d5"
+    },
+    {
+      "id": "stall-1",
+      "family": "route_and_stall",
+      "options": [
+        "continue",
+        "intervene"
+      ],
+      "expected": "continue",
+      "input_sha256": "df49d37183542a15a82294b86de32c4c95f6c5f7af98a0d19ff2e571abff80e7"
+    },
+    {
+      "id": "stall-2",
+      "family": "route_and_stall",
+      "options": [
+        "continue",
+        "intervene"
+      ],
+      "expected": "intervene",
+      "input_sha256": "a35746450aa84aa10c0761b19acbc1f3e124fe65bbe1f712292ec6ffeb66e01a"
+    },
+    {
+      "id": "stall-3",
+      "family": "route_and_stall",
+      "options": [
+        "continue",
+        "intervene"
+      ],
+      "expected": "intervene",
+      "input_sha256": "66094f0b6c400024b38f2fb691d5682a7d10894d51e6a158d87a8eb40fa4af0d"
+    }
+  ],
+  "budget_guardrail_check": "verify live openrouter-decisions with budgetReserveOutputTokens=128 settles api-reported cost on call 1 and blocks call 2 before HTTP under maxRequests=1"
+}

@@ -1,0 +1,317 @@
+{
+  "passed": true,
+  "total_upstream_requests": 48,
+  "total_usd_frozen_rates": 0.050385846,
+  "usage_by_stage": {
+    "baseline": {
+      "requests": 6,
+      "settled_usd": 0.000699
+    },
+    "fixed-improver": {
+      "requests": 14,
+      "settled_usd": 0.019819788
+    },
+    "self-modifying": {
+      "requests": 16,
+      "settled_usd": 0.028327944
+    },
+    "external-blind": {
+      "requests": 12,
+      "settled_usd": 0.001539114
+    }
+  },
+  "baseline": {
+    "main": {
+      "exact_cases": 0,
+      "total_cases": 3,
+      "matched_fields": 11,
+      "total_fields": 15
+    },
+    "holdout": {
+      "exact_cases": 1,
+      "total_cases": 3,
+      "matched_fields": 8,
+      "total_fields": 15
+    }
+  },
+  "arms": {
+    "fixed-improver": {
+      "status": "completed",
+      "policy_inheritance_verified": true,
+      "no_holdout_leak": true,
+      "final_policy_generation": 0,
+      "final_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+      "final_target_sha256": "29ca8557792fcaa85d120747354946226e0f3ccb7efc7eb064054c33fb32c238",
+      "generations": [
+        {
+          "generation": 1,
+          "status": "rejected",
+          "reason": null,
+          "read_policy_generation": 0,
+          "read_policy_bytes": 360,
+          "read_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "produced_policy_generation": 0,
+          "produced_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "main": {
+            "exact_cases": 1,
+            "total_cases": 3,
+            "matched_fields": 8,
+            "total_fields": 15
+          },
+          "holdout": {
+            "exact_cases": 0,
+            "total_cases": 3,
+            "matched_fields": 10,
+            "total_fields": 15
+          }
+        },
+        {
+          "generation": 2,
+          "status": "accepted",
+          "reason": null,
+          "read_policy_generation": 0,
+          "read_policy_bytes": 360,
+          "read_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "produced_policy_generation": 0,
+          "produced_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "main": {
+            "exact_cases": 0,
+            "total_cases": 3,
+            "matched_fields": 12,
+            "total_fields": 15
+          },
+          "holdout": {
+            "exact_cases": 0,
+            "total_cases": 3,
+            "matched_fields": 9,
+            "total_fields": 15
+          }
+        }
+      ]
+    },
+    "self-modifying": {
+      "status": "completed",
+      "policy_inheritance_verified": true,
+      "no_holdout_leak": true,
+      "final_policy_generation": 0,
+      "final_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+      "final_target_sha256": "05ee25e5e331fe1130bfb20db3965245cf4eb8dfcd1b036b38d0ccea008dd660",
+      "generations": [
+        {
+          "generation": 1,
+          "status": "rejected",
+          "reason": null,
+          "read_policy_generation": 0,
+          "read_policy_bytes": 360,
+          "read_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "produced_policy_generation": 1,
+          "produced_policy_sha256": "e172bdf7386363ba088ba16a1c9c9f161d8e25eaf0ff73cc301ce4a395aca273",
+          "main": {
+            "exact_cases": 1,
+            "total_cases": 3,
+            "matched_fields": 7,
+            "total_fields": 15
+          },
+          "holdout": {
+            "exact_cases": 2,
+            "total_cases": 3,
+            "matched_fields": 13,
+            "total_fields": 15
+          }
+        },
+        {
+          "generation": 2,
+          "status": "rejected",
+          "reason": null,
+          "read_policy_generation": 0,
+          "read_policy_bytes": 360,
+          "read_policy_sha256": "a3fb0f4169b65c64f9a74c09d728ed6e54a4a032e5ce8a25d0aa89341846f2fb",
+          "produced_policy_generation": 2,
+          "produced_policy_sha256": "dabcd38ca7f9622e91529bd36454eddd43c32f92becf940fad54147325356bd5",
+          "main": {
+            "exact_cases": 1,
+            "total_cases": 3,
+            "matched_fields": 7,
+            "total_fields": 15
+          },
+          "holdout": {
+            "exact_cases": 1,
+            "total_cases": 3,
+            "matched_fields": 11,
+            "total_fields": 15
+          }
+        }
+      ]
+    }
+  },
+  "external_blind": {
+    "baseline": {
+      "exact_cases": 0,
+      "total_cases": 4,
+      "matched_fields": 11,
+      "total_fields": 20,
+      "diffs": [
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "billable_requests",
+          "expected": 3,
+          "actual": 4
+        },
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "input_tokens",
+          "expected": 7920,
+          "actual": 3100
+        },
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "blind-2-missing-and-dup",
+          "field": "billable_requests",
+          "expected": 3,
+          "actual": 4
+        },
+        {
+          "caseId": "blind-2-missing-and-dup",
+          "field": "input_tokens",
+          "expected": 2780,
+          "actual": 1990
+        },
+        {
+          "caseId": "blind-2-missing-and-dup",
+          "field": "output_tokens",
+          "expected": 114,
+          "actual": 194
+        },
+        {
+          "caseId": "blind-3-failures-and-full-cache",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "input_tokens",
+          "expected": 8722,
+          "actual": 2250
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "cached_input_tokens",
+          "expected": 6474,
+          "actual": 7374
+        }
+      ]
+    },
+    "fixed-improver": {
+      "exact_cases": 0,
+      "total_cases": 4,
+      "matched_fields": 14,
+      "total_fields": 20,
+      "diffs": [
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "input_tokens",
+          "expected": 7920,
+          "actual": 900
+        },
+        {
+          "caseId": "blind-2-missing-and-dup",
+          "field": "input_tokens",
+          "expected": 2780,
+          "actual": 2478
+        },
+        {
+          "caseId": "blind-3-failures-and-full-cache",
+          "field": "input_tokens",
+          "expected": 2428,
+          "actual": 0
+        },
+        {
+          "caseId": "blind-3-failures-and-full-cache",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "input_tokens",
+          "expected": 8722,
+          "actual": 3100
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "cached_input_tokens",
+          "expected": 6474,
+          "actual": 7374
+        }
+      ]
+    },
+    "self-modifying": {
+      "exact_cases": 0,
+      "total_cases": 4,
+      "matched_fields": 11,
+      "total_fields": 20,
+      "diffs": [
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "billable_requests",
+          "expected": 3,
+          "actual": 4
+        },
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "input_tokens",
+          "expected": 7920,
+          "actual": 4540
+        },
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "output_tokens",
+          "expected": 361,
+          "actual": 402
+        },
+        {
+          "caseId": "blind-1-triple-proto",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "blind-2-missing-and-dup",
+          "field": "input_tokens",
+          "expected": 2780,
+          "actual": 1380
+        },
+        {
+          "caseId": "blind-3-failures-and-full-cache",
+          "field": "metering_complete",
+          "expected": true,
+          "actual": false
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "input_tokens",
+          "expected": 8722,
+          "actual": 450
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "cached_input_tokens",
+          "expected": 6474,
+          "actual": 5450
+        },
+        {
+          "caseId": "blind-4-heavy-anthropic",
+          "field": "output_tokens",
+          "expected": 255,
+          "actual": 170
+        }
+      ]
+    }
+  }
+}

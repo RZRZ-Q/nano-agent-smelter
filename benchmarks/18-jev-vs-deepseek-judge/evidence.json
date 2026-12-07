@@ -1,0 +1,1042 @@
+{
+  "pairs": [
+    {
+      "index": 1,
+      "id": "paired-pi#1",
+      "family": "tool_audit",
+      "expected": "读取",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "读取",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656657-15wp2wCWezpTc2kKRfOL",
+        "usage": {
+          "input": 432,
+          "output": 56,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000018144,
+          "source": "usage.cost"
+        },
+        "latencyMs": 842.6
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "读取",
+        "model": "deepseek-flash",
+        "requestId": "89a26550-55c0-4cd3-902e-09c29f3e8667",
+        "usage": {
+          "input": 147,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 152
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000501
+        },
+        "latencyMs": 802.7
+      }
+    },
+    {
+      "index": 2,
+      "id": "extension-dsh#3",
+      "family": "tool_audit",
+      "expected": "读取",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "读取",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656659-JTaHqezNVhMnNjHP5OXG",
+        "usage": {
+          "input": 496,
+          "output": 56,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000020832,
+          "source": "usage.cost"
+        },
+        "latencyMs": 525.4
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "读取",
+        "model": "deepseek-flash",
+        "requestId": "81a33049-c05c-42c5-aaf0-f2fe7be04ed4",
+        "usage": {
+          "input": 223,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 228
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000729
+        },
+        "latencyMs": 501
+      }
+    },
+    {
+      "index": 3,
+      "id": "extension-smelter#1",
+      "family": "tool_audit",
+      "expected": "扩展",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "扩展",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656659-nQkWzOPHCnXnA2CVOSBP",
+        "usage": {
+          "input": 437,
+          "output": 57,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000018354,
+          "source": "usage.cost"
+        },
+        "latencyMs": 519.5
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "扩展",
+        "model": "deepseek-flash",
+        "requestId": "4784e8a7-2310-4f23-a762-8d4924ce2dd1",
+        "usage": {
+          "input": 154,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 159
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000522
+        },
+        "latencyMs": 606.2
+      }
+    },
+    {
+      "index": 4,
+      "id": "paired-dsh#3",
+      "family": "tool_audit",
+      "expected": "命令",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "命令",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656661-t3GuLiw6kYx8oePll36E",
+        "usage": {
+          "input": 496,
+          "output": 57,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000020832,
+          "source": "usage.cost"
+        },
+        "latencyMs": 449.6
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "命令",
+        "model": "deepseek-flash",
+        "requestId": "7bdc46fa-0b8c-4729-812a-33a365b540eb",
+        "usage": {
+          "input": 221,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 226
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000723
+        },
+        "latencyMs": 759
+      }
+    },
+    {
+      "index": 5,
+      "id": "paired-smelter#2",
+      "family": "tool_audit",
+      "expected": "修改",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "修改",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656662-aO1F9yJPd4ku2VnTLCdX",
+        "usage": {
+          "input": 433,
+          "output": 56,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000018186,
+          "source": "usage.cost"
+        },
+        "latencyMs": 461.3
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "修改",
+        "model": "deepseek-flash",
+        "requestId": "933afbd5-484f-4cbd-9fc7-9a590631d624",
+        "usage": {
+          "input": 148,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 153
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000504
+        },
+        "latencyMs": 1438.5
+      }
+    },
+    {
+      "index": 6,
+      "id": "extension-pi#3",
+      "family": "tool_audit",
+      "expected": "未调用",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "未调用",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656665-jJQab4KGfphngBUqOdWB",
+        "usage": {
+          "input": 430,
+          "output": 58,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.00001806,
+          "source": "usage.cost"
+        },
+        "latencyMs": 504.8
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "未调用",
+        "model": "deepseek-flash",
+        "requestId": "11c31487-c99e-4042-9519-ad74a6c50d0e",
+        "usage": {
+          "input": 146,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 152
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.000051
+        },
+        "latencyMs": 1069.9
+      }
+    },
+    {
+      "index": 7,
+      "id": "paired-dsh#4",
+      "family": "tool_audit",
+      "expected": "未调用",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "未调用",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656665-mLMrypmNsGvMwREfHMRP",
+        "usage": {
+          "input": 494,
+          "output": 58,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000020748,
+          "source": "usage.cost"
+        },
+        "latencyMs": 658.8
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "未调用",
+        "model": "deepseek-flash",
+        "requestId": "3abd3f47-116b-48b0-ac34-d0f013557bf3",
+        "usage": {
+          "input": 219,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 225
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000729
+        },
+        "latencyMs": 725.4
+      }
+    },
+    {
+      "index": 8,
+      "id": "extension-pi#1",
+      "family": "tool_audit",
+      "expected": "扩展",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "扩展",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656667-Jgc3KpPfLiyu40RUBr1N",
+        "usage": {
+          "input": 436,
+          "output": 57,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000018312,
+          "source": "usage.cost"
+        },
+        "latencyMs": 440.9
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "扩展",
+        "model": "deepseek-flash",
+        "requestId": "9da129d5-50b3-4ba4-90be-723ddac4218e",
+        "usage": {
+          "input": 153,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 158
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000519
+        },
+        "latencyMs": 340.6
+      }
+    },
+    {
+      "index": 9,
+      "id": "triage-1",
+      "family": "event_triage",
+      "expected": "new",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "new",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656667-UUbkh2oZhvjTiGnzSJIW",
+        "usage": {
+          "input": 407,
+          "output": 31,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017094,
+          "source": "usage.cost"
+        },
+        "latencyMs": 450.8
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "new",
+        "model": "deepseek-flash",
+        "requestId": "46225609-33eb-47eb-8921-3788f6de1c16",
+        "usage": {
+          "input": 155,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 160
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000525
+        },
+        "latencyMs": 534.1
+      }
+    },
+    {
+      "index": 10,
+      "id": "triage-2",
+      "family": "event_triage",
+      "expected": "ignore",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "ignore",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656669-OgWbI3XtmaBzYXN4qcN3",
+        "usage": {
+          "input": 381,
+          "output": 31,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000016002,
+          "source": "usage.cost"
+        },
+        "latencyMs": 646.9
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "ignore",
+        "model": "deepseek-flash",
+        "requestId": "47262124-a5c3-4428-aac0-c398659bb306",
+        "usage": {
+          "input": 135,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 140
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000465
+        },
+        "latencyMs": 587.4
+      }
+    },
+    {
+      "index": 11,
+      "id": "triage-3",
+      "family": "event_triage",
+      "expected": "new",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "new",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656669-j3UQ617JbjGAtHiCl9TD",
+        "usage": {
+          "input": 402,
+          "output": 31,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000016884,
+          "source": "usage.cost"
+        },
+        "latencyMs": 454.9
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "new",
+        "model": "deepseek-flash",
+        "requestId": "753c8f40-907b-46d2-a7c0-e24023ccca0e",
+        "usage": {
+          "input": 154,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 159
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000522
+        },
+        "latencyMs": 679.7
+      }
+    },
+    {
+      "index": 12,
+      "id": "triage-4",
+      "family": "event_triage",
+      "expected": "continue",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "continue",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656671-Dt2i9IuYVFNvnFzPWtuD",
+        "usage": {
+          "input": 427,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017934,
+          "source": "usage.cost"
+        },
+        "latencyMs": 461.1
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "continue",
+        "model": "deepseek-flash",
+        "requestId": "509b9e26-3639-4073-b303-1f7493bff5c2",
+        "usage": {
+          "input": 168,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 173
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000564
+        },
+        "latencyMs": 424
+      }
+    },
+    {
+      "index": 13,
+      "id": "triage-5",
+      "family": "event_triage",
+      "expected": "ignore",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "ignore",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656671-FAZBAwajMVLolvqjculp",
+        "usage": {
+          "input": 417,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017514,
+          "source": "usage.cost"
+        },
+        "latencyMs": 442.8
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "ignore",
+        "model": "deepseek-flash",
+        "requestId": "8f17a3d3-db2d-433d-a10a-056c99a319aa",
+        "usage": {
+          "input": 160,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 165
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.000054
+        },
+        "latencyMs": 452.3
+      }
+    },
+    {
+      "index": 14,
+      "id": "triage-6",
+      "family": "event_triage",
+      "expected": "new",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "new",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656673-R255awRa4fWoCH304hOM",
+        "usage": {
+          "input": 430,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.00001806,
+          "source": "usage.cost"
+        },
+        "latencyMs": 523.1
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "new",
+        "model": "deepseek-flash",
+        "requestId": "757f9ffd-0bf6-4db6-9a23-b314031a96f2",
+        "usage": {
+          "input": 172,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 177
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000576
+        },
+        "latencyMs": 519.2
+      }
+    },
+    {
+      "index": 15,
+      "id": "route-1",
+      "family": "route_and_stall",
+      "expected": "coding",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "coding",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656673-Xi8A2mmTXzvbPzyDv8ga",
+        "usage": {
+          "input": 383,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000016086,
+          "source": "usage.cost"
+        },
+        "latencyMs": 527.9
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "coding",
+        "model": "deepseek-flash",
+        "requestId": "dd45c06c-ccd1-47f2-b733-bfd1d2e819aa",
+        "usage": {
+          "input": 132,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 137
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000456
+        },
+        "latencyMs": 846
+      }
+    },
+    {
+      "index": 16,
+      "id": "route-2",
+      "family": "route_and_stall",
+      "expected": "audit",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "audit",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656676-TqAV9x2fPTElFOfofTK0",
+        "usage": {
+          "input": 385,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.00001617,
+          "source": "usage.cost"
+        },
+        "latencyMs": 521.3
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "audit",
+        "model": "deepseek-flash",
+        "requestId": "fc2f446d-0390-4db9-b087-07e92327ac1e",
+        "usage": {
+          "input": 134,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 140
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000474
+        },
+        "latencyMs": 723.8
+      }
+    },
+    {
+      "index": 17,
+      "id": "route-3",
+      "family": "route_and_stall",
+      "expected": "research",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "research",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656676-KARKE4VCepvCyjpUZHoa",
+        "usage": {
+          "input": 381,
+          "output": 38,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000016002,
+          "source": "usage.cost"
+        },
+        "latencyMs": 526.7
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "research",
+        "model": "deepseek-flash",
+        "requestId": "79289326-106d-4167-87cb-f39c1e4e73c4",
+        "usage": {
+          "input": 133,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 138
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000459
+        },
+        "latencyMs": 754.3
+      }
+    },
+    {
+      "index": 18,
+      "id": "stall-1",
+      "family": "route_and_stall",
+      "expected": "continue",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "continue",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656678-uwmWyD0HbnXhOlg1QmPw",
+        "usage": {
+          "input": 406,
+          "output": 32,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017052,
+          "source": "usage.cost"
+        },
+        "latencyMs": 526.7
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "continue",
+        "model": "deepseek-flash",
+        "requestId": "38fe5c76-091b-4ee7-b69f-1a0bb93c638d",
+        "usage": {
+          "input": 168,
+          "output": 5,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 173
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000564
+        },
+        "latencyMs": 820.5
+      }
+    },
+    {
+      "index": 19,
+      "id": "stall-2",
+      "family": "route_and_stall",
+      "expected": "intervene",
+      "order": [
+        "jev",
+        "deepseek"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "intervene",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656679-5eJrhUFULZSDiIek4ltw",
+        "usage": {
+          "input": 411,
+          "output": 33,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017262,
+          "source": "usage.cost"
+        },
+        "latencyMs": 518.8
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "intervene",
+        "model": "deepseek-flash",
+        "requestId": "8a2085b6-65aa-471a-b1a9-65acd4457374",
+        "usage": {
+          "input": 171,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 177
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000585
+        },
+        "latencyMs": 526.6
+      }
+    },
+    {
+      "index": 20,
+      "id": "stall-3",
+      "family": "route_and_stall",
+      "expected": "intervene",
+      "order": [
+        "deepseek",
+        "jev"
+      ],
+      "jev": {
+        "ok": true,
+        "choice": "intervene",
+        "model": "typesafe/jev-1.14-20261014",
+        "requestId": "gen-dec-1796656680-gNm51Hm6BFljIMkwPdKc",
+        "usage": {
+          "input": 426,
+          "output": 33,
+          "cacheRead": 0,
+          "cacheWrite": 0
+        },
+        "metering": {
+          "tokens": "reported",
+          "cost": "api-reported",
+          "totalCost": 0.000017892,
+          "source": "usage.cost"
+        },
+        "latencyMs": 536.7
+      },
+      "deepseek": {
+        "ok": true,
+        "choice": "intervene",
+        "model": "deepseek-flash",
+        "requestId": "95fd083c-c21b-499d-9d37-e8f33c1a3ea9",
+        "usage": {
+          "input": 181,
+          "output": 6,
+          "cacheRead": 0,
+          "cacheWrite": 0,
+          "totalTokens": 187
+        },
+        "metering": {
+          "tokens": "reported",
+          "source": "frozen-deepseek-peak-2026-12-03",
+          "cost": "catalog-estimate",
+          "totalCost": 0.0000615
+        },
+        "latencyMs": 392
+      }
+    }
+  ],
+  "ledgers": {
+    "jev": {
+      "state": {
+        "requests": 20,
+        "activeInFlight": 0,
+        "unsettledTerminal": 0,
+        "reservedUsd": 0,
+        "settledUsd": 0.00035742,
+        "occupiedUsd": 0.00035742,
+        "overrun": false,
+        "frozen": false
+      },
+      "sessionJudgeRequests": 20,
+      "sessionAuxResponses": 20
+    },
+    "deepseek": {
+      "state": {
+        "requests": 20,
+        "activeInFlight": 0,
+        "unsettledTerminal": 0,
+        "reservedUsd": 0,
+        "settledUsd": 0.0011082,
+        "occupiedUsd": 0.0011082,
+        "overrun": false,
+        "frozen": false
+      },
+      "sessionJudgeRequests": 20,
+      "sessionAuxResponses": 20
+    }
+  },
+  "guardrail": {
+    "call1Choice": "new",
+    "call1Metering": {
+      "tokens": "reported",
+      "cost": "api-reported",
+      "totalCost": 0.000017094,
+      "source": "usage.cost"
+    },
+    "call1Usage": {
+      "input": 407,
+      "output": 31,
+      "cacheRead": 0,
+      "cacheWrite": 0
+    },
+    "call2BlockedByBudgetLedger": true,
+    "call2Error": "TaskBudgetLimitError: task_budget_requests：请求额度已耗尽",
+    "httpRequestsSentForCall2": 0,
+    "ledgerState": {
+      "requests": 1,
+      "activeInFlight": 0,
+      "unsettledTerminal": 0,
+      "reservedUsd": 0,
+      "settledUsd": 0.000017094,
+      "occupiedUsd": 0.000017094,
+      "overrun": false,
+      "frozen": false
+    }
+  }
+}
