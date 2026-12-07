@@ -4,7 +4,7 @@ import { join } from "node:path";
 import test from "node:test";
 import { createBudgetLedger, createOpenAICompatModel } from "@smelter/models";
 import { assistantReply, createFakeModel, createMockFetch, tempProject } from "@smelter/test-kit";
-import { runRsi } from "../dist/rsi.js";
+import { runMetaRsi, runRsi } from "../dist/rsi.js";
 
 const baseline = { revision: 0 };
 const limits = { contextWindow: 4096, maxOutputTokens: 1 };
@@ -304,4 +304,112 @@ test("自定义模型的结算能力只允许使用本次调用的预留", async
   assert.equal(result.budget.activeInFlight, 1);
   assert.equal(result.budget.unsettledTerminal, 0);
   await ledger.settle({ key: other, usd: 0, usage });
+});
+
+test("RSI 支持定量不回退门禁、严格提升检查与失败诊断证据有界回传", async (t) => {
+  const { projectRoot, scope } = await fixture(t);
+  const noRequests = createFakeModel([]);
+  const seenFeedback = [];
+  const hugeEvidence = "失败细节：".repeat(600);
+  const result = await runRsi({
+    projectRoot, scope, model: noRequests.service,
+    baseline: { prompt: "v0" },
+    baselineScores: { main: 8, holdout: 3 },
+    requireStrictImprovement: true,
+    maxFeedbackEvidenceChars: 120,
+    maxGenerations: 3,
+    proposeCandidate({ baseline, history, lastRejected }, { generation }) {
+      seenFeedback.push({ generation, baseline, historyLen: history.length, lastRejected });
+      return { prompt: `v${generation}` };
+    },
+    runCandidate({ candidate }) { return { delivered: candidate.prompt }; },
+    evaluateCandidate(_, { generation }) {
+      // Gen1: 留出回退 3->2；Gen2: 平局无严格提升；Gen3: 主评提升且留出不回退 -> 采纳。
+      return { passed: true, score: generation === 3 ? 9 : 8, evidence: generation === 1 ? hugeEvidence : "ok" };
+    },
+    evaluateHoldout(_, { generation }) {
+      return { passed: true, score: generation === 1 ? 2 : 3, evidence: generation === 1 ? "留出账单缺失字段" : "3/3" };
+    },
+  });
+
+  assert.equal(result.status, "completed");
+  assert.deepEqual(result.generations.map(g => [g.generation, g.status, g.reason ?? null]), [
+    [1, "rejected", "holdout_regression"],
+    [2, "rejected", "no_improvement"],
+    [3, "accepted", null],
+  ]);
+  assert.deepEqual(result.baseline, { prompt: "v3" });
+  assert.equal(seenFeedback[1].lastRejected.reason, "holdout_regression");
+  assert.match(seenFeedback[1].lastRejected.main.evidence, /已截断/);
+  assert.equal(seenFeedback[1].lastRejected.holdout.evidence, "留出账单缺失字段");
+  assert.equal(seenFeedback[2].lastRejected.reason, "no_improvement");
+  assert.equal(seenFeedback[2].historyLen, 2);
+});
+
+test("Meta-RSI 配对对比 self-modifying 与 fixed-improver，并白盒记录每代实际读到的改进器策略全文与哈希", async (t) => {
+  const initialPolicy = "初代改进策略：只修表面文案。";
+  const gen1Policy = "第一代修订策略：先定位失败聚类，再同时校验边界样本。";
+  const badGen2Policy = "会引发留出回退的激进策略。";
+
+  await t.test("self-modifying", async (st) => {
+    const selfFix = await fixture(st);
+    const selfReadPolicies = [];
+    const selfRes = await runMetaRsi({
+      projectRoot: selfFix.projectRoot, scope: selfFix.scope, model: createFakeModel([]).service,
+      mode: "self-modifying",
+      baselineTarget: { version: 0 },
+      initialImproverPolicy: initialPolicy,
+      baselineScores: { main: 3, holdout: 3 },
+      maxGenerations: 3,
+      proposeTarget({ improverPolicy, improverPolicyHash }, { generation }) {
+        selfReadPolicies.push({ generation, improverPolicy, improverPolicyHash });
+        return { version: generation };
+      },
+      proposeImproverPolicy(_, { generation }) {
+        if (generation === 1) return gen1Policy;
+        if (generation === 2) return badGen2Policy;
+        return `${gen1Policy}（最终巩固）`;
+      },
+      runCandidate({ candidate }) { return { targetVersion: candidate.target.version }; },
+      evaluateCandidate() { return { passed: true, score: 4 }; },
+      evaluateHoldout(_, { generation }) {
+        return { passed: generation !== 2, score: generation === 2 ? 2 : 3 };
+      },
+    });
+    assert.equal(selfRes.status, "completed");
+    assert.deepEqual(selfRes.generations.map(g => g.status), ["accepted", "rejected", "accepted"]);
+    assert.equal(selfReadPolicies[0].improverPolicy, initialPolicy);
+    assert.equal(selfReadPolicies[1].improverPolicy, gen1Policy);
+    assert.equal(selfReadPolicies[2].improverPolicy, gen1Policy);
+    assert.equal(selfRes.baseline.policyGeneration, 3);
+
+    const policyEvents = (await selfFix.log()).filter(e => e.eventType === "meta-rsi-policy-read");
+    assert.equal(policyEvents.length, 3);
+    assert.equal(policyEvents[1].improverPolicy, gen1Policy);
+    assert.equal(policyEvents[1].improverPolicyHash, selfRes.generations[0].candidate.improverPolicyHash);
+    assert.equal(policyEvents[1].improverPolicyBytes, Buffer.byteLength(gen1Policy, "utf8"));
+  });
+
+  await t.test("fixed-improver", async (st) => {
+    const fixedFix = await fixture(st);
+    const fixedReadPolicies = [];
+    const fixedRes = await runMetaRsi({
+      projectRoot: fixedFix.projectRoot, scope: fixedFix.scope, model: createFakeModel([]).service,
+      mode: "fixed-improver",
+      baselineTarget: { version: 0 },
+      initialImproverPolicy: initialPolicy,
+      maxGenerations: 2,
+      proposeTarget({ improverPolicy }, { generation }) {
+        fixedReadPolicies.push({ generation, improverPolicy });
+        return { version: generation };
+      },
+      runCandidate({ candidate }) { return { targetVersion: candidate.target.version }; },
+      evaluateCandidate() { return { passed: true, score: 4 }; },
+      evaluateHoldout() { return { passed: true, score: 3 }; },
+    });
+    assert.equal(fixedRes.status, "completed");
+    assert.deepEqual(fixedReadPolicies.map(p => p.improverPolicy), [initialPolicy, initialPolicy]);
+    assert.equal(fixedRes.baseline.improverPolicy, initialPolicy);
+    assert.equal(fixedRes.baseline.policyGeneration, 0);
+  });
 });

@@ -42,7 +42,7 @@ Agent 写了一份新版评审 Skill，两个任务恰好同时生成候选，�
 - **EvolutionStore** 保存 `skill`、`prompt`、`plugin` 和 `program` 的候选。候选版本记录包含生成响应的字节哈希、文件清单和来源，`versionHash` 对这份记录整体取哈希。`selectionHash` 标识选择记录。`accept` 和 `rollback` 使用调用方给定的 `baseSelection` 做 compare-and-swap（CAS）。同一旧选择只允许一条后续选择成功发布。 [构建候选](../../packs/evolution/src/store.ts#L369-L387) · [发布选择](../../packs/evolution/src/store.ts#L358-L366) · [采用与回滚](../../packs/evolution/src/store.ts#L436-L462)
 - **Evolution** 通过 `/feedback` 收集原始用户目标和已记录的补充，先追加反馈事件。配置了 `proposeFromFeedback` 且有可关联的 run 时，才调用它生成候选。`/evolution` 展示当前选择、会话固定资源和待接受提案。`/rollback <类型> <名称>` 回滚至上一已采用版本。会话按固定的版本及哈希加载 Skill 与 Prompt，新会话可读取更新后的选择。 [固定版本](../../packs/evolution/src/evolution.ts#L133-L146) · [反馈与命令](../../packs/evolution/src/evolution.ts#L198-L246)
 - **Program Skills** 支持只读工具宏，也支持在 Docker 执行环境中运行的脚本。宏逐步骤核对工具效果、参数和 Hook。即使 MCP 工具声明只读，宏也要求本地按全名授信。依赖指纹漂移或近期失败超阈时，运行时记下原因，再走调用者提供的普通路径。被 Hook 拒绝或要求审批的宏返回 `blocked`。 [宏步骤与 Hook](../../packs/evolution/src/adapters.ts#L300-L337) · [降级与回退](../../packs/evolution/src/adapters.ts#L390-L419)
-- **RSI** 用 `runRsi` 对候选逐代执行提议、运行、主评估和留出评估。代数有上限，各阶段的模型调用共用当前根任务账本。两个结果都通过才替换循环内基准。将资产写入 EvolutionStore 的采用流程由调用方另外执行。 [代数与根预算](../../packs/evolution/src/rsi.ts#L81-L96)
+- **RSI** 用 `runRsi` 对候选逐代执行提议、运行、主评估和留出评估，支持有界失败诊断证据回传与定量不回退/严格提升门禁；`runMetaRsi` 进一步把改进器策略本身纳入版本化资产，支持 `self-modifying` 与 `fixed-improver` 配对对照并记录每代读到的策略全文与哈希。代数有上限，各阶段的模型调用共用当前根任务账本。两路评估均通过且未回退才替换循环内基准。将资产写入 EvolutionStore 的采用流程由调用方另外执行。 [代数与根预算](../../packs/evolution/src/rsi.ts#L184-L202)
 
 例如主评估可以从输入独立计算预期差异，检查结构化输出和退出码。留出评估用另一组用例检查报告语义与完整交付，包含允许的无差异表述。Harness 提供两路评估入口，评估数据和准则由使用者设计。 [有界演化样例](../../benchmarks/03-bounded-evolution-anti-hype/README.md)
 
@@ -91,13 +91,19 @@ Evolution 用 `evolution-pins` 记录会话固定资源。没有显式传入 `pi
 
 ### 两路评估通过后更新基准
 
-主评估和留出评估各自接收输入副本，留出评估的入参没有主评估的成绩。代状态写入项目情景日志 `.smelter/memory/episodes/events.jsonl` 后，循环才会在 `accepted` 分支更新基准。预算耗尽或取消时，返回值保留已经完成的各代及最后一个通过的基准。 [情景事件记录](../../packs/evolution/src/rsi.ts#L101-L107) · [中断与基准更新](../../packs/evolution/src/rsi.ts#L262-L281)
+主评估和留出评估各自接收输入副本，留出评估的入参没有主评估的成绩。代状态写入项目情景日志 `.smelter/memory/episodes/events.jsonl` 后，循环才会在 `accepted` 分支更新基准。预算耗尽或取消时，返回值保留已经完成的各代及最后一个通过的基准。 [情景事件记录](../../packs/evolution/src/rsi.ts#L210-L216) · [中断与基准更新](../../packs/evolution/src/rsi.ts#L396-L421)
 
-[`packs/evolution/src/rsi.ts`](../../packs/evolution/src/rsi.ts#L250-L261)
+[`packs/evolution/src/rsi.ts`](../../packs/evolution/src/rsi.ts#L359-L395)
 
 ```ts
+      const lastRejected = feedbackHistory.findLast(item => item.status === "rejected");
+      const proposeInput: RsiProposeInput<Candidate> = {
+        baseline,
+        history: feedbackHistory,
+        ...(lastRejected ? { lastRejected } : {}),
+      };
       const candidate = row.candidate = await invoke(generation, "propose", ctx =>
-        options.proposeCandidate(structuredClone({ baseline }), ctx));
+        options.proposeCandidate(structuredClone(proposeInput), ctx));
       row.stage = "run";
       const output = row.output = await invoke(generation, "run", ctx =>
         options.runCandidate(structuredClone({ baseline, candidate }), ctx));
@@ -107,7 +113,26 @@ Evolution 用 `evolution-pins` 记录会话固定资源。没有显式传入 `pi
       row.stage = "holdout";
       row.holdout = await invoke(generation, "holdout", ctx => options.evaluateHoldout(structuredClone(input), ctx));
       signal.throwIfAborted();
-      row.status = row.main.passed === true && row.holdout.passed === true ? "accepted" : "rejected";
+      let accepted = row.main.passed === true && row.holdout.passed === true;
+      if (accepted) {
+        const mainScore = isFiniteScore(row.main.score) ? row.main.score : undefined;
+        const holdoutScore = isFiniteScore(row.holdout.score) ? row.holdout.score : undefined;
+        if (baselineMainScore !== undefined && mainScore !== undefined && mainScore < baselineMainScore) {
+          accepted = false;
+          row.reason = "main_regression";
+        } else if (baselineHoldoutScore !== undefined && holdoutScore !== undefined && holdoutScore < baselineHoldoutScore) {
+          accepted = false;
+          row.reason = "holdout_regression";
+        } else if (requireStrictImprovement && (baselineMainScore !== undefined || baselineHoldoutScore !== undefined)) {
+          const improvedMain = baselineMainScore !== undefined && mainScore !== undefined && mainScore > baselineMainScore;
+          const improvedHoldout = baselineHoldoutScore !== undefined && holdoutScore !== undefined && holdoutScore > baselineHoldoutScore;
+          if (!improvedMain && !improvedHoldout) {
+            accepted = false;
+            row.reason = "no_improvement";
+          }
+        }
+      }
+      row.status = accepted ? "accepted" : "rejected";
 ```
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍

@@ -32,7 +32,7 @@ recent rounds -> monitor/progress -> dynamic tail of next request
 
 ### Jev / Laya 风格的 HTTP Judge
 
-Judge 接收问题、候选列表和判断说明，返回原始列表中的一个 `choice`。HTTP 插件支持完整地址的 `local-http` 和 OpenRouter Decisions，校验响应长度和选项，并区分超时、传输失败、无效 JSON 等情况。默认响应上限为 24 KiB。若接入根账本，发请求前先预留，端点须能执行传入的 `max_tokens`。当前预算模式可用支持此字段的 `local-http`，OpenRouter Decisions 适配接口会拒绝带预算的调用。
+Judge 接收问题、候选列表和判断说明，返回原始列表中的一个 `choice`。HTTP 插件支持完整地址的 `local-http` 和 OpenRouter Decisions，校验响应长度和选项，并区分超时、传输失败、无效 JSON 等情况。默认响应上限为 24 KiB。若接入根账本，发请求前先预留：`local-http` 端点须能执行传入的 `max_tokens`，OpenRouter Decisions 端点须显式配置保守预留上限 `budgetReserveOutputTokens`（返回后仍按真实 `usage`/`cost` 结算，超额或缺失用量时按账本契约冻结）。
 
 约 25 ms 是本地 Judge 处理短输入和有限标签时的延迟目标，范围仅涵盖单次判断。示例 `local_http_judge.py` 默认用确定性规则选标签，也可通过 `create_server(judge=…)` 接入遵循同一协议的本地模型。 [本地 Judge 示例](../../bridges/python/examples/local_http_judge.py#L42-L55)
 
@@ -46,7 +46,7 @@ Judge 接收问题、候选列表和判断说明，返回原始列表中的一�
 
 路由先查显式 profile，再取第一条命中规则。配置了语义判断时，Judge 只能在已声明的 profile ID 中选择。其余情况使用默认 profile。首次选择与模型部署指纹写入会话日志，续接沿用同一模型组并校验端点、费率和适配器版本。凭据头不进入部署指纹。 [路由快照](../../packs/judge-router/src/router.ts#L130-L148) · [部署指纹](../../packs/judge-router/src/router.ts#L249-L270)
 
-`taskMonitorPlugin` 用最近几轮的行动检查停滞，`taskProgressPlugin` 用证据重复或错误检查进展。两者都可选规则或 Judge，满足触发条件且过了冷却期才判断。发现问题时用 `tailContext` 附到下一次请求。轮次与冷却可以从已提交的请求恢复，前缀和重叠历史的字节仍保持稳定。
+`taskMonitorPlugin` 用最近几轮的行动检查停滞，`taskProgressPlugin` 用证据重复或错误检查进展，底层 `detectStallSignal` 同时识别连续只读探索空转（`read-only-spin`）与同路径错误振荡（`error-oscillation`）。两者都可选规则或 Judge（支持 `judgeOnSuspectOnly` 仅在可疑窗口复核），满足触发条件且过了冷却期才判断。发现问题时用 `tailContext` 附到下一次请求。轮次与冷却可以从已提交的请求恢复，前缀和重叠历史的字节仍保持稳定。
 
 ## 源码拆解
 

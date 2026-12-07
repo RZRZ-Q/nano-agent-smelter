@@ -63,6 +63,12 @@ export interface HttpJudgeOptions {
   timeoutMs?: number;
   maxResponseBytes?: number;
   maxOutputTokens?: number;
+  /**
+   * 仅供 openrouter-decisions 使用的保守输出预留上限（token）。
+   * Decisions 协议不接受线缆 max_tokens，需显式声明保守预留值后才可接入根 BudgetLedger；
+   * 返回后仍按真实 usage/cost 结算，超额或缺失用量按账本契约冻结。
+   */
+  budgetReserveOutputTokens?: number;
   /** local-http 端点按约定执行 max_tokens，可显式声明不支持。 */
   supportsOutputLimit?: boolean;
   fetch?: typeof fetch;
@@ -115,7 +121,7 @@ function prepareEndpoint(options: HttpJudgeOptions) {
   const model = options.model;
   const timeoutMs = options.timeoutMs ?? 5_000;
   const maxResponseBytes = options.maxResponseBytes ?? 24 * 1024;
-  const { maxOutputTokens } = options;
+  const { maxOutputTokens, budgetReserveOutputTokens } = options;
   const supportsOutputLimit = local && options.supportsOutputLimit !== false;
   if (((decisions || model !== undefined) && !nonblank(model))
     || !Number.isSafeInteger(timeoutMs) || timeoutMs < 1 || timeoutMs > 2_147_483_647
@@ -127,7 +133,15 @@ function prepareEndpoint(options: HttpJudgeOptions) {
   if (maxOutputTokens !== undefined && (!Number.isSafeInteger(maxOutputTokens) || maxOutputTokens < 1)) {
     throw new JudgeError("config", "Judge 的 maxOutputTokens 必须为正整数");
   }
-  if (!supportsOutputLimit && (options.bindBudgetLedger || maxOutputTokens !== undefined)) {
+  if (budgetReserveOutputTokens !== undefined &&
+    (!decisions || !Number.isSafeInteger(budgetReserveOutputTokens) || budgetReserveOutputTokens < 1)) {
+    throw new JudgeError("config", "Judge 的 budgetReserveOutputTokens 仅适用于 openrouter-decisions 且必须为正整数");
+  }
+  const canReserveOutput = supportsOutputLimit || (decisions && budgetReserveOutputTokens !== undefined);
+  if (!supportsOutputLimit && maxOutputTokens !== undefined) {
+    throw new JudgeError("config", "Judge 端点无法执行输出 token 上限");
+  }
+  if (!canReserveOutput && options.bindBudgetLedger) {
     throw new JudgeError("config", "Judge 端点无法执行输出 token 上限");
   }
   const rawUrl = options.url ?? (decisions ? decisionsUrl : undefined);
@@ -152,7 +166,10 @@ function prepareEndpoint(options: HttpJudgeOptions) {
       throw new JudgeError("config", "Judge API Key 无法用于 Bearer 认证");
     }
   }
-  return { url: url.href, model, headers, decisions, timeoutMs, maxResponseBytes, maxOutputTokens, supportsOutputLimit };
+  return {
+    url: url.href, model, headers, decisions, timeoutMs, maxResponseBytes,
+    maxOutputTokens, budgetReserveOutputTokens, supportsOutputLimit, canReserveOutput,
+  };
 }
 
 async function fetchDecision(endpoint: ReturnType<typeof prepareEndpoint>, fetchImpl: typeof fetch,
@@ -331,11 +348,13 @@ export function httpJudgePlugin(options: HttpJudgeOptions): Plugin {
               (!ledger || !nonblank(scope?.rootTaskId))) {
             throw new JudgeError("config", "Judge 需要包含 ledger 和 rootTaskId 的根预算作用域");
           }
-          if (ledger && !endpoint.supportsOutputLimit) {
+          if (ledger && !endpoint.canReserveOutput) {
             throw new JudgeError("config", "Judge 端点无法执行输出 token 上限");
           }
           const policy = ledger?.policy;
-          const outputTokens = endpoint.maxOutputTokens ?? policy?.maxOutputTokens ?? defaultMaxOutputTokens;
+          const outputTokens = endpoint.supportsOutputLimit
+            ? (endpoint.maxOutputTokens ?? policy?.maxOutputTokens ?? defaultMaxOutputTokens)
+            : (endpoint.budgetReserveOutputTokens ?? policy?.maxOutputTokens ?? defaultMaxOutputTokens);
           const choices = Array.from(requestedChoices);
           const payload = decisions ? {
             model: apiModel, state: input,

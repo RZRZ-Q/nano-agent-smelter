@@ -819,6 +819,92 @@ def export_trajectories(session_log, include_aux=False):
     return trajectories
 
 
+def export_request_trajectories(session_log, include_aux=False):
+    """按单次模型请求展开导出轨迹，保留每步工具声明、尾部观察与可选 rollout 字段。"""
+    records = list(_metering_records(session_log["records"], session_log["isLegacy"]))
+    configurations = {}
+    aux = {}
+    records_by_run = {run["runId"]: [] for run in session_log["runs"]}
+    for record in records:
+        kind = record["type"]
+        if kind == "configuration":
+            configurations[record["revision"]] = record
+        elif kind == "aux-response":
+            aux[_request_id(record)] = record
+        run_id = record["result"]["runId"] if kind == "run-end" else record.get("runId")
+        if run_id in records_by_run:
+            records_by_run[run_id].append(record)
+
+    steps = []
+    session_id = session_log["header"]["sessionId"]
+    for run in session_log["runs"]:
+        run_id = run["runId"]
+        run_records = records_by_run[run_id]
+        configuration = configurations.get(run["configuration"], {})
+        outcome = next((record["result"] for record in reversed(run_records) if record["type"] == "run-end"), None)
+        if outcome is not None and outcome["status"] != run["status"]:
+            outcome = None
+        assistants = [
+            record["message"] for record in run_records
+            if record["type"] == "message" and record["message"]["role"] == "assistant"
+        ]
+        primary_cursor = 0
+        for record in run_records:
+            if record["type"] != "request":
+                continue
+            req_id = _request_id(record)
+            is_primary = record["role"] in PRIMARY_ROLES and req_id not in aux
+            if not is_primary and not include_aux:
+                continue
+            raw_messages = record["messages"]
+            tools = []
+            if raw_messages and raw_messages[0].get("role") == "system":
+                tools = raw_messages[0].get("toolsAdded") or []
+            if not tools and is_primary:
+                tools = configuration.get("tools", [])
+            raw_response = None
+            error = None
+            if is_primary:
+                if primary_cursor < len(assistants):
+                    raw_response = assistants[primary_cursor]
+                    primary_cursor += 1
+            else:
+                aux_rec = aux.get(req_id, {})
+                raw_response = aux_rec.get("response")
+                error = aux_rec.get("error")
+            rollout = None
+            if isinstance(raw_response, dict):
+                token_ids = raw_response.get("tokenIds")
+                logprobs = raw_response.get("logprobs")
+                if token_ids is not None or logprobs is not None:
+                    rollout = {
+                        **({"token_ids": token_ids} if token_ids is not None else {}),
+                        **({"logprobs": logprobs} if logprobs is not None else {}),
+                    }
+            step = {
+                "session_id": session_id,
+                "run_id": run_id,
+                "call_id": record.get("callId"),
+                "request_index": record.get("index"),
+                "role": record["role"],
+                "configuration": record.get("configuration"),
+                "tools": tools,
+                "messages": [_chat_message(message) for message in raw_messages],
+                "tail_observations": record.get("tailObservations", []),
+                "response": _chat_message(raw_response) if isinstance(raw_response, dict) else None,
+                "stop_reason": raw_response.get("stopReason") if isinstance(raw_response, dict) else None,
+                "usage": raw_response.get("usage") if isinstance(raw_response, dict) else None,
+                "metering": raw_response.get("metering") if isinstance(raw_response, dict) else None,
+                "has_rollout_token_ids": bool(rollout and "token_ids" in rollout),
+                "rollout": rollout,
+                "outcome": outcome,
+            }
+            if error is not None:
+                step["error"] = error
+            steps.append(step)
+    return steps
+
+
 def main():
     parser = argparse.ArgumentParser(description="检查 Smelter 会话日志或导出用量与训练轨迹")
     parser.add_argument("session_log", type=Path)
@@ -826,6 +912,8 @@ def main():
     mode.add_argument("--usage", action="store_true")
     mode.add_argument("--trajectories", action="store_true",
                       help="导出逐 run 的 ChatML 轨迹，供离线分析或 SFT 等下游预处理")
+    mode.add_argument("--request-trajectories", action="store_true",
+                      help="按单次模型请求展开导出，保留工具声明、尾部观察与可选 rollout 字段")
     args = parser.parse_args()
     try:
         session_log = read_session_log(args.session_log)
@@ -833,6 +921,8 @@ def main():
             result = summarize_usage(session_log)
         elif args.trajectories:
             result = export_trajectories(session_log)
+        elif args.request_trajectories:
+            result = export_request_trajectories(session_log)
         else:
             result = session_log
         print(json.dumps(result, ensure_ascii=True, indent=2, allow_nan=False))

@@ -127,7 +127,7 @@ function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<ty
     return trajectories
 ```
 
-`--trajectories` 输出 JSON 数组，从每个 run 首个主请求的系统消息与已提交消息重建 ChatML 风格轨迹，适合离线分析或 SFT 预处理。它不包含逐请求尾部观察、工具声明或原始 rollout token ID；若要构建 verl 的 token-in/token-out `AgentLoopOutput`，需在 rollout 侧保留原始 token ID 与请求输入，不能仅靠对导出 JSON 重新分词还原。一个已结束的 run 仍可能含失败的工具结果或未达成的任务目标。 [导出参数](../../bridges/python/session_log.py#L822-L840)
+`--trajectories` 输出 JSON 数组，从每个 run 首个主请求的系统消息与已提交消息重建 ChatML 风格轨迹，适合离线分析或 SFT 预处理；需要逐请求保留工具声明、尾部观察与可选 rollout 字段时可用 `--request-trajectories`（Python API 为 `export_request_trajectories`），但构建 verl 精确的 token-in/token-out `AgentLoopOutput` 仍需在 rollout 侧保留原始 token ID。一个已结束的 run 仍可能含失败的工具结果或未达成的任务目标。 [请求级导出](../../bridges/python/session_log.py#L822-L905) · [导出参数](../../bridges/python/session_log.py#L908-L930)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

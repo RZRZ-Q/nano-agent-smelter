@@ -128,6 +128,96 @@ test("端点不能执行输出 token 上限时在发出或预留请求前拒绝"
   assert.deepEqual(mock.requests, []);
 });
 
+test("openrouter-decisions 显式声明 budgetReserveOutputTokens 后可接入根 BudgetLedger，支持诚实结算、超额冻结与缺失用量冻结", async t => {
+  await assert.rejects(install(t, createMockFetch([]), {
+    protocol: "local-http", budgetReserveOutputTokens: 32,
+  }), hasCode("config"));
+  await assert.rejects(install(t, createMockFetch([]), {
+    protocol: "openrouter-decisions", url: alphaUrl, model: "typesafe/jev-1.13",
+    apiKeyEnv: "MOCK_DECISIONS_KEY", budgetReserveOutputTokens: 0,
+  }), hasCode("config"));
+
+  const policy = {
+    maxRequests: 5, maxUsd: 0.5, maxOutputTokens: 64,
+    ratesByModel: { "openrouter-decisions:typesafe/jev-1.13": { input: 0.5, cacheRead: 0.1, output: 1.5 } },
+    rateSource: "decisions-fixture", verifiedAt: "2026-12-07",
+  };
+
+  // 1. 正常决策：发送前按 budgetReserveOutputTokens 预留，返回后按实报 usage/cost 结算且不传 max_tokens。
+  const okMock = createMockFetch([{
+    url: alphaUrl,
+    handle({ body }) {
+      const payload = JSON.parse(body);
+      assert.equal("max_tokens" in payload, false);
+      assert.equal(payload.model, "typesafe/jev-1.13");
+      return Response.json({
+        id: "dec-ok", model: "typesafe/jev-1.13",
+        answers: { decision: { type: "choice", choice: "账单" } },
+        usage: { input_tokens: 120, output_tokens: 8, cost: 0.0002 },
+      });
+    },
+  }]);
+  const okApp = await install(t, okMock, {
+    protocol: "openrouter-decisions", url: alphaUrl, model: "typesafe/jev-1.13",
+    apiKeyEnv: "MOCK_DECISIONS_KEY", bindBudgetLedger: true, budgetReserveOutputTokens: 32,
+  });
+  const okLedger = createBudgetLedger({ policy });
+  const okResult = await okApp.get(JudgeToken).judge({
+    ...request,
+    scope: { rootTaskId: "jev-ok", sessionId: "s1", runId: "r1", signal: new AbortController().signal, ledger: okLedger },
+  });
+  assert.equal(okResult.choice, "账单");
+  assert.equal(okResult.metering.cost, "api-reported");
+  assert.equal(okLedger.state("jev-ok").requests, 1);
+  assert.equal(okLedger.state("jev-ok").frozen, false);
+  assert.equal(okLedger.state("jev-ok").settledUsd, 0.0002);
+  okMock.assertExhausted();
+
+  // 2. 实际 output_tokens 超出保守预留 -> 账本标记 overrun 并冻结，同根任务后续调用在发出 HTTP 前即被拦截。
+  const overrunMock = createMockFetch([{
+    url: alphaUrl,
+    handle: () => Response.json({
+      id: "dec-over", model: "typesafe/jev-1.13",
+      answers: { decision: { type: "choice", choice: "物流" } },
+      usage: { input_tokens: 120, output_tokens: 50, cost: 0.0004 },
+    }),
+  }]);
+  const overrunApp = await install(t, overrunMock, {
+    protocol: "openrouter-decisions", url: alphaUrl, model: "typesafe/jev-1.13",
+    apiKeyEnv: "MOCK_DECISIONS_KEY", bindBudgetLedger: true, budgetReserveOutputTokens: 16,
+  });
+  const overrunLedger = createBudgetLedger({ policy });
+  const overrunScope = { rootTaskId: "jev-over", sessionId: "s2", runId: "r2", signal: new AbortController().signal, ledger: overrunLedger };
+  const overrunFirst = await overrunApp.get(JudgeToken).judge({ ...request, scope: overrunScope });
+  assert.equal(overrunFirst.choice, "物流");
+  assert.equal(overrunLedger.state("jev-over").frozen, true);
+  assert.equal(overrunLedger.state("jev-over").overrun, true);
+  await assert.rejects(overrunApp.get(JudgeToken).judge({ ...request, scope: overrunScope }), /task_budget_overrun/);
+  overrunMock.assertExhausted();
+
+  // 3. 响应缺失 usage -> 标记 unsettled 并冻结根预算，绝不冒充免费。
+  const missingMock = createMockFetch([{
+    url: alphaUrl,
+    handle: () => Response.json({
+      id: "dec-missing", model: "typesafe/jev-1.13",
+      answers: { decision: { type: "choice", choice: "账单" } },
+    }),
+  }]);
+  const missingApp = await install(t, missingMock, {
+    protocol: "openrouter-decisions", url: alphaUrl, model: "typesafe/jev-1.13",
+    apiKeyEnv: "MOCK_DECISIONS_KEY", bindBudgetLedger: true, budgetReserveOutputTokens: 32,
+  });
+  const missingLedger = createBudgetLedger({ policy });
+  const missingResult = await missingApp.get(JudgeToken).judge({
+    ...request,
+    scope: { rootTaskId: "jev-missing", sessionId: "s3", runId: "r3", signal: new AbortController().signal, ledger: missingLedger },
+  });
+  assert.equal(missingResult.choice, "账单");
+  assert.equal(missingLedger.state("jev-missing").frozen, true);
+  assert.equal(missingLedger.state("jev-missing").unsettledTerminal, 1);
+  missingMock.assertExhausted();
+});
+
 test("HTTP、传输、JSON 和选择错误保留分类，每次只发一次请求", async t => {
   let discarded = false;
   const failedBody = new ReadableStream({ cancel() { discarded = true; } });

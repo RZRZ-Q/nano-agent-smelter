@@ -18,6 +18,7 @@
     "build": "npm run build:mu && tsc -b",
     "clean": "tsc -b --clean",
     "check:boundaries": "node scripts/check-boundaries.mjs",
+    "check:pack": "npm run build && node scripts/smoke-pack.mjs",
     "test:core": "npm run build && node --test packages/*/test/*.test.mjs apps/cli/test/*.test.mjs",
     "test:packs": "npm run build && node --test packs/*/test/*.test.mjs",
     "test:apps": "npm run build && node --test apps/*/test/*.test.mjs",

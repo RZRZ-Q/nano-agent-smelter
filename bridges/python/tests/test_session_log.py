@@ -19,6 +19,7 @@ sys.path.insert(0, str(BRIDGE))
 from examples import local_http_judge
 from session_log import (
     active_context,
+    export_request_trajectories,
     export_trajectories,
     parse_session_log,
     read_artifact,
@@ -698,6 +699,45 @@ assert.deepStrictEqual(JSON.parse(readFileSync(0, "utf8")), summarizeUsage(sessi
         self.assertEqual(summary["budget"]["occupiedUsd"], 0.375)
         self.assertEqual(summary["budget"]["unsettledTerminal"], 1)
         self.assertIs(summary["budget"]["frozen"], True)
+
+    def test_export_request_trajectories_preserves_tools_tail_and_optional_aux(self):
+        tools = [{"name": "read", "description": "读文件", "parameters": {"type": "object"}}]
+        sys_msg = {"role": "system", "content": "固定前缀", "toolsAdded": tools, "timestamp": 0}
+        tail_obs = [{"id": "request-budget", "owner": "loop", "source": "request-budget", "text": "剩余 3 次", "createdAt": 1}]
+        tail_msg = {"role": "user", "content": f"[尾部观察]\n{encode(tail_obs)}", "timestamp": 0}
+        records = [
+            *self.session_log_base(tools=tools),
+            start(),
+            message(USER, "m-u1"),
+            request(1, "lead-1", contextHooks=["loop"], tailObservations=tail_obs, messages=[sys_msg, USER, tail_msg]),
+            message(assistant(
+                "已读取", usage=USAGE,
+                metering={"tokens": "reported", "cache": "reported", "cost": "explicit-zero"},
+            ), "m-a1"),
+            request(2, "judge-1", "judge", messages=[sys_msg, USER]),
+            aux("task", "judge-1", "judge", response=assistant("ok", usage=ZERO_USAGE)),
+            {"type": "run-end", "result": {"runId": "task", "status": "completed", "modelRequests": 2}, "timestamp": 6},
+        ]
+        path = self.write_session_log(records)
+        parsed = read_session_log(path)
+        primary_steps = export_request_trajectories(parsed)
+        self.assertEqual(len(primary_steps), 1)
+        step = primary_steps[0]
+        self.assertEqual(step["call_id"], "lead-1")
+        self.assertEqual(step["tools"], tools)
+        self.assertEqual(step["tail_observations"], tail_obs)
+        self.assertEqual(len(step["messages"]), 3)
+        self.assertEqual(step["response"]["content"], "已读取")
+        self.assertIs(step["has_rollout_token_ids"], False)
+        self.assertIsNone(step["rollout"])
+        self.assertEqual(step["outcome"]["status"], "completed")
+
+        all_steps = export_request_trajectories(parsed, include_aux=True)
+        self.assertEqual([s["role"] for s in all_steps], ["lead", "judge"])
+        self.assertEqual(all_steps[1]["response"]["content"], "ok")
+
+        cli_out = json.loads(self.run_program([sys.executable, str(BRIDGE / "session_log.py"), str(path), "--request-trajectories"], ""))
+        self.assertEqual(cli_out, primary_steps)
 
     def test_mcp_stdio_handshake_and_tool_calls(self):
         requests = [

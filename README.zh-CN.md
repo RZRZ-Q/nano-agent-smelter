@@ -81,6 +81,7 @@ Gateway 默认使用回环地址的 `vllm` 模型预设，工具审批默认为 
 python3 bridges/python/session_log.py session.jsonl
 python3 bridges/python/session_log.py session.jsonl --usage
 python3 bridges/python/session_log.py session.jsonl --trajectories
+python3 bridges/python/session_log.py session.jsonl --request-trajectories
 ```
 
 Python 读取器支持 v1、v2（`source-report-v1`）、v3 和 v4。`read_session_log` 只读打开文件，`parse_session_log` 解析文本。读取器能用 blob 还原 v4 请求并投影活动上下文。`--trajectories`（Python API 为 `export_trajectories`）基于每个 run 首个主请求的系统消息与已提交消息导出 ChatML 风格轨迹，适用于离线分析或 SFT 预处理；导出不含逐请求尾部观察、工具声明与原始 rollout token ID，构建 verl 精确的 token-in/token-out `AgentLoopOutput` 需保留原始 rollout token 序列，而非仅对导出 JSON 重新分词。Python 调用时可用 `include_aux=True` 保留辅助调用及其计量。`--usage` 沿用 TypeScript 的字段名，每条轨迹另在 `usage.totals` 汇总 token。缓存命中率以缓存读取 token 为分子，以未缓存输入、缓存读取与缓存写入 token 之和为分母。只有缓存明细可核实的回复参与命中率统计。缺失明细的回复仍累计已知 token。分母已知且非零时，端点明确报告的零命中计作 0%。 [Python 读取器](bridges/python/session_log.py)
