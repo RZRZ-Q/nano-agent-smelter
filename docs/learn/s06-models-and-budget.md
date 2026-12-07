@@ -42,11 +42,13 @@ Anthropic 适配器将 `ephemeral` 缓存断点标在非空系统提示、最后
 
 底层共用原生 `fetch` 和 SSE 读流。调用方收到连续文本，结束时得到统一的 assistant 内容块和计量。父任务取消会传进请求和读流，清理等待有上限。
 
-HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一个 `callId` 和预算预留。有效的 `Retry-After`（整数秒或 HTTP 日期）超过 5 秒时直接返回该 HTTP 错误。缺少有效指示时，从 250 毫秒起指数退避，最多等 5 秒。最终 HTTP 错误最多读取 4,096 字节正文，优先取 JSON 错误消息，清理控制字符后保留至多 500 个 UTF-16 代码单元。正文读取失败时仍报告 HTTP 状态。 [错误正文](../../packages/models/src/compat.ts#L130-L163) · [重试状态与等待](../../packages/models/src/compat.ts#L165-L176) · [请求与读流](../../packages/models/src/compat.ts#L270-L321)
+HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一个 `callId` 和预算预留。有效的 `Retry-After`（整数秒或 HTTP 日期）超过 5 秒时直接返回该 HTTP 错误。缺少有效指示时，从 250 毫秒起指数退避，最多等 5 秒。最终 HTTP 错误最多读取 4,096 字节正文，优先取 JSON 错误消息，清理控制字符后保留至多 500 个 UTF-16 代码单元。正文读取失败时仍报告 HTTP 状态。 [错误正文](../../packages/models/src/compat.ts#L131-L164) · [重试状态与等待](../../packages/models/src/compat.ts#L166-L177) · [请求与读流](../../packages/models/src/compat.ts#L271-L322)
 
 ### 七角色模型组
 
 `ModelGroup` 连接角色与 `modelRef`。注册表再把 `modelRef` 关联到真实模型 ID、端点和输入输出额度。角色按需安装，使用该角色的调用会要求能解析相应配置。默认 CLI 把 `lead` 与 `compact` 配到同一模型。
+
+CLI 的 DeepSeek 预设对 `deepseek-flash` 和 `deepseek-v4-pro` 默认使用 1,000,000 token 窗口，单次输出上限为 65,536。显式设置 `--thinking off` 或 `--thinking xhigh` 时，缺省输出上限分别为 8,192 和 131,072。手动缩窗时，缺省输出最多占窗口的四分之一。简写的 `--budget` 也使用最终选定的输出上限。[模型额度](../../apps/cli/src/config.ts#L244-L251) · [预算配置](../../apps/cli/src/config.ts#L267-L279)
 
 | 角色 | 负责的调用 |
 | --- | --- |
@@ -64,17 +66,17 @@ HTTP 429、503、529 可触发自动重试，默认最多两次，沿用同一�
 
 账本按 `rootTaskId` 隔离。每笔预留在同一队列里读余额、检查请求数和预估费用、持久化记录，再登记占用。网络请求在队列之外发出，所以同一任务的多个调用可以并行在途。结算也经过队列。发出前取消，可以释放预留。请求发出后若计量无法确认，账本保留未结算占用，并冻结对应的根任务预算。
 
-视觉输入使用两套估算。窗口检查对结构化图片每张加 2,000 token。兼容适配器做费用预留时，将去掉图片 Base64 数据后的请求载荷字节数除以二并向上取整，再加每张 5,000 token。这部分以模型窗口为上限，再加 2,048 token 的余量。传给主模型的图片保留完整数据，结算使用有效的响应计量。 [窗口估算](../../packages/core/src/context.ts#L22-L36) · [请求与图片预留](../../packages/models/src/compat.ts#L222-L264) · [响应结算](../../packages/models/src/compat.ts#L323-L335)
+视觉输入使用两套估算。窗口检查对结构化图片每张加 2,000 token。兼容适配器做费用预留时，将去掉图片 Base64 数据后的请求载荷字节数除以二并向上取整，再加每张 5,000 token。这部分以模型窗口为上限，再加 2,048 token 的余量。传给主模型的图片保留完整数据，结算使用有效的响应计量。 [窗口估算](../../packages/core/src/context.ts#L22-L36) · [请求与图片预留](../../packages/models/src/compat.ts#L223-L265) · [响应结算](../../packages/models/src/compat.ts#L324-L337)
 
-如果所有已发尝试均以 HTTP 400、401、403、404、413、422、429、503 或 529 拒绝，适配器按零 token、零费用结算，并保留该次请求计数。HTTP 500、502、504、网络断连或流中断等计费不明的错误会冻结根账本。因此，`429 → 400 context_length_exceeded` 后仍可在剩余额度内尝试一次强制压缩，再用新投影重试。压缩和重新发起的模型请求各自占用请求额度。 [拒绝状态](../../packages/models/src/compat.ts#L165-L166) · [预算更新](../../packages/models/src/compat.ts#L344-L354) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L265-L297)
+如果所有已发尝试均以 HTTP 400、401、403、404、413、422、429、503 或 529 拒绝，适配器按零 token、零费用结算，并保留该次请求计数。HTTP 500、502、504、网络断连或流中断等计费不明的错误会冻结根账本。因此，`429 → 400 context_length_exceeded` 后仍可在剩余额度内尝试一次强制压缩，再用新投影重试。压缩和重新发起的模型请求各自占用请求额度。 [拒绝状态](../../packages/models/src/compat.ts#L166-L167) · [预算更新](../../packages/models/src/compat.ts#L346-L356) · [超窗识别](../../packages/core/src/context.ts#L11-L15) · [压缩与重试](../../packages/core/src/loop.ts#L286-L315)
 
 token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate`、`explicit-zero`、`unknown` 四种。一个本地端点的费率明确为零时，费用可以已知，同时 token 仍可能因为响应遗漏而未知。有费率的端点优先按 `endpointRef:modelRef` 匹配，换端点后要重新确认费率。
 
 ## 源码拆解
 
-下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L286-L305) · [账本持久化接口](../../packages/models/src/budget.ts#L359-L372)
+下面是一次预留的临界区。下一笔操作必须等这笔检查、持久化和登记完成，才能读取新的占用状态。CLI 启用预算时，`persist` 通过 `session.appendBudget` 把预算记录追加到会话日志。[预算插件装配](../../apps/cli/src/composition.ts#L285) · [账本持久化接口](../../packages/models/src/budget.ts#L364-L377)
 
-[packages/models/src/budget.ts](../../packages/models/src/budget.ts#L307-L337)
+[packages/models/src/budget.ts](../../packages/models/src/budget.ts#L312-L342)
 
 ```ts
     reserve(input) {
@@ -111,6 +113,8 @@ token 和费用各自判定。费用来源有 `api-reported`、`catalog-estimate
 ```
 
 比如预算还剩一次请求。A 登记后，B 读到的请求数已经包含 A，即使 A 的 SSE 流刚开始。预留写入失败时，账本冻结该根任务。用同一份会话日志续接时，已有预留和结算也会被重放。
+
+主任务和子任务在请求尾部看到还可使用多少次模型调用，数字包含本次。循环同时受本轮次数和根任务账本约束时，显示两者中较小的余额。自动压缩后会重新读取余额。这条观察只随当前请求发送，之前提交的历史保持原样。
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

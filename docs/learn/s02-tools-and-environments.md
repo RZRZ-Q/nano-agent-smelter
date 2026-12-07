@@ -50,9 +50,9 @@ ToolsToken --> validate --> ToolDefinition.execute(args, context)
 
 ### 一份执行环境合同
 
-同一工具通过 `ExecutionEnvironment` 解析路径、读写文件和启动进程。CLI 默认装配 `hostEnvironmentPlugin`，也可以用 `--replace host-environment=路径[#导出名]` 装入提供 `ExecutionEnvironmentToken` 的插件。 [CLI 装配与替换槽](../../apps/cli/src/composition.ts#L192-L209)
+同一工具通过 `ExecutionEnvironment` 解析路径、读写文件和启动进程。CLI 默认装配 `hostEnvironmentPlugin`，也可以用 `--replace host-environment=路径[#导出名]` 装入提供 `ExecutionEnvironmentToken` 的插件。 [CLI 装配与替换槽](../../apps/cli/src/composition.ts#L191-L208)
 
-[`packages/core/src/contracts.ts`](../../packages/core/src/contracts.ts#L161-L170)
+[`packages/core/src/contracts.ts`](../../packages/core/src/contracts.ts#L163-L172)
 
 ```ts
 export interface ExecutionEnvironment {

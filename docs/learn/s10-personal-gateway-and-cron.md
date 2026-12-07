@@ -37,8 +37,8 @@ Webhook 重试还可能把同一条消息送进来两次，因此接收层要先
                                run / supplement                      run / supplement
 ```
 
-1. **会话归属**。`SessionPool` 按 Gateway 的路由会话 ID 复用 App。路由 ID 对应日志文件名 `<id>.jsonl`，日志头的 `header.sessionId` 由 `Session` 服务独立生成 UUID。不同会话可以并行。同一会话在 run 或审批续跑期间收到的普通消息走 `loop.supplement`。会话空闲后，池可关闭 App 并释放写锁，下一次再从 JSONL 续接。 [路由 ID 与文件名](../../apps/gateway/src/session-pool.ts#L569-L577) · [日志头](../../packages/core/src/session.ts#L100-L109) · [驱逐与续接测试](../../apps/gateway/test/gateway.test.mjs#L246-L263)
-2. **通道入口**。Gateway 将 `ChannelMessage.conversationId` 映射为会话 ID。Webhook 按原始字节验签，通道默认只能投递普通消息，显式授权的发送者可处理审批。管理 HTTP API 可独立设置 Bearer Token，两种凭据分别保护各自入口。 [通道投递](../../apps/gateway/src/gateway.ts#L269-L323) · [Webhook 验签](../../packs/personal/src/channels.ts#L175-L187) · [管理 API 鉴权](../../apps/gateway/src/gateway.ts#L377-L381)
+1. **会话归属**。`SessionPool` 按 Gateway 的路由会话 ID 复用 App。路由 ID 对应日志文件名 `<id>.jsonl`，日志头的 `header.sessionId` 由 `Session` 服务独立生成 UUID。不同会话可以并行。同一会话在 run 或审批续跑期间收到的普通消息走 `loop.supplement`。会话空闲后，池可关闭 App 并释放写锁，下一次再从 JSONL 续接。 [路由 ID 与文件名](../../apps/gateway/src/session-pool.ts#L609-L617) · [日志头](../../packages/core/src/session.ts#L100-L109) · [驱逐与续接测试](../../apps/gateway/test/gateway.test.mjs#L246-L263)
+2. **通道入口**。Gateway 将 `ChannelMessage.conversationId` 映射为会话 ID。Webhook 按原始字节验签，通道默认只能投递普通消息，显式授权的发送者可处理审批。管理 HTTP API 可独立设置 Bearer Token，两种凭据分别保护各自入口。 [通道投递](../../apps/gateway/src/gateway.ts#L269-L342) · [Webhook 验签](../../packs/personal/src/channels.ts#L175-L187) · [管理 API 鉴权](../../apps/gateway/src/gateway.ts#L396-L400)
 3. **主动唤醒**。Heartbeat 用 `intervalMs`，Cron 用五字段的 UTC 表达式，两者都先做资格检查和任务预筛（`preFilter`）。调度器按会话抑制重叠，用轮转顺序分配并发容量。冷却与运行次数上限把高频信号挡在主循环入口外。 [Cron 解析](../../packs/personal/src/scheduler.ts#L75-L107) · [运行资格](../../packs/personal/src/scheduler.ts#L176-L178) · [调度时间与并发](../../packs/personal/src/scheduler.ts#L271-L308)
 
 独立进程通过 `createGateway({ channels, jobs })` 配装通道和任务。Personal pack 的 `schedulerPlugin` 还支持通过 HTTP Judge 执行定时任务预筛，Judge 需要目标会话的 Session 服务和根账本。Gateway 的 `GatewayJob.preFilter` 接受函数，语义过滤的声明式配置属于 pack 的调度接口。 [Gateway 配置接口](../../apps/gateway/src/gateway.ts#L14-L28) · [调度插件](../../packs/personal/src/scheduler.ts#L379-L410)
@@ -47,19 +47,16 @@ Webhook 重试还可能把同一条消息送进来两次，因此接收层要先
 
 ### 同一会话的补充走同一个 Loop
 
-`sendMessage` 在池里取出已有 App。当前 run 可接收补充时，消息经 `supplement` 提交，并以 `kind: "supplement"` 返回。若运行已停止接收补充，Gateway 返回 409，让发信端知道需要重试。
+`sendMessage` 在池里取出已有 App。当前 run 可接收补充时，消息经 `supplement` 提交，并以 `kind: "supplement"` 返回。若运行已停止接收补充，Gateway 返回 409。新通道输入的稳定标识与任务开始、补充或审批决定写入同一条日志。任务已有成功/挂起/受限终态而回执尚未保存时，重投会从已提交的回答恢复回执；若日志只记录了开始，或任务以 `failed` / `cancelled` 结束且未写回执，同一输入重投返回 409，不静默吞错也不盲目重跑。远端已收回执而本地尚未记下送达时，接收方可按通道、会话和回复的 `replyToId` 去重。
 
-[`apps/gateway/src/session-pool.ts`](../../apps/gateway/src/session-pool.ts#L242-L265)
+[`apps/gateway/src/session-pool.ts`](../../apps/gateway/src/session-pool.ts#L282-L302)
 
 ```ts
-    return this.useSession(sessionId, true, signal, async (entry, app) => {
-      const loop = app.get(LoopToken);
-      const capture = this.observer(sessionId, observer);
       if (!command) {
         if (entry.running === "run" || entry.running === "approval") {
           let supplement: SupplementRecord;
           try {
-            supplement = await loop.supplement(input);
+            supplement = await loop.supplement(input, inputId);
           } catch (error) {
             if (error instanceof Error && error.message === "当前任务无法接收补充") {
               throw new SessionPoolError("busy", 409, "当前任务已停止接收补充，请稍后重试", { cause: error });
@@ -67,10 +64,15 @@ Webhook 重试还可能把同一条消息送进来两次，因此接收层要先
             throw error;
           }
           await this.options.onEvent?.(sessionId, { type: "supplement", supplement });
-          return { kind: "supplement", supplement, text: "" };
+          const response: SessionMessageResult = { kind: "supplement", supplement, text: "" };
+          await options.onCommitted?.(session, response);
+          return response;
         }
-        const run = await this.startRun(entry, app, input, capture.observe, { signal });
-        return { kind: "run", run, text: capture.text };
+        const run = await this.startRun(entry, app, input, capture.observe, { signal, inputId });
+        const response: SessionMessageResult = { kind: "run", run, text: capture.text };
+        await options.onCommitted?.(session, response);
+        return response;
+      }
 ```
 
 ### 签名覆盖时间与正文
@@ -150,7 +152,7 @@ node --test --test-name-pattern '签名 Webhook 进入同一会话|确定性心�
 
 测试通过时，篡改与重放均不会增加模型请求，Heartbeat 在规则未通过时产生跳过事件。Cron 在同一个匹配分钟内反复 tick，只运行一次。
 
-再启动回环网关。独立 Gateway 默认监听 `127.0.0.1`，使用 vLLM 回环预设 `http://127.0.0.1:8000/v1`，工具审批默认采用 `checkpoint`。本地管理命令可以在模型端点离线时使用。计划运行真实推理时，先把 `VLLM_MODEL` 设为本地 vLLM 提供的模型 ID。 [Gateway 启动选项](../../apps/gateway/src/main.ts#L6-L18) · [会话装配](../../apps/gateway/src/session-pool.ts#L589-L610)
+再启动回环网关。独立 Gateway 默认监听 `127.0.0.1`，使用 vLLM 回环预设 `http://127.0.0.1:8000/v1`，工具审批默认采用 `checkpoint`。本地管理命令可以在模型端点离线时使用。计划运行真实推理时，先把 `VLLM_MODEL` 设为本地 vLLM 提供的模型 ID。 [Gateway 启动选项](../../apps/gateway/src/main.ts#L6-L18) · [会话装配](../../apps/gateway/src/session-pool.ts#L629-L650)
 
 ```sh
 mkdir -p tmp/learn-s10

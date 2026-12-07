@@ -33,15 +33,19 @@ Session Log       result A -> result B -> result write -> result A'
                    +------ summary ------+
 ```
 
-CLI 默认装配 `concurrentExecutorPlugin`，最多同时执行四个显式标记 `readOnly` 和 `concurrencySafe` 的工具调用。写工具和未声明并发安全的工具形成屏障，已启动的读取结清后才开始。较快的结果也要等到自己的提交位置，审批挂起和取消沿用同一套执行语义。宿主可用 `--replace "executor=路径[#导出名]"` 替换执行器，`executor` 是默认插件名 `executor-concurrent` 的别名。 [CLI 装配与替换入口](../../apps/cli/src/composition.ts#L190-L209) · [默认并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L33)
+CLI 默认装配 `concurrentExecutorPlugin`，最多同时执行四个显式标记 `readOnly` 和 `concurrencySafe` 的工具调用。写工具和未声明并发安全的工具形成屏障，已启动的读取结清后才开始。较快的结果也要等到自己的提交位置，审批挂起和取消沿用同一套执行语义。宿主可用 `--replace "executor=路径[#导出名]"` 替换执行器，`executor` 是默认插件名 `executor-concurrent` 的别名。 [CLI 装配与替换入口](../../apps/cli/src/composition.ts#L189-L208) · [默认并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L33)
 
-每个子 App 有独立上下文和会话日志，默认用内存记录，也可用 `sessionPath` 指定持久化路径。`explorer` 与 `verifier` 通过只读的 `ExecutionEnvironment` 访问父环境。`worker` 默认继承父环境，也可用 `workerEnvironment` 提供独立环境，由子 App 在关闭时清理。 [子任务装配](../../packs/super-agent/src/subagent.ts#L135-L173)
+每个子 App 有独立上下文和会话日志，默认用内存记录，也可用 `sessionPath` 指定持久化路径。`explorer` 与 `verifier` 通过只读的 `ExecutionEnvironment` 访问父环境。`worker` 默认继承父环境，也可用 `workerEnvironment` 提供独立环境，由子 App 在关闭时清理。 [子任务装配](../../packs/super-agent/src/subagent.ts#L151-L189)
 
-父任务拿到子任务的摘要与状态。每个子运行绑定相同的 `rootTaskId` 和 `ledger`，用自己的 `runId` 记账。父级取消、子任务超时或插件关闭都会中止子任务，父层等待清理。`subagentPlugin` 注册的 `spawn_subagent` 声明为串行工具，宿主可以通过服务并行发出子任务。 [子任务超时](../../packs/super-agent/src/subagent.ts#L112-L118) · [关闭与等待](../../packs/super-agent/src/subagent.ts#L229-L236) · [插件生命周期与工具注册](../../packs/super-agent/src/subagent.ts#L255-L302)
+父任务拿到子任务的摘要与状态。每个子运行绑定相同的 `rootTaskId` 和 `ledger`，用自己的 `runId` 记账。父级取消、子任务超时或插件关闭都会中止子任务，父层等待清理。`subagentPlugin` 注册的 `spawn_subagent` 声明为串行工具，宿主可以通过服务并行发出子任务。 [子任务超时](../../packs/super-agent/src/subagent.ts#L127-L133) · [关闭与等待](../../packs/super-agent/src/subagent.ts#L265-L272) · [插件生命周期与工具注册](../../packs/super-agent/src/subagent.ts#L295-L347)
+
+宿主可给 `subagentPlugin` 配置 `verificationCheck`，从 `verificationTools` 中指定一个无参只读工具。每次委派 verifier，宿主先通过子执行器运行该工具，将回执交给子模型，并把同一份回执放进父任务的 `spawn_subagent` 结果。运行失败或父策略拒绝会使核验失败，即使子模型的文字声称成功。需要构建或启动 CLI 的检查可以在一次性源码副本中执行。[CLI 启动场景](../../benchmarks/09-executable-verifier/verify-cli.mjs)
+
+修复任务可另外设置 `verificationInputs: ["src", "package.json"]`，或用 `["."]` 覆盖整个 Git 工作区，也可以直接单独装配 `verificationPlugin({ check, inputs })` 而无需向主模型暴露 `spawn_subagent`。选择实际影响检查的输入，包括测试、配置与依赖清单。宿主在运行环境中用 Bash 和 Git 标识这些输入，计入已跟踪文件差异和未忽略的新文件（含未跟踪嵌套仓库），并通过禁用直接 `writeBytes` 但保留 `spawn` 的执行环境运行检查。确定性检查在输入版本相同时可复用。主模型准备结束或达到请求上限时，宿主检查当前版本；同一版本失败至多要求主模型续跑一次。请求已耗尽仍可执行本地检查，原始运行停止原因和验收结果分别保留。连续四个主任务工具轮未改变输入且没有新的检查回执时，下一次请求的尾部会提示当前进展，同一段连续停滞只提示一次。回执和最终判定分别追加为 `coding-verification` 的 `receipt` 与 `verdict` 事件。[实现](../../packs/super-agent/src/verification.ts) · [双仓库 Docker 实测](../../benchmarks/10-final-version-verification/README.md)
 
 ### 分支、交接和投机
 
-CLI 默认装配 `/fork` 和 `/handoff`。TUI 续接时显示活动上下文历史。用 `--plain` 交互时，生成期间按一次 `Ctrl-C` 取消当前轮，随后可继续输入。 [会话命令装配](../../apps/cli/src/composition.ts#L190-L191) · [插件安装](../../apps/cli/src/composition.ts#L279-L285) · [CLI 交互](../../apps/cli/src/cli.ts)
+CLI 默认装配 `/fork` 和 `/handoff`。TUI 续接时显示活动上下文历史。用 `--plain` 交互时，生成期间按一次 `Ctrl-C` 取消当前轮，随后可继续输入。 [会话命令装配](../../apps/cli/src/composition.ts#L189-L190) · [插件安装](../../apps/cli/src/composition.ts#L278-L284) · [CLI 交互](../../apps/cli/src/cli.ts)
 
 - `/fork [分支名] [目标路径]` 由 `sessionBranchPlugin` 注册，复制当前已提交记录，生成带 `parentSessionId` 和 `forkAtCursor` 的新会话日志。直接调用 `forkSession` 可指定记录游标，只读源文件的完整记录，目标文件已存在时失败。
 - `/handoff [目标]` 由 `handoffPlugin` 注册，从会话日志整理目标、活跃上下文、待审批、工件引用和按角色计量。缺少目标时会显示「未记录」，交接命令本身无需请求模型。
@@ -79,26 +83,22 @@ CLI 默认装配 `/fork` 和 `/handoff`。TUI 续接时显示活动上下文历�
             return await collect() ?? { status: "completed" };
 ```
 
-子循环用专属提示开始，并接收父任务的根身份和账本。父会话日志先记录启动和子运行 ID。
+宿主把核验回执记入子会话，再作为补充输入交给 verifier。父工具结果沿用同一份回执。 [回传父模型](../../packs/super-agent/src/subagent.ts#L338-L345)
 
-[packs/super-agent/src/subagent.ts](../../packs/super-agent/src/subagent.ts#L209-L223)
+[packs/super-agent/src/subagent.ts](../../packs/super-agent/src/subagent.ts#L241-L251)
 
 ```ts
-    ended = await app.get(LoopToken).run(prompt, {
-      text() {}, notice() {},
-      async message(message) {
-        if (!started) {
-          const run = session.records().find(record => record.type === "run-start");
-          childRunId = run?.runId;
-          // 父会话日志先记录子任务启动，再允许子 Loop 请求模型。
-          await start();
-        }
-        if (message.role === "assistant") {
-          summary = message.content.filter(block => block.type === "text").map(block => block.text).join("\n").trim();
-        }
-      },
-      end(result) { ended = result; },
-    }, { kind: "subagent", signal, parentRunId: scope.runId, rootTaskId: scope.rootTaskId, ledger: scope.ledger });
+            await executor.executeBatch([call], {
+              cwd: childEnvironment.root,
+              scope: { ...scope, parentRunId: scope.runId, sessionId: session.header.sessionId,
+                runId: run.runId, signal, environment: childEnvironment },
+              notice() {},
+              async commit(result) {
+                await session.appendPluginEvent({ ...event, eventType: "verification-result", payload: { result } });
+                verification = result;
+                await loop.supplement(verificationText(result), call.id);
+              },
+            });
 ```
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍

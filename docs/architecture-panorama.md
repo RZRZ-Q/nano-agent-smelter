@@ -39,7 +39,7 @@ flowchart TB
     TLS["packages/tools\nHost 执行环境 / read / edit / write / bash"]
   end
 
-  subgraph L1["Layer 1 · 事务平权微内核（151 行，0 依赖）"]
+  subgraph L1["Layer 1 · 插件微内核（零运行时依赖）"]
     KER["packages/kernel\nToken · Plugin · requires · provide · defer · boot · close"]
   end
 
@@ -57,7 +57,7 @@ flowchart TB
 微内核用服务令牌 `Token<T>` 与 `Plugin` 装配服务。内置的 `Loop`、`Context`、`Model`、`Executor` 与用 `--extension` 或 `--replace` 装配的插件遵循同一契约。 [微内核源码](../packages/kernel/src/index.ts)
 
 1. 插件通过 `ctx.get(...)` 取得服务，所需的 `Token` 必须先在 `requires` 声明。
-2. `boot(plugins, { signal })` 按序调用 `setup(ctx)`，插件正常返回后才发布它提供的服务。启动失败或取消时，内核按逆序执行已注册的 `defer` 清理函数。
+2. `boot` 按序执行固定步骤。遇到 `{ whenReady: [...] }` 时，按声明顺序挑选依赖已就绪的插件，其余插件等后续步骤提供所需 Token。每个 `setup` 成功返回后才发布服务。启动失败或取消时，内核逆序执行已注册的 `defer`。[内核与 CLI 装配示例](learn/s01-kernel-and-loop.md)
 3. `app.close()` 复用同一 Promise。消费方清理期间可继续使用依赖的服务，例如通过 `Session` 落盘或通过 `ExecutionEnvironment` 回收进程。
 
 ---
@@ -89,11 +89,11 @@ flowchart TB
     M-->>L: AssistantMessage + 真实 Metering
     L->>J: ② 边界二：落盘 AssistantMessage
     alt 含 ToolCalls
-      L->>H: beforeTool 审查链（按序执行全部 Hook）
+      L->>H: beforeTool 审查链（按序检查，拒绝或挂起时停止）
       alt Hook 决定挂起
         H->>J: 落盘 ApprovalCheckpoint
         L-->>U: 返回 status: "suspended"（进程可安全退出）
-        U->>L: /approve 或 /reject 续跑（仅核销匹配挂起项，继续跑后续安全 Hook！）
+        U->>L: /approve 后继续审查，/reject 后提交拒绝结果
       else 放行或拒绝
         H->>J: ③ 边界三：逐条落盘 ToolResult（中断重开自动补齐未确认批次）
       end
@@ -109,7 +109,7 @@ flowchart TB
 - **根任务原子 `BudgetLedger` 与四档诚实计量**（[budget.ts](../packages/models/src/budget.ts)、[metering.ts](../packages/models/src/metering.ts)、[usage.ts](../packages/models/src/usage.ts)）：
   - 按 `rootTaskId` 隔离不同根任务账本，同一根任务内允许多笔并发在途预留（支撑并行 Subagent 共用同一美元/次数上限）；
   - 费率优先绑定 `endpointRef:modelRef`，杜绝续接切换端点后同名别名误继承旧零费率；
-  - 严格区分 **`api-reported`**、**`catalog-estimate`**、**`explicit-zero`** 与 **`unknown`** 四档费用——缺失计费证据永远记为 `unknown` 并在预算模式下冻结后续请求，绝不把缺省 `0` 冒充免费。
+  - 费用按 `api-reported`、`catalog-estimate`、`explicit-zero` 或 `unknown` 记录。已结束的调用仍有未结算预留时，该根任务冻结，其他根任务按各自额度继续。`/usage` 按根任务列出状态。
 
 ### 3.3 `packages/resources` 与 `packages/tools` · 文件记忆与执行环境
 - **四层纯文件记忆与渐进式 Skill**（[packages/resources/src/](../packages/resources/src/)）：
@@ -131,7 +131,7 @@ flowchart TB
 
 | 能力包 | 核心模块 | 解决的核心问题与关键机制 |
 | :--- | :--- | :--- |
-| **`@smelter/pack-super-agent`**<br>[packs/super-agent](../packs/super-agent/src) | `concurrent-executor.ts`<br>`subagent.ts`<br>`branching.ts` · `handoff.ts`<br>`background-tasks.ts`<br>`speculative.ts` | 连续 `readOnly && concurrencySafe` 工具可并发，结果按调用顺序提交。子代理有独立子应用，与父任务共享 `BudgetLedger` 并接收级联取消。`SubagentOptions.sessionPath` 指定子会话日志，`workerEnvironment` 提供 worker 的独占执行环境。包内还提供 `forkSession`、输出交接材料的 `/handoff`，以及按依赖版本校验的投机工具执行。 |
+| **`@smelter/pack-super-agent`**<br>[packs/super-agent](../packs/super-agent/src) | `concurrent-executor.ts` · `subagent.ts` · `verification.ts`<br>`branching.ts` · `handoff.ts` · `background-tasks.ts` · `speculative.ts` | 只读且并发安全的工具按调用顺序提交结果。子代理共享父任务预算并接收级联取消。宿主可为 verifier 指定检查及输入路径，在交付时核对当前源码的运行回执。会话分支、交接和投机执行的用法见[并发与子 Agent](learn/s07-concurrency-and-subagents.md)。 |
 | **`@smelter/pack-sandbox-security`**<br>[packs/sandbox-security](../packs/sandbox-security/src) | `worktree-environment.ts`<br>`docker-environment.ts`<br>`policy-guard.ts`<br>`camel.ts` | 提供 Git Worktree 和 Docker 执行环境。Docker 默认禁网、使用只读根文件系统、移除 Linux capabilities，并在启动后用 `docker inspect` 核实配置。CaMeL-inspired 策略用 `SourceLabel` 跟踪来源，合并时取来源并集和允许汇点交集，按目标工具身份约束直接注册和延迟发现的 MCP 调用。 |
 | **`@smelter/pack-judge-router`**<br>[packs/judge-router](../packs/judge-router/src) | `http-judge.ts`<br>`judge-items.ts`<br>`monitors.ts`<br>`context-reducers.ts`<br>`router.ts` | HTTP Judge 支持本地端点与 OpenRouter Decisions，响应大小默认上限为 24 KiB。监控和进度作为尾部观察。工具结果首次投影后固定，可用 `recall_tool_result` 分页取回原文。模型路由按显式覆盖、规则、语义选择的顺序决定，并保存结果供续接复用。 |
 | **`@smelter/pack-ecosystem`**<br>[packs/ecosystem](../packs/ecosystem/src) | `mcp-client.ts`<br>`browser.ts`<br>`long-context.ts` | MCP 支持 `stdio` 与 `Streamable HTTP`，`McpServerNamesToken` 提供已配置的服务名。`mu` 浏览子循环接入根预算，通过 `browser-session-store` 存储并记录 `browser-session-record`。`lcmMemoryPlugin` 管理内容寻址的摘要图，`contextSearchPlugin` 提供有界检索。 |

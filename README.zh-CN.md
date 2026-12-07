@@ -20,7 +20,7 @@ packages/kernel                 插件生命周期
 
 | 层级 | 职责 | 依赖边界 |
 | --- | --- | --- |
-| [微内核](packages/kernel) | 约 150 行，提供 `Token`、`Plugin`、`requires`、`provide`、`defer`、`boot` 和 `close` | 零运行时依赖。模型、会话和工具类型由运行时定义。 |
+| [微内核](packages/kernel) | 175 行，按序启动，`whenReady` 组中的插件在所需 Token 就绪后安装，关闭时逆序回收 | 零运行时依赖。模型、会话和工具类型由运行时定义。 |
 | [运行时](packages) | `core` 定义通用契约、会话日志与执行循环。`models`、`resources` 和 `tools` 实现模型适配、资源加载与工具执行。 | `core` 依赖微内核，并向运行时实现与能力包提供通用契约。 |
 | [能力包](packs) | [Super Agent](packs/super-agent)、[Personal Agent](packs/personal)、[结构化判断与模型路由](packs/judge-router)、[执行环境与策略](packs/sandbox-security)、[有界演化](packs/evolution)、[MCP 与浏览器](packs/ecosystem) | 通过运行时服务与 Hook 装配，策略与插件事件归各能力包所有。 |
 | [应用](apps) | 终端 UI 和 CLI、HTTP Gateway、只读会话检查器 | 选择并装配上层入口所需的服务和能力包。 |
@@ -56,7 +56,7 @@ node apps/cli/dist/main.js --provider anthropic-compat --model "$ANTHROPIC_MODEL
 
 CLI 默认使用 `openai-compat`。vLLM 预设使用 `http://127.0.0.1:8000/v1`。Ollama 使用其 OpenAI 兼容端点。接其他兼容端点时，用 `--base-url` 指定地址，需要鉴权时再用 `--api-key-env` 指定环境变量名。
 
-CLI 新会话默认不启用工具审批。使用 `--approval <deny|checkpoint>` 时，两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩调用。用 `-e/--extension`（兼容 `--plugin`）加载插件，可用 `--replace model-registry=./model.mjs#factory` 替换内置插件。
+CLI 新会话默认不启用工具审批。使用 `--approval <deny|checkpoint>` 时，两种模式均放行宿主认定为只读的工具。MCP 服务端的只读注解需显式信任才会生效。对于其他调用，`deny` 拒绝执行，`checkpoint` 挂起待批。`--max-requests <N>` 限制单次运行的模型请求数，含压缩调用。用 `-e/--extension`（兼容 `--plugin`）加载插件，可用 `--replace model-registry=./model.mjs#factory` 替换内置插件。
 
 CLI 默认装配 `concurrentExecutorPlugin`，允许声明并发安全的只读工具并行执行，写操作形成串行屏障。可用 `--replace executor=...` 替换。交互模式内置 `/fork` 和 `/handoff`，TUI 续接时显示活动上下文历史。`--plain` 交互生成期间按一次 `Ctrl-C` 会取消当前轮并回到输入提示符。 [CLI 装配](apps/cli/src/composition.ts) · [CLI 交互](apps/cli/src/cli.ts)
 
@@ -83,9 +83,9 @@ python3 bridges/python/session_log.py session.jsonl --usage
 python3 bridges/python/session_log.py session.jsonl --trajectories
 ```
 
-Python 读取器支持 v1、v2（`source-report-v1`）、v3 和 v4。`read_session_log` 只读打开文件，`parse_session_log` 解析文本。读取器能用 blob 还原 v4 请求并投影活动上下文。`--trajectories`（Python API 为 `export_trajectories`）基于每个 run 首个主请求的系统消息与已提交消息导出 ChatML 风格轨迹，适用于离线分析或 SFT 预处理；导出不含逐请求尾部观察、工具声明与原始 rollout token ID，构建 verl 精确的 token-in/token-out `AgentLoopOutput` 需保留原始 rollout token 序列，而非仅对导出 JSON 重新分词。Python 调用时可用 `include_aux=True` 保留辅助调用及其计量。`--usage` 沿用 TypeScript 的字段名，每条轨迹另在 `usage.totals` 汇总 token。缓存命中率以缓存读取 token 为分子，以未缓存输入、缓存读取与缓存写入 token 之和为分母。 [Python 读取器](bridges/python/session_log.py)
+Python 读取器支持 v1、v2（`source-report-v1`）、v3 和 v4。`read_session_log` 只读打开文件，`parse_session_log` 解析文本。读取器能用 blob 还原 v4 请求并投影活动上下文。`--trajectories`（Python API 为 `export_trajectories`）基于每个 run 首个主请求的系统消息与已提交消息导出 ChatML 风格轨迹，适用于离线分析或 SFT 预处理；导出不含逐请求尾部观察、工具声明与原始 rollout token ID，构建 verl 精确的 token-in/token-out `AgentLoopOutput` 需保留原始 rollout token 序列，而非仅对导出 JSON 重新分词。Python 调用时可用 `include_aux=True` 保留辅助调用及其计量。`--usage` 沿用 TypeScript 的字段名，每条轨迹另在 `usage.totals` 汇总 token。缓存命中率以缓存读取 token 为分子，以未缓存输入、缓存读取与缓存写入 token 之和为分母。只有缓存明细可核实的回复参与命中率统计。缺失明细的回复仍累计已知 token。分母已知且非零时，端点明确报告的零命中计作 0%。 [Python 读取器](bridges/python/session_log.py)
 
-将 MCP stdio 模板装配到提供 `ToolsToken` 的应用。在 CLI 中试用时，将下面的配置保存为仓库根目录的 `python-mcp.mjs`，在任一 CLI 示例后追加 `--extension ./python-mcp.mjs`。两个只读工具分别接收数值数组（`stats_summary`）和算术表达式（`eval_expression`）。 [MCP stdio 模板](bridges/python/examples/mcp_server_template.py)
+将 MCP stdio 模板装配到提供 `ToolsToken` 的应用。在 CLI 中试用时，将下面的配置保存为仓库根目录的 `python-mcp.mjs`，在任一 CLI 示例后追加 `--extension ./python-mcp.mjs`。两个只读工具分别接收数值数组（`stats_summary`）和算术表达式（`eval_expression`）。下例的 `--tools` 白名单可写为 `mcp__python__stats_summary,mcp__python__eval_expression`。若在插件配置中设 `discovery: "deferred"`，白名单改用 `mcp_list_tools,mcp_call`。 [MCP stdio 模板](bridges/python/examples/mcp_server_template.py)
 
 ```ts
 import { mcpClientPlugin } from "@smelter/pack-ecosystem";
@@ -120,15 +120,13 @@ const judge = httpJudgePlugin({
 
 默认端点只运行确定性规则，模型调用数为零。`create_server(judge=...)` 可以接入遵循同一协议的模型回调，计量和输出上限按该后端配置。25 ms 是本地单次结构化判断请求的低延迟目标，实际耗时取决于后端和负载。
 
-## 三组实证
+## 实验与验收
 
-| 实证 | 观察 | 交付边界 |
-| --- | --- | --- |
-| [前缀缓存与交付](benchmarks/01-prefix-cache-delivery/) | 一次对照中，两组各 80 次请求，命中率从 29.63% 升至 97.64%。 | 两组均为 `Q=0`。缓存复用改善了尝试成本，交付仍依赖工具正确性和独立验真。 |
-| [Jev 成本与交付](benchmarks/02-jev-cost-vs-delivery/) | 在不同基线及样本范围的配对对照中，使用 Jev 做结构化判断的端到端成本降幅约为 16% 至 53%。 | 较大的一组对照中，Jev 交付 5/6，Luna 交付 6/6。Jev 未完成的任务缺少运行内的来源证据。 |
-| [受限演化与评测误判](benchmarks/03-bounded-evolution-anti-hype/) | 在 N3 阶段，下一轮生成实际读入上一轮 2,483 字节的完整策略。 | 评测正则把合规表述误判为失败，影响了后续反馈。用独立双评估和程序化交付门禁分别核实继承与质量。 |
+Sphinx 和 Robot Framework 各取一道上游工单，每组使用同一 DeepSeek V4.1 Flash，最多 40 次请求。8 份补丁中，7 份通过了工单场景的独立验收，5 份还交付了在原代码上失败、修复后通过的回归测试。Smelter 默认 CLI 和自动 verifier 在两道题上的 4 份交付均满足这两项条件。[逐组结果与补丁](benchmarks/16-downstream-native-defaults/README.md)
 
-每个目录都写明了样例可复核的内容，以及历史对照数字的统计口径。
+双模块修复题中，Smelter、DSH、Pi 沿用各自原生配置，分别用了 26、25、35 次请求，三份最终补丁均通过全部 41 项独立检查。[DSH 与 Pi 对照](benchmarks/11-native-defaults/README.md) · [Smelter 默认配置与单项对照](benchmarks/12-configuration-attribution/README.md)
+
+六个能力包均在 Docker 中跑过真实场景，五个通过了各自的交付验收。Evolution 跑完了候选选版和留出评测，三份独立文件中候选策略完整交付了两份，基线完成了三份。[能力包实测](benchmarks/14-live-capability-packs/README.md) · [实验索引](benchmarks/README.md)
 
 ## 深入文档
 

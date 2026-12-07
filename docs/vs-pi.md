@@ -4,7 +4,7 @@ Pi 是 Smelter 的直接思想源头之一。Pi 提供一个以个人终端编�
 
 Pi 的常规终端入口把子代理和计划模式留给扩展。隔离可由宿主环境或扩展提供，常驻应用可通过 RPC 或 TypeScript SDK 组装。Smelter 通过可替换的 `ExecutionEnvironment` 和可选能力包装配这些功能。 [Pi 隔离部署](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/containerization.md) · [Pi SDK](https://github.com/earendil-works/pi/blob/cd32f7725fdbddbaecdff5b1e68491563394e0ca/packages/coding-agent/docs/sdk.md) · [执行环境契约](../packages/core/src/contracts.ts)
 
-下文的 Pi 本体指 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-agent-core` 和 `@earendil-works/pi-ai`，源码基准为发布提交 `cd32f772`（v1.0.2）。Claude Code 用于比较公开的交互和资源惯例。
+下文的 Pi 本体指 `@earendil-works/pi-coding-agent`、`@earendil-works/pi-agent-core` 和 `@earendil-works/pi-ai`，源码基准为发布提交 `cd32f772`（v1.0.2）。Claude Code 用于比较公开的交互和资源惯例。该版 Pi 使用内置 DeepSeek 模型的启动方式和实际交付结果见[原生配置复测](../benchmarks/11-native-defaults/README.md)。
 
 ## 一、沿用熟悉的日常操作
 
@@ -19,7 +19,7 @@ Pi 的常规终端入口把子代理和计划模式留给扩展。隔离可由�
 | 设置系统提示词 | 两者都提供 `--system-prompt` 与 `--append-system-prompt` | `--system-prompt`（兼容 `--system`）指定文本，`--append-system-prompt` 追加内容。它们在会话配置阶段组装静态前缀 |
 | 加载扩展和选择工具 | Pi 有 `-e/--extension`、`-t/--tools`、`--no-tools`。Claude Code 用 `--plugin-dir` 等入口，工具选择有自己的权限模型 | `-e/--extension`（兼容 `--plugin`）加载 JavaScript 模块，模块提供 Smelter `Plugin` 或插件工厂。`-t/--tools` 接逗号分隔名称，`--no-tools` 关闭工具 |
 
-Smelter CLI 的 `--max-requests` 限制单次运行的模型请求次数，含压缩。新会话默认关闭预设审批与记忆。`--approval` 的两种模式均放行只读工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--memory` 接受 `off`、`read` 或 `project`。用 `--replace 'model-registry=./model.mjs#factory'` 替换内置模型插件，执行环境和执行器的替换目标分别为 `host-environment` 和 `executor`。 [CLI 帮助](../apps/cli/src/config.ts#L352-L365) · [CLI 替换目标](../apps/cli/src/composition.ts#L190-L209)
+Smelter CLI 的 `--max-requests` 限制单次运行的模型请求次数，含压缩。新会话默认关闭预设审批与记忆。`--approval` 的两种模式均放行宿主认定为只读的工具，`deny` 拒绝其他调用，`checkpoint` 将其挂起待批。`--memory` 接受 `off`、`read` 或 `project`。用 `--replace 'model-registry=./model.mjs#factory'` 替换内置模型插件，执行环境和执行器的替换目标分别为 `host-environment` 和 `executor`。 [CLI 帮助](../apps/cli/src/config.ts#L358-L369) · [CLI 替换目标](../apps/cli/src/composition.ts#L189-L208)
 
 TUI 续接时显示活动上下文历史。`--plain` 交互生成期间按一次 `Ctrl-C` 取消当前轮，随后可以继续输入。 [CLI 交互](../apps/cli/src/cli.ts) · [TUI 历史渲染](../apps/cli/src/tui.ts)
 
@@ -73,7 +73,7 @@ Pi 的 `steer` 将运行中收到的新指令排到当前轮结束后，`followU
 6. **常驻 Personal Agent。** Gateway 的路由会话 ID 对应日志文件名，日志头的 `header.sessionId` 是独立 UUID。Gateway 的会话池按路由会话 ID 复用 App，默认使用 `vllm` 回环端点 `http://127.0.0.1:8000/v1` 和 `checkpoint` 审批。Personal 包提供 HMAC Webhook 与 Heartbeat／Cron，定时任务预筛可用本地规则或计入根预算的 Judge。Scheduler 用 `job-skipped`、`job-deferred` 和 `job-failed` 区分跳过、延后和失败。身份、项目知识、情景摘要和准入记录分层存放，更新可回查来源。 [Gateway 会话池](../apps/gateway/src/session-pool.ts) · [模型预设](../packages/models/src/openai-compat.ts) · [Scheduler](../packs/personal/src/scheduler.ts) · [s05](learn/s05-skills-and-memory.md) · [s10](learn/s10-personal-gateway-and-cron.md)
 7. **受控演化。** `EvolutionStore` 用 `selectionHash` 比较并交换当前选择，采用记录绑定候选的 `versionHash`。`evolutionPlugin` 以 `evolution-pins` 按会话固定 Skill 和 Prompt，旧 v3 的 `configuration.forge` 由历史读取器处理。ProgramSkill 将只读工具宏或 Docker 执行环境中的脚本作为版本化资产，依赖等条件失配时进入回退路径。有界 RSI 在轮数和根预算约束下生成、运行并双评候选，交付评估由调用方提供。 [Evolution](../packs/evolution/src/evolution.ts) · [历史读取器](../packages/core/src/session-log-reader.ts) · [ProgramSkill](../packs/evolution/src/adapters.ts) · [s11](learn/s11-bounded-evolution-and-rsi.md)
 8. **长上下文检索。** LCM-inspired 摘要 DAG 用内容寻址节点保留原文或子节点的来源指针。`contextSearchPlugin` 注册只读的 `search_context`，以关键词、正则或分段检视会话记录与 UTF-8 文本工件，受分页、字节、分段深度和正则时间约束。RLM 论文描述的是将长输入放进外部环境并用程序检视和递归调用模型的推理范式。 [长上下文插件](../packs/ecosystem/src/long-context.ts) · [LCM 论文](https://arxiv.org/abs/2605.04050) · [RLM 论文](https://arxiv.org/abs/2512.24601)
-9. **会话检查器与训练轨迹。** `smelter-inspect` 从保存的请求重建消息，在规范化的消息序列中定位相邻请求间的首个变化字节。零依赖的 `session_log.py` 用 `--trajectories` 或 `export_trajectories()` 基于首个主请求系统消息与已提交消息导出逐 run 的 ChatML 轨迹，适合离线分析或 SFT 预处理；构建 verl 的 token-in/token-out `AgentLoopOutput` 仍需保留原始 rollout token ID 与逐请求上下文。 [前缀比较](../apps/inspect/src/analyzer.ts#L126-L163) · [Python 读取器](../bridges/python/session_log.py) · [s12](learn/s12-inspector-and-trajectories.md)
+9. **会话检查器与训练轨迹。** `smelter-inspect` 从保存的请求重建消息，在规范化的消息序列中定位相邻请求间的首个变化字节。零依赖的 `session_log.py` 用 `--trajectories` 或 `export_trajectories()` 基于首个主请求系统消息与已提交消息导出逐 run 的 ChatML 轨迹，适合离线分析或 SFT 预处理；构建 verl 的 token-in/token-out `AgentLoopOutput` 仍需保留原始 rollout token ID 与逐请求上下文。 [前缀比较](../apps/inspect/src/analyzer.ts#L127-L164) · [Python 读取器](../bridges/python/session_log.py) · [s12](learn/s12-inspector-and-trajectories.md)
 
 ## 四、怎么选
 

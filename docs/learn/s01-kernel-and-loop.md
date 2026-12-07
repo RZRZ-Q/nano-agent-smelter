@@ -16,7 +16,7 @@
 
 ## 解决方案
 
-微内核按应用给定的顺序装配插件。每个插件通过 `requires` 声明要用的服务，通过 `provide` 提供自己的服务，通过 `defer` 登记清理动作。内置和外部插件走同一个 `boot`，应用决定装哪些插件以及装配次序。
+微内核按应用给定的步骤装配插件。CLI 在基础服务与模型注册表之间放入一个 `{ whenReady: extensions }` 组。组内插件可以等到后续步骤提供依赖，再按声明顺序安装已就绪的插件。工具过滤和 Loop 封闭仍是固定步骤。每个插件通过 `requires` 声明要用的服务，通过 `provide` 提供自己的服务，通过 `defer` 登记清理动作。内置和外部插件走同一个 `boot`，应用决定装哪些插件以及装配次序。
 
 同一套生命周期能装起不同的模型、会话和执行器。负责模型与工具推进的 `loop` 本身也是插件，依赖这些服务对外提供的 Token。
 
@@ -38,13 +38,13 @@ core          input --> [request] --> model --> [assistant]
 [ ] marks a committed SessionRecord.
 ```
 
-`Token` 的名字便于诊断，服务身份由它的 `Symbol` 决定。应用传入提供方在前、消费者在后的顺序，内核按该顺序检查依赖。插件内部分配资源后即可登记清理，方便在 `setup` 尚未结束时失败回滚。
+`Token` 的名字便于诊断，服务身份由它的 `Symbol` 决定。普通插件列表要求提供方在消费者之前。就绪组每成功安装一个插件便重新检查实际已发布的 Token；装配结束仍受阻时，错误中列出等待的插件和缺少的 Token。插件内部分配资源后即可登记清理，方便在 `setup` 尚未结束时失败回滚。
 
-会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L555-L567) · [运行时会话服务](../../packages/core/src/contracts.ts#L578-L604) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
+会话日志是只追加的预写式日志，`SessionLog` 表示读出的日志。当前 v4 格式的每条记录都是一个 `SessionRecord`，包括消息、模型请求、审批断点和预算记录。循环通过运行时的 `Session` 服务提交记录，读取现有文件则用 `readSessionLog`。`Transcript` 是供人阅读的对话视图，`trajectory` 是供训练管线使用的导出。 [v4 记录类型](../../packages/core/src/contracts.ts#L578-L591) · [运行时会话服务](../../packages/core/src/contracts.ts#L601-L627) · [s12 · 会话检查器与训练轨迹](s12-inspector-and-trajectories.md)
 
 `Session` 递归冻结从 Store 加载的记录，也在新记录写入成功后冻结记录及其嵌套数据。`records()` 和 `snapshot()` 分别返回日志记录和对话消息的浅数组副本，调用方可以调整返回数组，里面的记录和消息仍是冻结的。 [加载时冻结](../../packages/core/src/session.ts#L36-L52) · [写入时冻结](../../packages/core/src/session.ts#L73-L85) · [数组读接口](../../packages/core/src/session.ts#L126-L133)
 
-Python 桥读取 v4 时要求 `message` 记录的 `id` 非空且唯一，每条 `toolResult` 要与当前批次中尚未产出结果的工具调用匹配。主请求只能按接收顺序消费已物化、尚未消费的 `supplementIds`，对应用户消息也须按顺序出现在请求中。v1–v3 会话仍可只读检查和导出，CLI 续接要求 v4。 [消息与工具批次校验](../../bridges/python/session_log.py#L181-L214) · [补充输入校验](../../bridges/python/session_log.py#L240-L262) · [旧版读取](../../bridges/python/session_log.py#L139-L148) · [CLI 续接检查](../../apps/cli/src/composition.ts#L124-L136)
+Python 桥读取 v4 时要求 `message` 记录的 `id` 非空且唯一，每条 `toolResult` 要与当前批次中尚未产出结果的工具调用匹配。主请求只能按接收顺序消费已物化、尚未消费的 `supplementIds`，对应用户消息也须按顺序出现在请求中。v1–v3 会话仍可只读检查和导出，CLI 续接要求 v4。 [消息与工具批次校验](../../bridges/python/session_log.py#L181-L214) · [补充输入校验](../../bridges/python/session_log.py#L240-L262) · [旧版读取](../../bridges/python/session_log.py#L139-L148) · [CLI 续接检查](../../apps/cli/src/composition.ts#L123-L135)
 
 每道提交边界都限制下一步能做什么。
 
@@ -60,9 +60,9 @@ Python 桥读取 v4 时要求 `message` 记录的 `id` 非空且唯一，每条 
 
 ### 成功返回的 setup 才会发布服务
 
-下面这段先等待 `setup`，再把暂存服务移入已安装的服务表。安装过程中出错会进入回滚。回滚时先清理消费者，此时它仍能取到依赖的提供方。参见[内核清理逻辑](../../packages/kernel/src/index.ts#L55-L68)。
+下面这段先等待 `setup`，再把暂存服务移入已安装的服务表。安装过程中出错会进入回滚。回滚时先清理消费者，此时它仍能取到依赖的提供方。参见[内核清理逻辑](../../packages/kernel/src/index.ts#L79-L92)。
 
-[`packages/kernel/src/index.ts`](../../packages/kernel/src/index.ts#L119-L137)
+[`packages/kernel/src/index.ts`](../../packages/kernel/src/index.ts#L143-L161)
 
 ```ts
       try {
@@ -86,17 +86,17 @@ Python 桥读取 v4 时要求 `message` 记录的 `id` 非空且唯一，每条 
   }
 ```
 
-内核源码约 150 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 会换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。 [CLI 装配](../../apps/cli/src/composition.ts#L262-L279)
+内核源码 175 行，只处理依赖、生命周期和清理。模型、工具与 `Session` 的接口在运行时定义。应用的 `--replace` 会换掉装配清单中的插件，替换插件仍需满足消费方声明的 Token 契约。 [CLI 装配](../../apps/cli/src/composition.ts#L261-L278)
 
-CLI 默认装配 `concurrentExecutorPlugin()`。同一批次中，连续声明 `readOnly` 和 `concurrencySafe` 的工具最多同时执行四个，结果仍按调用顺序逐条提交。写入等其他工具构成串行屏障，等前面的读取结清才执行，后续调用也要等它结束。可用 `--replace executor=路径[#导出名]` 换入同样提供 `ExecutorToken` 的执行器，例如核心的串行执行器。 [默认装配与替换槽](../../apps/cli/src/composition.ts#L190-L209) · [并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L26) · [提交顺序](../../packs/super-agent/src/concurrent-executor.ts#L74-L87) · [读并发与写屏障](../../packs/super-agent/src/concurrent-executor.ts#L95-L117)
+CLI 默认装配 `concurrentExecutorPlugin()`。同一批次中，连续声明 `readOnly` 和 `concurrencySafe` 的工具最多同时执行四个，结果仍按调用顺序逐条提交。写入等其他工具构成串行屏障，等前面的读取结清才执行，后续调用也要等它结束。可用 `--replace executor=路径[#导出名]` 换入同样提供 `ExecutorToken` 的执行器，例如核心的串行执行器。 [默认装配与替换槽](../../apps/cli/src/composition.ts#L189-L208) · [并发上限](../../packs/super-agent/src/concurrent-executor.ts#L21-L26) · [提交顺序](../../packs/super-agent/src/concurrent-executor.ts#L74-L87) · [读并发与写屏障](../../packs/super-agent/src/concurrent-executor.ts#L95-L117)
 
-CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。前者把已提交记录复制到新的会话文件，后者从当前日志汇总 Markdown 交接信息，两者都不发起模型请求。 [工作流插件装配](../../apps/cli/src/composition.ts#L279-L285) · [分支命令](../../packs/super-agent/src/branching.ts#L74-L95) · [交接命令](../../packs/super-agent/src/handoff.ts#L137-L149)
+CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。前者把已提交记录复制到新的会话文件，后者从当前日志汇总 Markdown 交接信息，两者都不发起模型请求。 [工作流插件装配](../../apps/cli/src/composition.ts#L278-L284) · [分支命令](../../packs/super-agent/src/branching.ts#L74-L95) · [交接命令](../../packs/super-agent/src/handoff.ts#L137-L149)
 
 ### 助手消息先于工具批次
 
 循环收到模型回复后先提交助手消息，接下来才处理停止原因或进入工具批次。
 
-[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L298-L309)
+[`packages/core/src/loop.ts`](../../packages/core/src/loop.ts#L316-L327)
 
 ```ts
             await commit(response);
@@ -113,11 +113,11 @@ CLI 默认注册 `/fork [分支名] [目标路径]` 和 `/handoff [目标]`。�
             }
 ```
 
-`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L129-L154) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L190-L215) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
+`request` 在调用 `model.generate` 前等待 `session.appendRequest`。请求内容按哈希复用消息 blob，会话日志先追加需要的 blob，再追加引用它们的 `request`。工具成功执行后，串行执行器等待结果提交再通知 `afterTool`。拒绝分支单独通知 `onDenied`。 [提交请求](../../packages/core/src/loop.ts#L129-L154) · [追加请求与 blob](../../packages/core/src/session.ts#L142-L154) · [提交工具结果](../../packages/core/src/executor.ts#L191-L216) · [提交拒绝结果](../../packages/core/src/executor.ts#L24-L34)
 
-CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。 [持久会话选用的 Store](../../apps/cli/src/composition.ts#L171-L173) · [追加与回滚](../../packages/core/src/store.ts#L160-L184)
+CLI 持久会话选用带同步写入的 JSONL Store。追加失败后，Store 尝试截断未提交的尾部，当前句柄停止写入。模型的流式文字仍可在助手消息提交前显示，判断已提交状态要看会话日志。 [持久会话选用的 Store](../../apps/cli/src/composition.ts#L170-L172) · [追加与回滚](../../packages/core/src/store.ts#L160-L184)
 
-用 `--resume` 打开 TUI 时，界面从 `session.activeContext()` 回放历史，已压缩的会话会显示摘要与保留的消息。使用交互式 `--plain` 时，生成中按一次 Ctrl-C 会取消当前生成并返回输入提示，空闲时按 Ctrl-C 会退出。 [TUI 历史入口](../../apps/cli/src/cli.ts#L148-L152) · [历史投影](../../packages/core/src/context-history.ts#L58-L70) · [历史渲染](../../apps/cli/src/tui.ts#L229-L233) · [Ctrl-C 分发](../../apps/cli/src/cli.ts#L23-L35) · [纯文本交互](../../apps/cli/src/cli.ts#L154-L173)
+用 `--resume` 打开 TUI 时，界面从 `session.activeContext()` 回放历史，已压缩的会话会显示摘要与保留的消息。使用交互式 `--plain` 时，生成中按一次 Ctrl-C 会取消当前生成并返回输入提示，空闲时按 Ctrl-C 会退出。 [TUI 历史入口](../../apps/cli/src/cli.ts#L148-L152) · [历史投影](../../packages/core/src/context-history.ts#L65-L73) · [历史渲染](../../apps/cli/src/tui.ts#L229-L233) · [Ctrl-C 分发](../../apps/cli/src/cli.ts#L23-L35) · [纯文本交互](../../apps/cli/src/cli.ts#L154-L173)
 
 ## 与 Pi 本体 / Claude Code 的惯例与取舍
 

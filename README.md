@@ -20,7 +20,7 @@ An app can compose any lower layer. `Session` is the runtime service. The Sessio
 
 | Layer | Owns | Dependency boundary |
 | --- | --- | --- |
-| [Kernel](packages/kernel) | About 150 lines for `Token`, `Plugin`, `requires`, `provide`, `defer`, `boot`, and `close` | Zero runtime dependencies. No model, session, or tool types. |
+| [Kernel](packages/kernel) | 175 lines for ordered startup, `whenReady` groups that install as their required tokens become available, and reverse-order teardown | Zero runtime dependencies. No model, session, or tool types. |
 | [Runtime](packages) | `core` defines shared contracts, the Session Log, and the loop. `models`, `resources`, and `tools` implement provider adapters, resource loading, and tool execution. | `core` uses the kernel and owns the contracts that runtime implementations and packs consume. |
 | [Packs](packs) | [Super Agent](packs/super-agent), [Personal Agent](packs/personal), [structured judgment and model routing](packs/judge-router), [execution environments and policy](packs/sandbox-security), [bounded evolution](packs/evolution), [MCP and browser](packs/ecosystem) | Compose public runtime services and hooks. Each pack owns its policy and plugin events. |
 | [Apps](apps) | Terminal UI and CLI, HTTP Gateway, read-only session inspector | Choose which services and packs to load. |
@@ -56,7 +56,7 @@ node apps/cli/dist/main.js --provider anthropic-compat --model "$ANTHROPIC_MODEL
 
 The CLI defaults to `openai-compat`. The vLLM preset uses `http://127.0.0.1:8000/v1`. Ollama uses its OpenAI-compatible endpoint. For another compatible server, supply `--base-url` and, if needed, `--api-key-env` with the environment variable name.
 
-Tool approval is off by default for new CLI sessions. With `--approval <deny|checkpoint>`, both modes allow read-only tools. `deny` blocks other tools and `checkpoint` pauses them for approval. `--max-requests <N>` caps model requests per run, including compaction. Load plugins with `-e/--extension` (or `--plugin`) and replace built-ins with `--replace model-registry=./model.mjs#factory`, for example.
+Tool approval is off by default for new CLI sessions. With `--approval <deny|checkpoint>`, both modes allow tools the host recognizes as read-only. MCP servers’ read-only hints require explicit trust. `deny` blocks other tools and `checkpoint` pauses them for approval. `--max-requests <N>` caps model requests per run, including compaction. Load plugins with `-e/--extension` (or `--plugin`) and replace built-ins with `--replace model-registry=./model.mjs#factory`, for example.
 
 The CLI defaults to `concurrentExecutorPlugin`, which runs concurrency-safe, read-only tools in parallel and treats writes as serial barriers. Use `--replace executor=...` to swap it. Interactive sessions include `/fork` and `/handoff`. The TUI renders active-context history on resume. During generation in `--plain` interactive mode, one `Ctrl-C` cancels the current turn and returns to the prompt. [CLI composition](apps/cli/src/composition.ts) · [CLI interaction](apps/cli/src/cli.ts)
 
@@ -83,9 +83,9 @@ python3 bridges/python/session_log.py session.jsonl --usage
 python3 bridges/python/session_log.py session.jsonl --trajectories
 ```
 
-The Python reader handles v1, v2 (`source-report-v1`), v3, and v4 logs without a write lock. `read_session_log` reads a file, and `parse_session_log` parses text. The reader resolves v4 requests from blobs and projects active context. `--trajectories` (`export_trajectories` in Python) exports one ChatML-style trajectory per run from the first lead request's system message and committed messages for offline analysis or SFT preprocessing; it omits per-request tail observations, tool declarations, and rollout token IDs, so constructing exact verl token-in/token-out `AgentLoopOutput` records requires original rollout token IDs rather than re-tokenizing exported JSON. In Python, `include_aux=True` includes auxiliary calls and their metering. `--usage` matches the TypeScript field names, and each trajectory provides aggregate token counts under `usage.totals`. The cache hit ratio uses cache-read tokens divided by the sum of uncached, cache-read, and cache-write input tokens. [Python reader](bridges/python/session_log.py)
+The Python reader handles v1, v2 (`source-report-v1`), v3, and v4 logs without a write lock. `read_session_log` reads a file, and `parse_session_log` parses text. The reader resolves v4 requests from blobs and projects active context. `--trajectories` (`export_trajectories` in Python) exports one ChatML-style trajectory per run from the first lead request's system message and committed messages for offline analysis or SFT preprocessing; it omits per-request tail observations, tool declarations, and rollout token IDs, so constructing exact verl token-in/token-out `AgentLoopOutput` records requires original rollout token IDs rather than re-tokenizing exported JSON. In Python, `include_aux=True` includes auxiliary calls and their metering. `--usage` matches the TypeScript field names, and each trajectory provides aggregate token counts under `usage.totals`. The cache hit ratio uses cache-read tokens divided by the sum of uncached, cache-read, and cache-write input tokens. Only responses with a known cache breakdown contribute to this ratio. Responses without a breakdown still contribute their known token counts. An explicit zero hit count with a known, nonzero denominator yields 0%. [Python reader](bridges/python/session_log.py)
 
-Add the MCP stdio template to an app composition that supplies `ToolsToken`. To try it in the CLI, save this as `python-mcp.mjs` at the repository root and append `--extension ./python-mcp.mjs` to a CLI command above. The read-only tools accept a numeric list (`stats_summary`) and an arithmetic expression (`eval_expression`). [MCP stdio template](bridges/python/examples/mcp_server_template.py)
+Add the MCP stdio template to an app composition that supplies `ToolsToken`. To try it in the CLI, save this as `python-mcp.mjs` at the repository root and append `--extension ./python-mcp.mjs` to a CLI command above. The read-only tools accept a numeric list (`stats_summary`) and an arithmetic expression (`eval_expression`). For the example below, use `mcp__python__stats_summary,mcp__python__eval_expression` with `--tools`. With `discovery: "deferred"`, use `mcp_list_tools,mcp_call` instead. [MCP stdio template](bridges/python/examples/mcp_server_template.py)
 
 ```ts
 import { mcpClientPlugin } from "@smelter/pack-ecosystem";
@@ -122,13 +122,11 @@ The default endpoint uses a deterministic rule without a model call. `create_ser
 
 ## What the experiments showed
 
-| Experiment | Observation | Delivery boundary |
-| --- | --- | --- |
-| [Prefix cache and delivery](benchmarks/01-prefix-cache-delivery/) | Hit rate rose from 29.63% to 97.64% in one comparison with 80 requests per arm. | Both arms scored `Q=0`. Better cache reuse improves attempt economics. The delivery gate still required working tools and independent verification. |
-| [Jev cost and delivery](benchmarks/02-jev-cost-vs-delivery/) | Using Jev for structured judgments reduced end-to-end cost by about 16% to 53% across specific paired comparisons with different baselines and sample sizes. | One wider comparison delivered 5/6 with Jev and 6/6 with Luna. The missed task lacked in-run source evidence. |
-| [Bounded evolution](benchmarks/03-bounded-evolution-anti-hype/) | In N3, the next generation consumed all 2,483 bytes of the prior strategy. | A regex rejected valid wording and affected subsequent feedback. Use independent dual evaluation and programmatic delivery checks to verify inheritance and quality separately. |
+On two upstream issues in Sphinx and Robot Framework, each run used DeepSeek V4.1 Flash with a 40-request budget. Seven of eight patches passed an independent check of the reported behavior. Five also supplied a regression test that failed on the original code and passed with the patch. All four Smelter runs (default CLI and automatic verifier on each issue) met both criteria. [Downstream results and patches](benchmarks/16-downstream-native-defaults/README.md)
 
-Each directory documents what the sample can reproduce and which numbers came from the historical comparison.
+On the two-module repair, Smelter, DSH, and Pi used 26, 25, and 35 requests respectively with their native settings. Each final patch passed all 41 independent checks. [DSH and Pi runs](benchmarks/11-native-defaults/README.md) · [Smelter run and configuration comparisons](benchmarks/12-configuration-attribution/README.md)
+
+All six capability packs ran in Docker. Five passed their scenario checks. Evolution completed candidate selection and held-out evaluation, where its candidate delivered two of three files correctly and the baseline delivered all three. [Capability pack results](benchmarks/14-live-capability-packs/README.md) · [Experiment index](benchmarks/README.md)
 
 ## Architecture & Audit Docs
 
