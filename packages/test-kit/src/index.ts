@@ -82,6 +82,7 @@ export function assistantReply(options: {
   };
   const metering: ResponseMetering = options.metering ?? {
     tokens: "reported",
+    cache: "reported",
     cost: "explicit-zero",
     totalCost: 0,
     source: "fake-model",

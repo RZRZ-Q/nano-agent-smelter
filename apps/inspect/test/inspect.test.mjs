@@ -279,7 +279,7 @@ function v4Records(project) {
       { type: "toolCall", id: "read-call", name: "read", arguments: { path: "notes.txt" } },
       { type: "toolCall", id: checkpoint.callId, name: checkpoint.toolName, arguments: args },
     ],
-    metering: { tokens: "reported", cost: "api-reported", totalCost: 0.0015 },
+    metering: { tokens: "reported", cache: "reported", cost: "api-reported", totalCost: 0.0015 },
   });
   const read = {
     role: "toolResult", toolCallId: "read-call", toolName: "read", timestamp: 8, isError: false,
@@ -346,6 +346,22 @@ function v4Records(project) {
   ];
 }
 
+test("缓存明细缺失的已计量回复在趋势图留空，也不稀释已知命中率", async t => {
+  const project = await tempProject(t);
+  for (const cache of [undefined, "unknown", "reported"]) {
+    const records = v4Records(project);
+    const response = records.find(record => record.type === "message" && record.id === "use").message;
+    if (cache === undefined) delete response.metering.cache;
+    else response.metering.cache = cache;
+    const report = analyzeSessionLogText(encode(records));
+    const known = cache === "reported";
+    assert.equal(report.cacheCurve.points.at(-1).cacheHitRatio, known ? 0 : null);
+    assert.equal(report.cacheCurve.unreportedCache, known ? 0 : 1);
+    assert.equal(report.cacheCurve.overallCacheHitRatio, 30 / (known ? 180 : 80));
+    assert.equal(report.usage.roles.lead.tokens.input, 100);
+  }
+});
+
 test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演化和预算", async t => {
   const project = await tempProject(t);
   const records = v4Records(project);
@@ -381,7 +397,7 @@ test("v4 解引用去重 blob，保留压缩上下文、治理、子代理、演
       { runId: "lead", callId: "tool-turn", requestIndex: 4, role: "lead", timestamp: 7, input: 100, cacheRead: 0, cacheWrite: 0, cacheHitRatio: 0 },
     ],
     totalInput: 120, totalCacheRead: 30, totalCacheWrite: 30,
-    overallCacheHitRatio: 30 / 180, skippedUnknownUsage: 1,
+    overallCacheHitRatio: 30 / 180, skippedUnknownUsage: 1, unreportedCache: 0,
   });
 
   const { snapshot, activeContext, compactions } = report.contextView;

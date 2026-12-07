@@ -43,6 +43,8 @@ export interface TokenUsage {
 
 export interface ResponseMetering {
   tokens: "reported" | "unknown";
+  /** 上游是否提供了计算缓存命中率所需的计数。旧日志没有此字段。 */
+  cache?: "reported" | "unknown";
   cost: "api-reported" | "catalog-estimate" | "explicit-zero" | "unknown";
   totalCost?: number;
   source?: string;
@@ -224,6 +226,7 @@ export interface ToolHookInput {
   name: string;
   callId: string;
   args: unknown;
+  effects?: ToolEffects;
   cwd: string;
   signal: AbortSignal;
   scope: RunScope;
@@ -258,7 +261,22 @@ export interface TailContextInput {
   note(data: Record<string, unknown>): void;
 }
 
+export interface SettleInput {
+  cwd: string;
+  scope: RunScope;
+  result: RunResult;
+  canContinue: boolean;
+}
+
+export interface SettleDecision {
+  notice: string;
+  failure?: string;
+  retry?: boolean;
+}
+
 export interface HookRegistry {
+  beforeSettle(owner: string, fn: (input: SettleInput) => Awaitable<SettleDecision | void>): Dispose;
+  settle(input: SettleInput): Promise<(SettleDecision & { owner: string })[]>;
   staticPrefix(owner: string, fn: () => Awaitable<string | undefined>): Dispose;
   tailContext(
     owner: string,
@@ -343,6 +361,8 @@ export interface BudgetLedgerState {
 
 export interface BudgetLedger {
   readonly policy?: BudgetPolicy;
+  /** 指定根任务剩余的请求次数，已扣除在途预留。 */
+  remainingRequests?(rootTaskId: string): number;
   reserve(input: {
     key: BudgetCallKey;
     inputTokens: number;
@@ -435,6 +455,7 @@ export interface BlobRecord {
 export interface RunStartRecord {
   type: "run-start";
   runId: string;
+  inputId?: string;
   kind: "task" | "manual-compact" | "subagent" | "scheduled" | "plugin";
   rootTaskId: string;
   parentRunId?: string;
@@ -444,6 +465,7 @@ export interface RunStartRecord {
 export interface SupplementRecord {
   type: "supplement";
   id: string;
+  inputId?: string;
   runId: string;
   text: string;
   timestamp: number;
@@ -506,6 +528,7 @@ export interface CheckpointRecord {
   checkpoint: ApprovalCheckpoint;
   decidedAt?: number;
   decidedBy?: string;
+  inputId?: string;
   reason?: string;
 }
 
@@ -589,7 +612,7 @@ export interface Session {
   records(): SessionRecord[];
   resolveRequestMessages(request: RequestRecord): Message[];
   startRun(input: Omit<RunStartRecord, "type" | "timestamp">): Promise<RunStartRecord>;
-  appendSupplement(runId: string, text: string): Promise<SupplementRecord>;
+  appendSupplement(runId: string, text: string, inputId?: string): Promise<SupplementRecord>;
   pendingSupplements(): SupplementRecord[];
   appendMessage(runId: string, message: ConversationMessage, supplementId?: string): Promise<MessageRecord>;
   appendRequest(input: Omit<RequestRecord, "type" | "timestamp" | "messageHashes"> & { messages: Message[] }): Promise<RequestRecord>;
@@ -671,6 +694,8 @@ export interface ContextService {
     reason?: CompactionRecord["reason"];
     instructions?: string;
     rejectedSupplementIds?: readonly string[];
+    /** 组装请求尾部时读取，压缩与其他嵌套调用可能已经消耗额度。 */
+    remainingRequests?(): number | undefined;
     requestCompact(
       messages: Message[],
       maxOutputTokens: number,
@@ -721,6 +746,8 @@ export interface Observer {
 
 export interface LoopRunOptions {
   signal?: AbortSignal;
+  /** 外部输入的稳定标识，与首次接收该输入的记录一起持久化。 */
+  inputId?: string;
   parentRunId?: string;
   rootTaskId?: string;
   ledger?: BudgetLedger;
@@ -735,13 +762,13 @@ export interface LoopRunOptions {
 
 export interface LoopService {
   run(input: string, observe: Observer, options?: LoopRunOptions): Promise<RunResult>;
-  supplement(input: string): Promise<SupplementRecord>;
+  supplement(input: string, inputId?: string): Promise<SupplementRecord>;
   compact(instructions: string, observe: Observer, options?: Pick<LoopRunOptions, "signal" | "ledger">): Promise<RunResult>;
   resumeCheckpoint(
     checkpointId: string,
     decision: "approved" | "rejected",
     observe: Observer,
-    meta?: { reason?: string; decidedBy?: string; signal?: AbortSignal; ledger?: BudgetLedger },
+    meta?: { reason?: string; decidedBy?: string; inputId?: string; signal?: AbortSignal; ledger?: BudgetLedger },
   ): Promise<RunResult>;
   inspect(): {
     configuration: ConfigurationRecord;

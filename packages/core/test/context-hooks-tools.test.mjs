@@ -103,6 +103,7 @@ test("自动与手动压缩净缩减，保留当前目标与完整工具批次�
     const raw = session.snapshot();
     assert.deepEqual(historyCutPoints(raw), [0, 1, 3, 5]);
     if (force) {
+      scope.ledger = { policy: { maxOutputTokens: 80 } };
       await session.endRun({ runId: scope.runId, status: "completed", modelRequests: 0 });
       scope.runId = "compact";
       await session.startRun({ runId: scope.runId, rootTaskId: scope.rootTaskId, kind: "manual-compact" });
@@ -119,6 +120,8 @@ test("自动与手动压缩净缩减，保留当前目标与完整工具批次�
     assert.deepEqual(session.snapshot(), raw);
     assert.equal(fake.calls.length, 1);
     const compactInput = JSON.parse(fake.calls[0].messages[1].content);
+    assert.ok(compactInput.targetTokens > 0 && compactInput.targetTokens < fake.calls[0].options.maxOutputTokens);
+    if (force) assert.equal(fake.calls[0].options.maxOutputTokens, 80);
     assert.equal(compactInput.currentGoal, raw[0].content);
     assert.deepEqual(compactInput.messages.map(message => message.index), [1, 2]);
 
@@ -215,6 +218,49 @@ test("不净缩减的摘要响应不会改变已提交历史或投影", async t 
   assert.equal(fake.calls.length, 1);
   assert.deepEqual(session.activeContext(), original);
   assert.equal(session.latestCompaction(), undefined);
+});
+
+test("剩余空间放不下摘要回读提示时直接保留历史，不发出摘要请求", async t => {
+  const { scope, configuration, context, session, fake, requestCompact } = await setup(t);
+  const { inputBudget, estimatedTokens } = context.inspect(configuration);
+  await session.appendMessage(scope.runId, user("早期目标"));
+  await session.appendMessage(scope.runId, assistantReply({ text: "旧记录".repeat(100) }));
+  // 当前目标与静态前缀放得下，但只剩约 7 token，连摘要索引都放不下。
+  await session.appendMessage(scope.runId, user("X".repeat(4 * (inputBudget - estimatedTokens - 12))));
+  const original = session.snapshot();
+  await assert.rejects(context.prepare({ scope, configuration, requestCompact }), /context_limit:.*摘要索引/);
+  assert.equal(fake.calls.length, 0);
+  assert.deepEqual(session.activeContext(), original);
+});
+
+test("摘要被截断时以更短指令重试一次，只提交完整回复", async t => {
+  for (const stopReason of ["stop", "length"]) await t.test(stopReason, async st => {
+    const { scope, configuration, context, session, fake, requestCompact } = await setup(st, [
+      assistantReply({ text: "截断的首稿", stopReason: "length" }),
+      assistantReply({ text: "已核对旧记录", stopReason }),
+    ]);
+    await session.appendMessage(scope.runId, user("早期目标"));
+    await session.appendMessage(scope.runId, assistantReply({ text: "较长的旧记录".repeat(100) }));
+    await session.appendMessage(scope.runId, user("当前目标"));
+    const original = session.snapshot();
+    const preparing = context.prepare({ scope, configuration, force: true, reason: "auto", requestCompact });
+    if (stopReason === "stop") {
+      await preparing;
+      assert.equal(session.latestCompaction()?.callId, "compact-2");
+      assert.equal(session.latestCompaction()?.summary, "已核对旧记录");
+    } else {
+      await assert.rejects(preparing, /compaction_failed: length/);
+      assert.equal(session.latestCompaction(), undefined);
+    }
+    assert.deepEqual(session.snapshot(), original);
+    assert.deepEqual(session.records().filter(r => r.type === "aux-response").map(r => r.callId), ["compact-1", "compact-2"]);
+    const [first, retry] = fake.calls;
+    assert.deepEqual(first.messages.map(m => m.role), ["system", "user"]);
+    assert.deepEqual(retry.messages.map(m => m.role), ["system", "user"]);
+    assert.deepEqual(first.messages.slice(0, -1), retry.messages.slice(0, -1));
+    assert.notEqual(JSON.parse(first.messages[1].content).summaryInstruction, JSON.parse(retry.messages[1].content).summaryInstruction);
+    fake.assertExhausted();
+  });
 });
 
 test("尾部观察撑满上下文预算时自动压缩可压缩历史，不直接 context_limit", async t => {
@@ -336,4 +382,21 @@ test("工具拒绝钩子原样传播取消原因，命令按照所有者注册�
   await commands.get("review").run({ write: text => assert.equal(text, "运行命令") });
   dispose();
   assert.equal(commands.get("review"), undefined);
+});
+
+test("beforeSettle 校验返回值形状，request-budget 尾部提示保持中立且允许 Hook 覆盖", async t => {
+  const { scope, configuration, context, app } = await setup(t);
+  const hooks = app.get(HooksToken);
+  hooks.beforeSettle("bad", () => ({ retry: true }));
+  await assert.rejects(
+    hooks.settle({ cwd: app.get(SessionToken).header.cwd, scope, result: { runId: scope.runId, status: "completed", modelRequests: 1 }, canContinue: true }),
+    /beforeSettle Hook 返回了无效的决策/,
+  );
+
+  const defaultPrepared = await context.prepare({ scope, configuration, requestCompact: async () => assert.fail("不应压缩"), remainingRequests: () => 5 });
+  assert.deepEqual(defaultPrepared.tailObservations.map(o => [o.source, o.text]), [["request-budget", "模型请求最多还剩 5 次（含本次）。"]]);
+
+  hooks.tailContext("custom-budget", () => ({ id: "custom-rb", owner: "custom-budget", source: "request-budget", createdAt: 1, text: "Remaining: 5" }));
+  const overridden = await context.prepare({ scope, configuration, requestCompact: async () => assert.fail("不应压缩"), remainingRequests: () => 5 });
+  assert.deepEqual(overridden.tailObservations.map(o => [o.source, o.text]), [["request-budget", "Remaining: 5"]]);
 });

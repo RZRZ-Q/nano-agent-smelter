@@ -261,6 +261,7 @@ test("OpenAI SSE 分开标记未知 token、未知费用和 vLLM 显式零费用
   assert.equal(ledger.state().frozen, true);
   assert.deepEqual(reported.usage, { input: 2, output: 2, cacheRead: 1, cacheWrite: 0, totalTokens: 5 });
   assert.equal(reported.metering.tokens, "reported");
+  assert.equal(reported.metering.cache, "reported");
   assert.equal(reported.metering.cost, "unknown");
   assert.equal(local.metering.tokens, "unknown");
   assert.equal(local.metering.cost, "explicit-zero");
@@ -269,6 +270,29 @@ test("OpenAI SSE 分开标记未知 token、未知费用和 vLLM 显式零费用
   assert.equal(request.headers.authorization, undefined);
   assert.equal(request.headers["x-api-key"], undefined);
   assert.equal(request.body.max_tokens, limits.maxOutputTokens);
+});
+
+test("兼容端点区分缺失缓存明细与显式零命中，保留总用量", async () => {
+  const openai = (details) => openAIEvent({ content: "收到" }, "stop", {
+    prompt_tokens: 20, completion_tokens: 2, ...details,
+  }) + openAIEnd;
+  const anthropic = (counts) => anthropicEvent("message_start", {
+    message: { usage: { input_tokens: 20, ...counts } },
+  }) + anthropicEnd;
+  for (const [factory, stream, expected] of [
+    [createOpenAICompatModel, openai({}), "unknown"],
+    [createOpenAICompatModel, openai({ prompt_tokens_details: { cached_tokens: 0 } }), "reported"],
+    [createAnthropicCompatModel, anthropic({}), "unknown"],
+    [createAnthropicCompatModel, anthropic({ cache_read_input_tokens: 4 }), "unknown"],
+    [createAnthropicCompatModel, anthropic({ cache_read_input_tokens: 0, cache_creation_input_tokens: 0 }), "reported"],
+  ]) {
+    const model = factory({ baseUrl: "https://fixture.invalid", apiModel: "local", authMode: "none",
+      limits, fetch: async () => new Response(stream) });
+    const reply = await model.generate(messages, observerOptions);
+    assert.equal(reply.metering.tokens, "reported");
+    assert.equal(reply.usage.input, 20);
+    assert.equal(reply.metering.cache, expected);
+  }
 });
 
 test("OpenAI 仅为启用思考的推理模型发送 reasoning_effort", { timeout }, async () => {

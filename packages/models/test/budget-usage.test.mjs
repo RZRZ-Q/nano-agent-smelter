@@ -136,6 +136,7 @@ test("同一会话的不同根任务各有独立的费额、请求额度和冻�
   assert.equal(ledger.state().overrun, false);
 
   const restored = createBudgetLedger({ policy: limits, initialRecords: records });
+  assert.deepEqual(["a", "b", "new"].map(root => restored.remainingRequests(root)), [0, 1, 2]);
   for (const rootTaskId of [undefined, "a", "b"]) {
     assert.deepEqual(restored.state(rootTaskId), ledger.state(rootTaskId));
   }
@@ -290,7 +291,20 @@ test("/usage 面对多根任务时单列会话累计并分别展示各根任务�
   partialLedger.markUnsettled({ ...key("pending-a"), rootTaskId: "A" }, "transport");
   await partialLedger.reserve({ key: { ...key("done-b"), rootTaskId: "B" }, inputTokens: 200, outputTokens: 50, usd: 0.1 });
   await partialLedger.settle({ key: { ...key("done-b"), rootTaskId: "B" }, usage, usd: 0.1 });
+  assert.equal(partialLedger.remainingRequests("A"), 0);
+  assert.equal(partialLedger.remainingRequests("B"), 1);
   const partialFormatted = formatUsage(summarizeUsage(partialRecords));
   assert.match(partialFormatted, /根任务 A 预算已冻结（仍有终态调用待确认），其余根任务仍可按各自额度继续/);
   assert.doesNotMatch(partialFormatted, /\n预算已冻结，仍有终态调用待确认/);
+
+  // 旧日志缺失 metering.cache 时，正数 cacheWrite 同样作为缓存计量证据，避免首轮写入被误排。
+  const legacyWriteSummary = summarizeUsage([
+    { type: "run-start", runId: "legacy", rootTaskId: "legacy", kind: "task", timestamp: 1 },
+    { type: "message", id: "m1", runId: "legacy", timestamp: 2, message: {
+      role: "assistant", content: [{ type: "text", text: "ok" }], stopReason: "stop", timestamp: 2,
+      usage: { input: 10, output: 5, cacheRead: 0, cacheWrite: 50 },
+      metering: { tokens: "reported", cost: "unknown" },
+    } },
+  ]);
+  assert.deepEqual(legacyWriteSummary.roles.lead.cacheUsage, { input: 10, cacheRead: 0, cacheWrite: 50, unreported: 0 });
 });

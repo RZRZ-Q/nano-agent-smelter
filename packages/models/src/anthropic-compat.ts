@@ -203,11 +203,14 @@ export function createAnthropicCompatModel(config: CompatModelOptions) {
         if (tool.json) block.arguments = parseJsonObject(tool.json, "工具参数");
         return [block];
       });
-      const { input, output, cacheRead = 0, cacheWrite = 0 } = collector.snapshot();
+      const evidence = collector.snapshot();
+      const { input, output, cacheRead = 0, cacheWrite = 0 } = evidence;
       const usage = input !== undefined && output !== undefined ? {
         input, output, cacheRead, cacheWrite, totalTokens: input + output + cacheRead + cacheWrite,
       } : undefined;
-      return { content, stopReason: stopReason ?? "stop", responseModel, usage };
+      // Messages 的 input_tokens 不含缓存写入，计算分母也需要写入计数。
+      return { content, stopReason: stopReason ?? "stop", responseModel, usage,
+        cacheReported: evidence.cacheRead !== undefined && evidence.cacheWrite !== undefined };
     },
   });
 }

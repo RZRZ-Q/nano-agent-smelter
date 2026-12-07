@@ -40,6 +40,7 @@ interface CompatReply {
   stopReason: "stop" | "length" | "toolUse";
   responseModel?: string;
   usage?: TokenUsage;
+  cacheReported: boolean;
   apiUsd?: number;
   upstream?: string;
 }
@@ -320,8 +321,9 @@ export function createCompatModel(config: CompatModelOptions, wire: {
           },
         );
         signal.throwIfAborted();
-        const { apiUsd, upstream, ...message } = reply;
+        const { apiUsd, upstream, cacheReported, ...message } = reply;
         const metering = buildResponseMetering({ usage: reply.usage, apiUsd, rates, rateSource, upstream });
+        metering.cache = reply.usage && cacheReported ? "reported" : "unknown";
         if (ledger && reservation && reply.usage && metering.totalCost !== undefined) {
           const catalogUsd = computeBudgetCost(rates, reply.usage);
           await ledger.settle({

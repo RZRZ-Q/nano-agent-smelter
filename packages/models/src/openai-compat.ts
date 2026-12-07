@@ -204,11 +204,13 @@ export function createOpenAICompatModel(config: CompatModelOptions) {
           });
         }
       }
-      const { input, output, cacheRead = 0, cacheWrite = 0, totalTokens, apiUsd, upstream } = collector.snapshot();
+      const evidence = collector.snapshot();
+      const { input, output, cacheRead = 0, cacheWrite = 0, totalTokens, apiUsd, upstream } = evidence;
       const usage = input !== undefined && output !== undefined && cacheRead + cacheWrite <= input ? {
         input: input - cacheRead - cacheWrite, output, cacheRead, cacheWrite, totalTokens: totalTokens ?? input + output,
       } : undefined;
-      return { content, stopReason: stopReason ?? (calls.size ? "toolUse" : "stop"), responseModel, usage, apiUsd, upstream };
+      return { content, stopReason: stopReason ?? (calls.size ? "toolUse" : "stop"), responseModel, usage,
+        cacheReported: evidence.cacheRead !== undefined, apiUsd, upstream };
     },
   });
 }

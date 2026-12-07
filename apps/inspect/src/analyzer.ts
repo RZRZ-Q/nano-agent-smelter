@@ -94,6 +94,7 @@ export interface InspectReport {
     totalCacheRead: number;
     totalCacheWrite: number;
     skippedUnknownUsage: number;
+    unreportedCache: number;
     overallCacheHitRatio: number | null;
   };
   contextView: { snapshot: ContextSnapshot; activeContext: ContextSnapshot; compactions: CompactionView[] };
@@ -274,11 +275,11 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   function addCachePoint(record: Extract<SessionRecord, { type: "message" | "aux-response" }>,
     role: ModelRole, timestamp: number, request?: RequestRecord): void {
     // 主响应单独汇总时归到 lead，辅助响应自带角色。
-    const { unknownUsage, tokens: { input, cacheRead, cacheWrite } } =
+    const { unknownUsage, cacheUsage, tokens: { input, cacheRead, cacheWrite } } =
       summarizeUsage([record]).roles[record.type === "message" ? "lead" : record.role];
     if (unknownUsage > 0) return;
     points.push({ runId: record.runId, callId: request?.callId, requestIndex: request?.index, role, timestamp,
-      input, cacheRead, cacheWrite, cacheHitRatio: hitRatio(input, cacheRead, cacheWrite) });
+      input, cacheRead, cacheWrite, cacheHitRatio: cacheUsage.unreported ? null : hitRatio(input, cacheRead, cacheWrite) });
   }
 
   for (const [recordIndex, record] of records.entries()) {
@@ -415,10 +416,12 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   let totalCacheRead = 0;
   let totalCacheWrite = 0;
   let skippedUnknownUsage = 0;
-  for (const { tokens, unknownUsage, unansweredRequests } of Object.values(usage.roles)) {
-    totalInput += tokens.input;
-    totalCacheRead += tokens.cacheRead;
-    totalCacheWrite += tokens.cacheWrite;
+  let unreportedCache = 0;
+  for (const { cacheUsage, unknownUsage, unansweredRequests } of Object.values(usage.roles)) {
+    totalInput += cacheUsage.input;
+    totalCacheRead += cacheUsage.cacheRead;
+    totalCacheWrite += cacheUsage.cacheWrite;
+    unreportedCache += cacheUsage.unreported;
     skippedUnknownUsage += unknownUsage - unansweredRequests;
   }
   const lifecycle: InspectReport["lifecycle"] = {
@@ -439,7 +442,7 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
       branch: stringValue(recordObject.branch), recordCount: records.length,
       totalTurns: runs.reduce((count, run) => count + run.turns, 0), runs,
     },
-    prefixDiffs, cacheCurve: { points, totalInput, totalCacheRead, totalCacheWrite, skippedUnknownUsage,
+    prefixDiffs, cacheCurve: { points, totalInput, totalCacheRead, totalCacheWrite, skippedUnknownUsage, unreportedCache,
       overallCacheHitRatio: hitRatio(totalInput, totalCacheRead, totalCacheWrite) },
     contextView: { snapshot: snapshot(messages), activeContext: snapshot(projectContext(messages, previousCompaction)), compactions },
     governance, subagents: [...subagents.values(), ...runNodes], evolution, usage, lifecycle,

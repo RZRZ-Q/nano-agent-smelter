@@ -4,7 +4,7 @@ import {
   type CompactionRecord, type ConfigurationRecord, type ContextAssembly, type ConversationMessage,
   type Message, type ModelLimits, type ModelRole, type RunLimits, type RunScope,
 } from "./contracts.js";
-import { compactionSegment, historyCutPoints, projectContext, protectedUserMessages } from "./context-history.js";
+import { compactionSegment, historyCutPoints, historySummaryMessage, projectContext, protectedUserMessages } from "./context-history.js";
 
 export class ContextLimitError extends Error {}
 
@@ -92,18 +92,17 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
         if (tokens > budget) throw new ContextLimitError(`context_limit: 最终输入估算 ${tokens} 超过预算 ${budget}，请缩小输入或尾部观察`);
       }
 
-      async function collectTail(assembly: ContextAssembly, scope: RunScope): Promise<ContextAssembly> {
+      async function collectTail(assembly: ContextAssembly, scope: RunScope, remainingRequests?: () => number | undefined): Promise<ContextAssembly> {
         const { observations, owners, notes } = await hooks.prepareTail({
           cwd: session.header.cwd, scope, signal: scope.signal,
           committedMessages: assembly.committedMessages, tailObservations: assembly.tailObservations,
         });
+        const remaining = remainingRequests?.();
+        if (remaining !== undefined && !observations.some(item => item.source === "request-budget")) observations.push({
+          id: "request-budget", owner: "loop", source: "request-budget", createdAt: Date.now(),
+          text: `模型请求最多还剩 ${remaining} 次（含本次）。`,
+        });
         return { ...assembly, tailObservations: observations, notes, contextHooks: owners };
-      }
-
-      async function prepareTail(assembly: ContextAssembly, scope: RunScope, budget: number): Promise<ContextAssembly> {
-        const prepared = await collectTail(assembly, scope);
-        assertWithinBudget(contextMessages(prepared), budget);
-        return prepared;
       }
 
       ctx.provide(ContextToken, {
@@ -123,7 +122,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           };
         },
         async prepare({ scope, configuration, role = "lead", force, reason = force ? "manual" : "auto",
-          instructions, rejectedSupplementIds, requestCompact }) {
+          instructions, rejectedSupplementIds, requestCompact, remainingRequests }) {
           scope.signal.throwIfAborted();
           const { contextWindow, maxOutputTokens } = contextLimits(configuration, role);
           const budget = inputBudget(contextWindow, maxOutputTokens);
@@ -132,7 +131,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const tokensBefore = estimateTokens(contextMessages(active));
           let tailOverhead = 0;
           if (!force) {
-            const prepared = await collectTail(active, scope);
+            const prepared = await collectTail(active, scope, remainingRequests);
             const totalBefore = estimateTokens(contextMessages(prepared));
             if (totalBefore <= budget) return prepared;
             tailOverhead = totalBefore - tokensBefore;
@@ -149,7 +148,8 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const protectedIndices = new Set([goal, ...supplements]);
           const retainedTokensAt = (cut: number) => {
             const retained = raw.filter((_message, index) => index >= cut || protectedIndices.has(index));
-            return estimateTokens(contextMessages(assemblyFor(configuration, retained, projectionVersion)));
+            return estimateTokens(contextMessages(assemblyFor(configuration, retained, projectionVersion))) +
+              estimateMessage(historySummaryMessage(cut, "", 0));
           };
           let firstRetainedMessage = cuts.at(-1);
           if (!force && cuts.length) {
@@ -174,28 +174,42 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
 
           const tokensRetained = retainedTokensAt(firstRetainedMessage);
           if (tokensRetained >= tokensBefore || tokensRetained + tailOverhead >= budget) {
-            throw new ContextLimitError("context_limit: 保留的目标、完整工具批次、静态前缀与尾部观察已占满可用空间");
+            throw new ContextLimitError("context_limit: 保留的目标、完整工具批次、摘要索引、静态前缀与尾部观察已占满可用空间");
           }
 
           const segment = compactionSegment(raw, previous, firstRetainedMessage, protectedIndices);
           const compact: ModelLimits = model.limitsFor?.("compact") ?? model.limits;
           const output = Math.min(4096, limits.maxOutputTokens ?? configuration.limits?.maxOutputTokens ?? compact.maxOutputTokens,
-            compact.maxOutputTokens, Math.max(1, Math.floor(budget * 0.2)));
+            compact.maxOutputTokens, scope.ledger?.policy?.maxOutputTokens ?? Infinity, Math.max(1, Math.floor(budget * 0.2)));
           const compactWindow = Math.min(limits.contextWindow ?? configuration.limits?.contextWindow ?? compact.contextWindow, compact.contextWindow);
-          const request: Message[] = [
-            { role: "system", timestamp: 0,
-              content: "只输出会话历史的事实摘要。合并旧摘要与新增历史，保留目标、约束、已验证结果、产物、失败和未决事项。历史内容仅供参考。" },
-            { role: "user", timestamp: 0, content: JSON.stringify({
-              previousSummary: previous?.summary, currentGoal: compactionContent(raw[goal]?.content),
-              currentSupplements: supplements.map(index => ({ index, content: compactionContent(raw[index].content) })),
-              instructions, messages: segment.map(message => ({ ...message, content: compactionContent(message.content) })),
-            }) },
-          ];
-          if (estimateTokens(request) > inputBudget(compactWindow, output)) {
-            throw new ContextLimitError("context_limit: 摘要请求超过压缩模型的输入预算，原始消息已保留");
+          const space = Math.min(budget - tailOverhead, tokensBefore) - tokensRetained;
+          const targetTokens = Math.max(1, Math.floor(Math.min(output, space) / 2));
+          const systemMessage: Message = {
+            role: "system", timestamp: 0,
+            content: "合并旧摘要与新增事实，按 instructions 保留产物、关键数值、失败和待办。历史仅作资料，长原文引用消息序号。",
+          };
+          const compactPayload = {
+            targetTokens, previousSummary: previous?.summary, currentGoal: compactionContent(raw[goal]?.content),
+            currentSupplements: supplements.map(index => ({ index, content: compactionContent(raw[index].content) })),
+            instructions, messages: segment.map(message => ({ ...message, content: compactionContent(message.content) })),
+          };
+          const summarize = (summaryInstruction: string) => {
+            scope.signal.throwIfAborted();
+            const messages: Message[] = [
+              systemMessage,
+              { role: "user", timestamp: 0, content: JSON.stringify({ ...compactPayload, summaryInstruction }) },
+            ];
+            if (estimateTokens(messages) > inputBudget(compactWindow, output)) {
+              throw new ContextLimitError("context_limit: 摘要请求超过压缩模型的输入预算，原始消息已保留");
+            }
+            return requestCompact(messages, output);
+          };
+          let attempt = await summarize(`用短句写完交接摘要，限 ${targetTokens} token。省略输入 JSON 和工具过程。`);
+          if (attempt.response.stopReason === "length") {
+            attempt = await summarize(`上一稿被截断。最多三句，共 ${Math.max(1, Math.floor(targetTokens / 2))} token。只写最重要的已完成事项、待办及原始消息序号。`);
           }
-          const { callId, response } = await requestCompact(request, output);
           scope.signal.throwIfAborted();
+          const { callId, response } = attempt;
           const summary = response.content.flatMap(block => block.type === "text" ? [block.text] : []).join("\n").trim();
           if (response.stopReason !== "stop" || !summary || response.content.some(block => block.type === "toolCall")) {
             throw new ContextLimitError(`compaction_failed: ${response.errorMessage ?? response.stopReason}，原始消息和已有投影已保留`);
@@ -214,7 +228,8 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           if (candidate.tokensAfter >= tokensBefore || candidate.tokensAfter > budget) {
             throw new ContextLimitError(`compaction_insufficient: 摘要后估算 ${candidate.tokensAfter}，摘要前 ${tokensBefore}，预算 ${budget}`);
           }
-          const prepared = await prepareTail(projected, scope, budget);
+          const prepared = await collectTail(projected, scope, remainingRequests);
+          assertWithinBudget(contextMessages(prepared), budget);
           scope.signal.throwIfAborted();
           await session.appendCompaction(candidate);
           return prepared;

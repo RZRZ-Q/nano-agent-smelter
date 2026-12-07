@@ -292,11 +292,12 @@ function inspectPage(): void {
     );
   }
 
-  function renderCache({ points, skippedUnknownUsage }: CacheCurve, selected?: Diff): void {
+  function renderCache({ points, skippedUnknownUsage, unreportedCache }: CacheCurve, selected?: Diff): void {
     const parent = get("cache-chart");
     const notes = skippedUnknownUsage > 0
       ? [el("p", `已跳过 ${number.format(skippedUnknownUsage)} 条用量未知的回复。`, "muted")]
       : [];
+    if (unreportedCache) notes.push(el("p", `${number.format(unreportedCache)} 条回复缺少缓存明细，已从命中率统计中排除。`, "muted"));
     if (!points.some(point => point.cacheHitRatio !== null)) {
       parent.replaceChildren(empty("日志中没有可绘制的缓存命中率。"), ...notes);
       return;

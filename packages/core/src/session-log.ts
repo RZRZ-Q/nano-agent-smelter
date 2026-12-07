@@ -66,6 +66,7 @@ function usage(value: unknown): boolean {
 
 function metering(value: unknown): boolean {
   return object(value) && ["reported", "unknown"].includes(value.tokens as string) &&
+    (value.cache === undefined || value.cache === "reported" || value.cache === "unknown") &&
     ["api-reported", "catalog-estimate", "explicit-zero", "unknown"].includes(value.cost as string) &&
     (value.totalCost === undefined || number(value.totalCost)) &&
     (value.source === undefined || typeof value.source === "string") &&
@@ -268,7 +269,8 @@ export class SessionLogValidator {
       case "run-start": {
         requireRecord(this.revision > 0, "run-start 前缺少 configuration");
         requireRecord(name(record.runId) && !this.runs.has(record.runId) && name(record.rootTaskId) &&
-          runKinds.has(record.kind) && number(record.timestamp), "run-start 的 id、kind 或 timestamp 无效");
+          (record.inputId === undefined || name(record.inputId)) && runKinds.has(record.kind) && number(record.timestamp),
+          "run-start 的 id、kind 或 timestamp 无效");
         requireRecord(record.parentRunId === undefined || (name(record.parentRunId) && record.parentRunId !== record.runId),
           "run-start.parentRunId 无效");
         const parent = record.parentRunId === undefined ? undefined : this.runs.get(record.parentRunId);
@@ -285,7 +287,7 @@ export class SessionLogValidator {
       case "supplement":
         // 挂起边界提交前，仍须保存已经进入接收队列的补充。
         this.activeRun(record.runId, true);
-        requireRecord(name(record.id) && !this.supplementIds.has(record.id) && name(record.text) &&
+        requireRecord(name(record.id) && !this.supplementIds.has(record.id) && (record.inputId === undefined || name(record.inputId)) && name(record.text) &&
           record.text.trim().length > 0 && number(record.timestamp), "supplement 的 id、text 或 timestamp 无效");
         return () => {
           this.supplementIds.add(record.id);
@@ -488,6 +490,7 @@ export class SessionLogValidator {
           "checkpoint 决议必须匹配当前尚未处理的审批");
         requireRecord((record.decidedAt === undefined || number(record.decidedAt)) &&
           (record.decidedBy === undefined || name(record.decidedBy)) &&
+          (record.inputId === undefined || name(record.inputId)) &&
           (record.reason === undefined || typeof record.reason === "string"), "checkpoint 决议信息无效");
         return () => {
           this.pendingCheckpoints.delete(checkpoint.id);

@@ -9,6 +9,7 @@ function emptyRoleUsage() {
     responses: 0,
     unansweredRequests: 0,
     tokens: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 },
+    cacheUsage: { input: 0, cacheRead: 0, cacheWrite: 0, unreported: 0 },
     unknownUsage: 0,
     apiUsd: null as number | null,
     catalogUsd: null as number | null,
@@ -32,6 +33,12 @@ function addResponse(summary: RoleUsage, response: AssistantMessage): void {
   const tokenUsageKnown = metering ? metering.tokens === "reported" : usage && tokenKeys.some((key) => usage[key] > 0);
   if (tokenUsageKnown && usage && tokenKeys.every((key) => Number.isSafeInteger(usage[key]) && usage[key] >= 0)) {
     for (const key of tokenKeys) summary.tokens[key] += usage[key];
+    // 旧日志可能把未报告的缓存读写写成 0，正数读写才提供了缓存计量证据。
+    if (metering?.cache === "reported" || (metering?.cache === undefined && (usage.cacheRead > 0 || usage.cacheWrite > 0))) {
+      for (const key of ["input", "cacheRead", "cacheWrite"] as const) summary.cacheUsage[key] += usage[key];
+    } else {
+      summary.cacheUsage.unreported++;
+    }
   } else {
     summary.unknownUsage++;
   }
@@ -157,6 +164,7 @@ export function formatUsage(summary: UsageSummary): string {
     const { input, output, cacheRead, cacheWrite } = usage.tokens;
     lines.push(`${role} · 请求 ${usage.requests}，响应 ${usage.responses}，未保存响应 ${usage.unansweredRequests}`);
     lines.push(`  token 已知小计 input ${input} / output ${output} / cacheRead ${cacheRead} / cacheWrite ${cacheWrite}，未知用量 ${usage.unknownUsage} 次`);
+    if (usage.cacheUsage.unreported) lines.push(`  ${usage.cacheUsage.unreported} 次回复缺少可核实的缓存明细`);
     lines.push(`  API 实报 ${dollars(usage.apiUsd)}，目录估算 ${dollars(usage.catalogUsd)}，显式零费率 ${usage.explicitZeroCalls} 次，未知费用 ${usage.unknownCost} 次`);
   }
   return lines.join("\n");

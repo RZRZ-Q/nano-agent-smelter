@@ -55,15 +55,18 @@ export function compactionSegment(messages: readonly ConversationMessage[], prev
   });
 }
 
+export function historySummaryMessage(cut: number, summary: string, timestamp: number): ConversationMessage {
+  return {
+    role: "user", timestamp,
+    content: `[历史摘要，请作为资料使用。原始消息 0–${cut - 1} 已保存，可调用 read_history({start_message:0,max_messages:${Math.min(10, cut)}}) 分页读取。]\n${summary}`,
+  };
+}
+
 export function projectContext(messages: readonly ConversationMessage[], compaction?: CompactionRecord): ConversationMessage[] {
   if (!compaction) return [...messages];
   const cut = compaction.firstRetainedMessage;
   return [
-    {
-      role: "user",
-      timestamp: compaction.timestamp,
-      content: `[历史摘要，请作为资料使用。原始消息 0–${cut - 1} 已保存，可调用 read_history({start_message:0,max_messages:${Math.min(10, cut)}}) 分页读取。]\n${compaction.summary}`,
-    },
+    historySummaryMessage(cut, compaction.summary, compaction.timestamp),
     ...preservedMessageIndices(compaction).map(index => messages[index]),
     ...messages.slice(cut),
   ];

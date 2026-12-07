@@ -496,6 +496,7 @@ def _empty_role():
     return {
         "requests": 0, "responses": 0, "unansweredRequests": 0,
         "tokens": dict.fromkeys(TOKEN_KEYS, 0), "unknownUsage": 0,
+        "cacheUsage": dict.fromkeys(("input", "cacheRead", "cacheWrite", "unreported"), 0),
         "apiUsd": None, "catalogUsd": None, "explicitZeroCalls": 0, "unknownCost": 0,
     }
 
@@ -503,12 +504,19 @@ def _empty_role():
 def _add_response(summary, response):
     summary["responses"] += 1
     usage = _known_tokens(response)
+    metering = response.get("metering") or {}
     if usage is None:
         summary["unknownUsage"] += 1
     else:
         for key in TOKEN_KEYS:
             summary["tokens"][key] = int(float(summary["tokens"][key]) + usage[key])
-    metering = response.get("metering") or {}
+        if metering.get("cache") == "reported" or (
+            "cache" not in metering and (usage["cacheRead"] > 0 or usage["cacheWrite"] > 0)
+        ):
+            for key in ("input", "cacheRead", "cacheWrite"):
+                summary["cacheUsage"][key] = int(float(summary["cacheUsage"][key]) + usage[key])
+        else:
+            summary["cacheUsage"]["unreported"] += 1
     cost = metering.get("cost")
     usd = metering.get("totalCost")
     if cost == "explicit-zero" and ("totalCost" not in metering or (_amount(usd) and usd == 0)):
@@ -782,12 +790,14 @@ def export_trajectories(session_log, include_aux=False):
         )}
         totals["total"] = sum(totals.values())
         usage["totals"] = totals
-        input_total = totals["input"] + totals["cache_read"] + totals["cache_write"]
+        cache = [value["cacheUsage"] for value in usage["roles"].values()]
+        cache_read = sum(value["cacheRead"] for value in cache)
+        input_total = sum(value["input"] + value["cacheWrite"] for value in cache) + cache_read
         trajectory = {
             "session_id": session_log["header"]["sessionId"], "run_id": run_id,
             "status": run["status"], "messages": messages,
             "tool_calls": [call for message in messages for call in message.get("tool_calls", [])],
-            "usage": usage, "kv_cache_hit_ratio": totals["cache_read"] / input_total if input_total else None,
+            "usage": usage, "kv_cache_hit_ratio": cache_read / input_total if input_total else None,
             "outcome": outcome,
         }
         if include_aux:

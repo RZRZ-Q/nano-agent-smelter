@@ -80,7 +80,7 @@ export function serialExecutorPlugin(): Plugin {
             signal.throwIfAborted();
             const call = calls[index];
             const args = structuredClone(call.arguments);
-            const input = { name: call.name, callId: call.id, args, cwd, signal, scope };
+            let input: ToolHookInput = { name: call.name, callId: call.id, args, cwd, signal, scope };
             let tool: ToolDefinition | undefined;
             let output: ToolResultOutput | undefined;
             let denial: ToolDenial | undefined;
@@ -93,6 +93,7 @@ export function serialExecutorPlugin(): Plugin {
             try {
               tool = tools.get(call.name);
               if (!tool) throw new Error(`未知工具：${call.name}`);
+              if (tool.effects !== undefined) input = { ...input, effects: { ...tool.effects } };
               validateToolArguments(tool.schema, args);
             } catch (error) {
               output = failure(error);

@@ -132,8 +132,8 @@ export function sessionPlugin(options: SessionOptions = {}): Plugin {
         records() { return [...records]; },
         resolveRequestMessages(request) { return resolveRequestMessages(request, validator.blobs); },
         startRun(input) { return commit({ ...input, type: "run-start", timestamp: Date.now() }); },
-        appendSupplement(runId, text) {
-          return commit({ type: "supplement", id: randomUUID(), runId, text, timestamp: Date.now() });
+        appendSupplement(runId, text, inputId) {
+          return commit({ type: "supplement", id: randomUUID(), runId, text, inputId, timestamp: Date.now() });
         },
         pendingSupplements() { return structuredClone([...validator.pendingSupplements.values()]); },
         appendMessage(runId, message, supplementId) {

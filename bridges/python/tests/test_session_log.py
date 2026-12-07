@@ -455,6 +455,24 @@ class BridgeTests(unittest.TestCase):
         self.assertEqual(trace["messages"][-1], {"role": "assistant", "content": "路由内部判断"})
         self.assertEqual(expanded[0]["usage"]["roles"]["router"]["requests"], 1)
 
+    def test_cache_ratio_excludes_unreported_counts_and_preserves_explicit_zero(self):
+        base = [*self.session_log_base(), start(), message(USER, "user"), request(1, "lead-1")]
+        for cache, cache_write, expected in (
+            (None, 0, None),
+            ("unknown", 0, None),
+            ("reported", 0, 0),
+            (None, 10, 0),
+        ):
+            with self.subTest(cache=cache, cache_write=cache_write):
+                metering = {"tokens": "reported", "cost": "unknown"}
+                if cache is not None:
+                    metering["cache"] = cache
+                reply = assistant("完成", usage={**ZERO_USAGE, "input": 20, "cacheWrite": cache_write}, metering=metering)
+                records = [*base, message(reply, "answer")]
+                trajectory = export_trajectories(read_session_log(self.write_session_log(records)))[0]
+                self.assertEqual(trajectory["kv_cache_hit_ratio"], expected)
+                self.assertEqual(trajectory["usage"]["totals"]["input"], 20)
+
     def test_trajectory_cli(self):
         path = self.write_session_log([*self.session_log_base(), start(), message(USER, "user")])
         expected = export_trajectories(read_session_log(path))

@@ -152,6 +152,7 @@ interface RootBudget {
 }
 
 export interface TaskBudgetLedger extends BudgetLedger {
+  remainingRequests(rootTaskId: string): number;
   releaseUnissued(key: BudgetCallKey): Promise<void>;
   state(rootTaskId?: string): BudgetLedgerState;
 }
@@ -304,6 +305,10 @@ export function createBudgetLedger(options: {
 
   return {
     policy,
+    remainingRequests(rootTaskId) {
+      const current = this.state(rootTaskId);
+      return current.frozen ? 0 : Math.max(0, policy.maxRequests - current.requests);
+    },
     reserve(input) {
       return enqueue(async () => {
         const root = getRoot(roots, input.key.rootTaskId);

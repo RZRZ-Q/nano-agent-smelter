@@ -27,6 +27,7 @@ export function hooksPlugin(): Plugin {
       const before = new Set<Entry<Registration<"beforeTool">>>();
       const after = new Set<Entry<Registration<"afterTool">>>();
       const denials = new Set<Entry<Registration<"onDenied">>>();
+      const settlers = new Set<Entry<Registration<"beforeSettle">>>();
       let sealed = false;
 
       function register<F>(entries: Set<Entry<F>>, owner: string, fn: F) {
@@ -37,6 +38,24 @@ export function hooksPlugin(): Plugin {
       }
 
       ctx.provide(HooksToken, {
+        beforeSettle(owner, fn) { return register(settlers, owner, fn); },
+        async settle(input) {
+          const decisions = [];
+          for (const { owner, fn } of settlers) {
+            const decision = await invoke(owner, "beforeSettle", input.scope.signal, async () => {
+              const result = await fn({ ...input, result: structuredClone(input.result) });
+              if (result === undefined) return undefined;
+              if (!result || typeof result !== "object" || typeof result.notice !== "string" ||
+                  (result.failure !== undefined && typeof result.failure !== "string") ||
+                  (result.retry !== undefined && typeof result.retry !== "boolean")) {
+                throw new TypeError("beforeSettle Hook 返回了无效的决策");
+              }
+              return result;
+            });
+            if (decision) decisions.push({ ...decision, owner });
+          }
+          return decisions;
+        },
         staticPrefix(owner, fn) { return register(prefixes, owner, fn); },
         tailContext(owner, fn) { return register(tails, owner, fn); },
         beforeTool(owner, fn) { return register(before, owner, fn); },
@@ -77,7 +96,10 @@ export function hooksPlugin(): Plugin {
           const remainingApprovals = [...approvals];
           for (const { owner, fn } of before) {
             const result = await invoke(owner, "beforeTool", input.signal, async () => {
-              const decision = await fn({ ...input, args: structuredClone(input.args) });
+              const decision = await fn({
+                ...input, args: structuredClone(input.args),
+                ...(input.effects ? { effects: { ...input.effects } } : {}),
+              });
               if (!decision || ![true, false, "suspend"].includes(decision.allow) ||
                   (decision.allow !== true && typeof decision.reason !== "string") ||
                   (decision.allow === "suspend" && (typeof decision.policyHash !== "string" || !decision.policyHash)) ||
@@ -118,7 +140,7 @@ export function hooksPlugin(): Plugin {
         seal() { sealed = true; },
       });
       ctx.defer(() => {
-        for (const entries of [prefixes, tails, before, after, denials]) entries.clear();
+        for (const entries of [prefixes, tails, before, after, denials, settlers]) entries.clear();
         sealed = true;
       });
     },

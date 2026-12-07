@@ -167,7 +167,24 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
           return { callId, response };
         }
 
-        const requestCompact = (messages: Message[], maxOutputTokens: number) => request(messages, maxOutputTokens, "compact");
+        const contextInput = {
+          scope, configuration,
+          requestCompact: (messages: Message[], maxOutputTokens: number) => request(messages, maxOutputTokens, "compact"),
+          remainingRequests() {
+            const root = scope.ledger?.remainingRequests?.(scope.rootTaskId);
+            const remaining = Math.min(root ?? Infinity, (limits.maxRequests ?? Infinity) - modelRequests);
+            return Number.isFinite(remaining) ? Math.max(0, remaining) : undefined;
+          },
+        };
+
+        async function settle(result: RunResult): Promise<RunResult | undefined> {
+          const canContinue = result.status === "completed" && (contextInput.remainingRequests() ?? Infinity) > 0;
+          const decisions = await hooks.settle?.({ cwd: toolCwd, scope, result, canContinue }) ?? [];
+          for (const decision of decisions) await observe.notice(decision.owner, decision.notice);
+          if (canContinue && decisions.some(decision => decision.retry)) return;
+          const failed = decisions.find(decision => decision.failure);
+          return result.status === "completed" && failed ? outcome("failed", failed.failure) : result;
+        }
 
         async function batch(calls: ToolCallBlock[], startIndex = 0, approvedCheckpoints?: readonly ApprovalCheckpoint[]) {
           const result = await executor.executeBatch(calls, {
@@ -198,6 +215,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             signal.throwIfAborted();
             await session.appendCheckpoint({
               action: decision.decision, checkpoint, decidedAt: Date.now(),
+              inputId: options.inputId,
               ...(decision.decidedBy === undefined ? {} : { decidedBy: decision.decidedBy }),
               ...(decision.reason === undefined ? {} : { reason: decision.reason }),
             });
@@ -219,7 +237,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             }
           } else {
             await session.startRun({
-              runId, rootTaskId: scope.rootTaskId, parentRunId: scope.parentRunId, kind,
+              runId, rootTaskId: scope.rootTaskId, parentRunId: scope.parentRunId, kind, inputId: options.inputId,
             });
             started = true;
             signal.throwIfAborted();
@@ -243,7 +261,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             }
             signal.throwIfAborted();
             if (manual) {
-              await context.prepare({ scope, configuration, requestCompact, force: true, instructions: input });
+              await context.prepare({ ...contextInput, force: true, instructions: input });
               signal.throwIfAborted();
               await observe.notice("context", "压缩已保存，可通过 read_history 取回原文。");
               signal.throwIfAborted();
@@ -270,7 +288,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             if (limits.maxRequests !== undefined && modelRequests >= limits.maxRequests) return outcome("limited", "request_limit");
             await incorporate();
             const assembly = recoveredAssembly && !session.pendingSupplements().length
-              ? recoveredAssembly : await context.prepare({ scope, configuration, role: mainRole, requestCompact, rejectedSupplementIds });
+              ? recoveredAssembly : await context.prepare({ ...contextInput, role: mainRole, rejectedSupplementIds });
             recoveredAssembly = undefined;
             await received();
             signal.throwIfAborted();
@@ -288,7 +306,7 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
               if (recoveredOverflow || !isContextWindowRejection(error) || session.snapshot().length <= 1) throw error;
               recoveredOverflow = true;
               rejectedSupplementIds = supplementIds;
-              recoveredAssembly = await context.prepare({ scope, configuration, role: mainRole, requestCompact,
+              recoveredAssembly = await context.prepare({ ...contextInput, role: mainRole,
                 force: true, reason: "auto", rejectedSupplementIds });
               continue;
             } finally {
@@ -311,7 +329,10 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
             if (receive) receive.open = false;
             await received();
             signal.throwIfAborted();
-            if (!session.pendingSupplements().length) return outcome("completed");
+            if (!session.pendingSupplements().length) {
+              const settled = await settle(outcome("completed"));
+              if (settled) return settled;
+            }
             if (receive) receive.open = true;
           }
         }
@@ -319,13 +340,17 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
         let result: RunResult;
         let failure: { error: unknown } | undefined;
         try {
-          result = await advance();
+          try {
+            result = await advance();
+          } catch (error) {
+            if (signal.aborted || !(error instanceof Error) || (error !== requestLimit &&
+                !(error instanceof ContextLimitError) && error.name !== "TaskBudgetLimitError")) throw error;
+            result = outcome("limited", error.message);
+          }
+          if (result.status === "limited" && started && !manual && !singleStep) await settle(result);
         } catch (error) {
           if (signal.aborted && error === signal.reason) {
             result = signal.reason === timeout ? outcome("limited", "time_limit") : outcome("cancelled", "cancelled");
-          } else if (error instanceof Error &&
-              (error === requestLimit || error instanceof ContextLimitError || error.name === "TaskBudgetLimitError")) {
-            result = outcome("limited", error.message);
           } else {
             failure = { error };
             result = outcome("failed", error instanceof Error ? error.message : String(error));
@@ -413,16 +438,16 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
         run: (input, observe, options) => start(input, observe, false, options),
         compact: (instructions, observe, options) => start(instructions, observe, true, options),
         resumeCheckpoint(checkpointId, decision, observe, meta = {}) {
-          const { reason, decidedBy, signal, ledger } = meta;
-          return start("", observe, false, { signal, ledger, resumeCheckpoint: { checkpointId, decision, reason, decidedBy } });
+          const { reason, decidedBy, inputId, signal, ledger } = meta;
+          return start("", observe, false, { signal, ledger, inputId, resumeCheckpoint: { checkpointId, decision, reason, decidedBy } });
         },
-        supplement(input) {
+        supplement(input, inputId) {
           const receive = receiver;
           if (state !== "running" || runningSignal?.aborted || !receive?.open) {
             return Promise.reject(new Error("当前任务无法接收补充"));
           }
           if (!input.trim()) return Promise.reject(new Error("补充要求不能为空"));
-          const saved = receive.writes.then(async () => await receive.ready ? session.appendSupplement(receive.runId, input) : undefined);
+          const saved = receive.writes.then(async () => await receive.ready ? session.appendSupplement(receive.runId, input, inputId) : undefined);
           receive.writes = saved.then(() => {});
           void receive.writes.catch(() => {});
           return saved.then(record => {

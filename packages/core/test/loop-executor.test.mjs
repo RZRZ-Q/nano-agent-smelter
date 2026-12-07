@@ -82,11 +82,13 @@ test("本地估算通过后，上游 HTTP 400 超窗只触发一次压缩与重�
   for (const stillOverflows of [false, true]) await t.test(stillOverflows ? "再次超窗" : "恢复成功", async t => {
     const history = "上一轮原文".repeat(100);
     const { loop, model, session } = await harness(t, {
+      limits: { maxRequests: 3 },
       turns: [
         assistantReply({ text: "上一轮回复" }),
         (messages, options) => {
           assert.equal(options.role, "lead");
           assert.equal(messages[1].content, history);
+          assert.match(messages.at(-1).content, /还剩 3 次（含本次）/);
           throw overflow;
         },
         (messages, options) => {
@@ -97,7 +99,8 @@ test("本地估算通过后，上游 HTTP 400 超窗只触发一次压缩与重�
         (messages, options) => {
           assert.equal(options.role, "lead");
           assert.match(messages[1].content, /短摘要/);
-          assert.equal(messages.at(-1).content, "本轮目标");
+          assert.equal(messages.at(-2).content, "本轮目标");
+          assert.match(messages.at(-1).content, /还剩 1 次（含本次）/);
           if (stillOverflows) throw overflow;
           return assistantReply({ text: "恢复完成" });
         },
@@ -108,6 +111,7 @@ test("本地估算通过后，上游 HTTP 400 超窗只触发一次压缩与重�
     else assert.equal((await loop.run("本轮目标", observer)).status, "completed");
     assert.deepEqual(session.records().filter(record => record.type === "compaction").map(record => record.reason), ["auto"]);
     assert.equal(session.snapshot()[0].content, history);
+    assert.ok(session.snapshot().every(message => !JSON.stringify(message.content).includes("[尾部观察]")));
     model.assertExhausted();
   });
 });
