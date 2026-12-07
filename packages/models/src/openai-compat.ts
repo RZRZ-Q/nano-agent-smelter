@@ -48,9 +48,17 @@ interface OpenAIChunk {
   }[];
 }
 
+function isTailObservationMessage(message: Message): boolean {
+  return message.role === "user" && typeof message.content === "string" && message.content.startsWith("[尾部观察]\n");
+}
+
 function wireMessages(messages: Message[], provider?: string) {
   const tools = new Map<string, ToolSchema>();
-  const formatted = messages.map(message => {
+  let lastRealUserIndex = -1;
+  for (let i = 0; i < messages.length; i++) {
+    if (messages[i].role === "user" && !isTailObservationMessage(messages[i])) lastRealUserIndex = i;
+  }
+  const formatted = messages.map((message, index) => {
     switch (message.role) {
       case "system":
         for (const tool of message.toolsAdded ?? []) tools.set(tool.name, tool);
@@ -70,11 +78,12 @@ function wireMessages(messages: Message[], provider?: string) {
         const calls = message.content.flatMap(block => block.type === "toolCall" ? [{
           id: block.id, type: "function", function: { name: block.name, arguments: JSON.stringify(block.arguments) },
         }] : []);
+        const includeReasoning = calls.length > 0 && provider === "deepseek" && Boolean(thinking) && index > lastRealUserIndex;
         return {
           role: "assistant",
           content: text || (calls.length ? null : ""),
           ...(calls.length ? { tool_calls: calls } : {}),
-          ...(calls.length && provider === "deepseek" && thinking ? { reasoning_content: thinking } : {}),
+          ...(includeReasoning ? { reasoning_content: thinking } : {}),
         };
       }
       case "toolResult":

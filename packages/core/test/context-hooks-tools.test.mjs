@@ -315,6 +315,34 @@ test("历史已超窗时自动压缩仍计入尾部观察推进切点，固定�
   });
 });
 
+test("requestBudgetNotice 支持 low 与 off 降噪策略，不改动已提交前缀", async t => {
+  const { cwd } = await tempProject(t);
+  for (const [options, remaining, expected] of [
+    [{ requestBudgetNotice: "low", requestBudgetLowThreshold: 3 }, 6, false],
+    [{ requestBudgetNotice: "low", requestBudgetLowThreshold: 3 }, 3, true],
+    [{ requestBudgetNotice: "off" }, 1, false],
+    [{ requestBudgetNotice: "always" }, 10, true],
+  ]) {
+    const fake = createFakeModel([], { limits: { contextWindow: 4_096, maxOutputTokens: 256 } });
+    const app = await boot([memoryStorePlugin(), sessionPlugin({ cwd }), fake.plugin,
+      hooksPlugin(), toolsPlugin(), contextPlugin(options)]);
+    t.after(() => app.close());
+    const session = app.get(SessionToken);
+    const configuration = await session.configure({ model: fake.service.selection, systemPrompt: "前缀",
+      sources: [], tools: [], plugins: [] });
+    await session.startRun({ runId: "run", rootTaskId: "root", kind: "task" });
+    await session.appendMessage("run", user("目标"));
+    const prepared = await app.get(ContextToken).prepare({
+      scope: { runId: "run", rootTaskId: "root", sessionId: session.header.sessionId, signal: new AbortController().signal, environment: { kind: "test", root: cwd } },
+      configuration,
+      remainingRequests: () => remaining,
+      requestCompact: async () => { throw new Error("不应压缩"); },
+    });
+    assert.equal(prepared.tailObservations.some(item => item.source === "request-budget"), expected);
+  }
+  assert.throws(() => contextPlugin({ requestBudgetLowThreshold: 0 }), /requestBudgetLowThreshold/);
+});
+
 test("工具限制同时约束调用查找和模型声明，保留效果元数据及严格参数验证", async t => {
   await tempProject(t);
   const app = await boot([toolsPlugin()]);

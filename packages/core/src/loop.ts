@@ -6,14 +6,14 @@ import {
   BudgetLedgerToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken, ModelToken, SessionToken, ToolsToken,
   type ApprovalCheckpoint, type ConfigurationRecord, type ContextAssembly, type ConversationMessage,
   type LoopRunOptions, type LoopService, type Message, type Observer, type RunLimits, type RunResult,
-  type RunScope, type RunStartRecord, type ToolCallBlock,
+  type RunScope, type RunStartRecord, type TailObservation, type ToolCallBlock,
 } from "./contracts.js";
 import { ContextLimitError, contextMessages, isContextWindowRejection } from "./context.js";
 
 export type LoopConfiguration = Pick<ConfigurationRecord, "systemPrompt" | "sources" | "plugins" | "metadata" | "budgetPolicy">;
 type ConfigurationInput = LoopConfiguration | ((cwd: string, previous?: ConfigurationRecord) => Awaitable<LoopConfiguration>);
 type MainRole = "lead" | "subagent";
-export type LoopLimits = RunLimits & { bindBudgetLedger?: boolean };
+export type LoopLimits = RunLimits & { bindBudgetLedger?: boolean; maxOutputLimitContinuations?: number };
 
 export function loopPlugin(config: ConfigurationInput, limits: LoopLimits = {}): Plugin {
   return createLoopPlugin(config, limits, false);
@@ -27,7 +27,15 @@ function toolCalls(message: ConversationMessage) {
   return message.role === "assistant" ? message.content.filter(block => block.type === "toolCall") : [];
 }
 
-function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...limits }: LoopLimits, singleStep: boolean): Plugin {
+function createLoopPlugin(
+  config: ConfigurationInput,
+  { bindBudgetLedger, maxOutputLimitContinuations: configuredContinuations, ...limits }: LoopLimits,
+  singleStep: boolean,
+): Plugin {
+  const maxOutputLimitContinuations = configuredContinuations ?? (singleStep ? 0 : 2);
+  if (!Number.isSafeInteger(maxOutputLimitContinuations) || maxOutputLimitContinuations < 0) {
+    throw new RangeError("maxOutputLimitContinuations 必须为非负整数");
+  }
   return {
     name: singleStep ? "single-step-loop" : "loop",
     requires: [SessionToken, ModelToken, ContextToken, HooksToken, ToolsToken, ExecutorToken, ExecutionEnvironmentToken,
@@ -283,12 +291,17 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
           let recoveredOverflow = false;
           let recoveredAssembly: ContextAssembly | undefined;
           let rejectedSupplementIds: string[] | undefined;
+          let outputLimitContinuations = 0;
+          let pendingTailObservations: TailObservation[] | undefined;
           while (true) {
             signal.throwIfAborted();
             if (limits.maxRequests !== undefined && modelRequests >= limits.maxRequests) return outcome("limited", "request_limit");
             await incorporate();
             const assembly = recoveredAssembly && !session.pendingSupplements().length
-              ? recoveredAssembly : await context.prepare({ ...contextInput, role: mainRole, rejectedSupplementIds });
+              ? recoveredAssembly : await context.prepare({
+                ...contextInput, role: mainRole, rejectedSupplementIds,
+                ...(pendingTailObservations?.length ? { extraTailObservations: pendingTailObservations } : {}),
+              });
             recoveredAssembly = undefined;
             await received();
             signal.throwIfAborted();
@@ -306,19 +319,47 @@ function createLoopPlugin(config: ConfigurationInput, { bindBudgetLedger, ...lim
               if (recoveredOverflow || !isContextWindowRejection(error) || session.snapshot().length <= 1) throw error;
               recoveredOverflow = true;
               rejectedSupplementIds = supplementIds;
-              recoveredAssembly = await context.prepare({ ...contextInput, role: mainRole,
-                force: true, reason: "auto", rejectedSupplementIds });
+              recoveredAssembly = await context.prepare({
+                ...contextInput, role: mainRole, force: true, reason: "auto", rejectedSupplementIds,
+                ...(pendingTailObservations?.length ? { extraTailObservations: pendingTailObservations } : {}),
+              });
               continue;
             } finally {
               for (const item of supplements) materialized.delete(item.id);
             }
             rejectedSupplementIds = undefined;
+            pendingTailObservations = undefined;
             await commit(response);
             signal.throwIfAborted();
 
             if (response.stopReason === "error") return outcome("failed", response.errorMessage ?? "model");
             if (response.stopReason === "aborted") return outcome("cancelled", "model_aborted");
-            if (response.stopReason === "length") return outcome("limited", "output_limit");
+            if (response.stopReason === "length") {
+              const truncatedCalls = toolCalls(response);
+              const remaining = contextInput.remainingRequests();
+              const canContinue = !singleStep && outputLimitContinuations < maxOutputLimitContinuations
+                && (remaining === undefined || remaining > 0);
+              if (!canContinue) return outcome("limited", "output_limit");
+              outputLimitContinuations++;
+              for (const call of truncatedCalls) {
+                signal.throwIfAborted();
+                await commit({
+                  role: "toolResult", toolCallId: call.id, toolName: call.name,
+                  content: [{ type: "text", text: "上一轮响应达到输出长度上限（output_limit），未执行可能截断的工具调用。请缩小单次改动或分步执行。" }],
+                  isError: true, timestamp: Date.now(),
+                  details: { status: "truncated", reason: "output_limit" },
+                });
+              }
+              await observe.notice("loop", `响应达到输出长度上限，自动发起第 ${outputLimitContinuations}/${maxOutputLimitContinuations} 次续跑。`);
+              pendingTailObservations = [{
+                id: `output-limit:${runId}:${outputLimitContinuations}`,
+                owner: "loop", source: "output-limit-continuation", createdAt: Date.now(),
+                text: truncatedCalls.length
+                  ? "上一轮响应触发输出长度上限（output_limit），其中的工具调用未执行。请拆小单次改动或分步输出后继续。"
+                  : "上一轮响应触发输出长度上限（output_limit）并被截断。请从截断处继续未完成部分，并拆小单次输出。",
+              }];
+              continue;
+            }
             const calls = toolCalls(response);
             if (calls.length) {
               const terminal = await batch(calls);

@@ -12,6 +12,8 @@ import {
   createOpenAICompatModel,
   modelRegistryPlugin,
   OPENAI_COMPAT_PRESETS,
+  parseModelCatalog,
+  resolveModelDefaults,
 } from "../dist/index.js";
 
 const limits = { contextWindow: 4_096, maxOutputTokens: 256 };
@@ -913,4 +915,68 @@ test("ModelGroup 分发 OpenAI 和 Anthropic 角色并在根预算账本登记�
   assert.equal(judgeSettlement.usd, 80 / 1_000_000);
   assert.equal(ledger.state().requests, 2);
   assert.equal(ledger.state().activeInFlight, 0);
+});
+
+test("模型能力目录按 provider、模型前缀和思考档位给出窗口与输出上限，并支持自定义覆盖", () => {
+  assert.deepEqual(resolveModelDefaults("deepseek", "deepseek-flash"), { contextWindow: 1_000_000, maxOutputTokens: 65_536 });
+  assert.deepEqual(resolveModelDefaults("deepseek", "deepseek-flash", "off"), { contextWindow: 1_000_000, maxOutputTokens: 8_192 });
+  assert.deepEqual(resolveModelDefaults("deepseek", "deepseek-v4-pro", "max"), { contextWindow: 1_000_000, maxOutputTokens: 131_072 });
+  assert.deepEqual(resolveModelDefaults("deepseek", "deepseek-chat"), { contextWindow: 128_000, maxOutputTokens: 8_192 });
+  assert.deepEqual(resolveModelDefaults("anthropic-compat", "claude-opus-4-6", "high"), { contextWindow: 200_000, maxOutputTokens: 32_000 });
+  assert.deepEqual(resolveModelDefaults("anthropic-compat", "claude-sonnet-4-5", "high"), { contextWindow: 200_000, maxOutputTokens: 32_768 });
+  assert.deepEqual(resolveModelDefaults("anthropic-compat", "claude-sonnet-4-5", "off"), { contextWindow: 200_000, maxOutputTokens: 8_192 });
+  assert.deepEqual(resolveModelDefaults("openai-compat", "gpt-5", "max"), { contextWindow: 256_000, maxOutputTokens: 65_536 });
+  assert.deepEqual(resolveModelDefaults("openai-compat", "gpt-4.1-mini"), { contextWindow: 1_000_000, maxOutputTokens: 16_384 });
+  assert.deepEqual(resolveModelDefaults("qwen", "qwen3-coder-plus", "high"), { contextWindow: 131_072, maxOutputTokens: 32_768 });
+  assert.deepEqual(resolveModelDefaults("volcengine", "doubao-seed-1-6"), { contextWindow: 128_000, maxOutputTokens: 16_384 });
+  assert.deepEqual(resolveModelDefaults("openrouter", "anthropic/claude-sonnet-4-5", "high"), { contextWindow: 200_000, maxOutputTokens: 32_768 });
+  assert.deepEqual(resolveModelDefaults("openrouter", "google/gemini-2.5-pro", "max"), { contextWindow: 1_000_000, maxOutputTokens: 65_536 });
+  assert.deepEqual(resolveModelDefaults("vllm", "deepseek-flash"), { contextWindow: 32_768, maxOutputTokens: 4_096 });
+
+  const catalog = parseModelCatalog(JSON.stringify({
+    "vllm:custom-coder": { contextWindow: 65_536, defaultOutputTokens: 16_384, thinkingOutputTokens: { off: 4_096 } },
+  }));
+  assert.deepEqual(resolveModelDefaults("vllm", "custom-coder", undefined, catalog), { contextWindow: 65_536, maxOutputTokens: 16_384 });
+  assert.deepEqual(resolveModelDefaults("vllm", "custom-coder", "off", catalog), { contextWindow: 65_536, maxOutputTokens: 4_096 });
+  assert.throws(() => parseModelCatalog("not-json"), /SMELTER_MODEL_CATALOG/);
+  assert.throws(() => parseModelCatalog(JSON.stringify({ bad: { contextWindow: 100, defaultOutputTokens: 100 } })), /defaultOutputTokens/);
+});
+
+test("DeepSeek 仅在当前用户轮次的工具循环中回传 reasoning_content，跨新用户轮次清理旧推理", { timeout }, async () => {
+  const captured = [];
+  const model = createOpenAICompatModel({
+    baseUrl: "https://api.deepseek.com", provider: "deepseek", apiModel: "deepseek-flash",
+    authMode: "none", limits,
+    async fetch(_url, { body }) {
+      captured.push(JSON.parse(body));
+      return new Response(openAIEvent({ content: "完成" }, "stop", openAIUsage) + openAIEnd);
+    },
+  });
+  const history = [
+    { role: "system", content: "系统提示", timestamp: 0 },
+    { role: "user", content: "第一轮任务", timestamp: 1 },
+    {
+      role: "assistant", stopReason: "toolUse", timestamp: 2,
+      content: [
+        { type: "thinking", thinking: "旧轮次推理" },
+        { type: "toolCall", id: "old-call", name: "lookup", arguments: {} },
+      ],
+    },
+    { role: "toolResult", toolCallId: "old-call", toolName: "lookup", content: [{ type: "text", text: "旧结果" }], isError: false, timestamp: 3 },
+    { role: "assistant", stopReason: "stop", content: [{ type: "text", text: "第一轮完成" }], timestamp: 4 },
+    { role: "user", content: "第二轮任务", timestamp: 5 },
+    {
+      role: "assistant", stopReason: "toolUse", timestamp: 6,
+      content: [
+        { type: "thinking", thinking: "当前轮推理" },
+        { type: "toolCall", id: "cur-call", name: "lookup", arguments: {} },
+      ],
+    },
+    { role: "toolResult", toolCallId: "cur-call", toolName: "lookup", content: [{ type: "text", text: "当前结果" }], isError: false, timestamp: 7 },
+    { role: "user", content: "[尾部观察]\n[{\"owner\":\"loop\",\"source\":\"request-budget\",\"text\":\"剩余 3 次\"}]", timestamp: 0 },
+  ];
+  await model.generate(history, { ...observerOptions, maxOutputTokens: 64 });
+  const wire = captured[0].messages;
+  assert.equal(wire[2].reasoning_content, undefined);
+  assert.equal(wire[6].reasoning_content, "当前轮推理");
 });

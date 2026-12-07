@@ -208,6 +208,7 @@ export function renderInspectHtml({ nonce }: InspectHtmlOptions = {}): string {
 // 该函数编译后以内联模块运行，运行期依赖集中在函数内部。
 function inspectPage(): void {
   type CacheCurve = InspectReport["cacheCurve"];
+  type CacheDiagnostics = InspectReport["cacheDiagnostics"];
   type Diff = InspectReport["prefixDiffs"][number];
   type Subagent = InspectReport["subagents"][number];
   type FileEntry = { id: string; name: string };
@@ -292,12 +293,20 @@ function inspectPage(): void {
     );
   }
 
-  function renderCache({ points, skippedUnknownUsage, unreportedCache }: CacheCurve, selected?: Diff): void {
+  function renderCache(
+    { points, skippedUnknownUsage, unreportedCache }: CacheCurve,
+    diagnostics: CacheDiagnostics,
+    selected?: Diff,
+  ): void {
     const parent = get("cache-chart");
     const notes = skippedUnknownUsage > 0
       ? [el("p", `已跳过 ${number.format(skippedUnknownUsage)} 条用量未知的回复。`, "muted")]
       : [];
     if (unreportedCache) notes.push(el("p", `${number.format(unreportedCache)} 条回复缺少缓存明细，已从命中率统计中排除。`, "muted"));
+    if (diagnostics.transitions.length > 0) {
+      const summary = `前缀诊断：已提交前缀断裂 ${number.format(diagnostics.committedBreakCount)} 次 · 仅尾部观察变动 ${number.format(diagnostics.tailOnlyCount)} 次 · 线缆缓存失配 ${number.format(diagnostics.wireCacheMissCount)} 次。`;
+      notes.push(el("p", summary, diagnostics.committedBreakCount + diagnostics.wireCacheMissCount > 0 ? "warning" : "muted"));
+    }
     if (!points.some(point => point.cacheHitRatio !== null)) {
       parent.replaceChildren(empty("日志中没有可绘制的缓存命中率。"), ...notes);
       return;
@@ -716,7 +725,7 @@ function inspectPage(): void {
     function compare(): void {
       const diff = report.prefixDiffs[pair.selectedIndex];
       renderDiff(diff);
-      renderCache(report.cacheCurve, diff);
+      renderCache(report.cacheCurve, report.cacheDiagnostics, diff);
     }
     pair.onchange = compare;
     compare();

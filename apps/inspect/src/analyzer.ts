@@ -25,6 +25,20 @@ export interface PrefixDiff {
   afterSnippetOffset: number | null;
 }
 
+export interface CacheTransitionDiagnostic {
+  before: InspectRequest;
+  after: InspectRequest;
+  committedSharedBytes: number;
+  committedPrefixReuseRatio: number;
+  committedDiverged: boolean;
+  committedDivergedMessageIndex: number | null;
+  tailOnlyDivergence: boolean;
+  afterCacheHitRatio: number | null;
+  afterInputTokens: number | null;
+  afterCacheReadTokens: number | null;
+  anomaly: "none" | "committed-prefix-break" | "wire-cache-miss" | "unreported";
+}
+
 interface CachePoint {
   runId: string;
   callId?: string;
@@ -88,6 +102,12 @@ export interface InspectReport {
     runs: InspectRun[];
   };
   prefixDiffs: PrefixDiff[];
+  cacheDiagnostics: {
+    transitions: CacheTransitionDiagnostic[];
+    committedBreakCount: number;
+    tailOnlyCount: number;
+    wireCacheMissCount: number;
+  };
   cacheCurve: {
     points: CachePoint[];
     totalInput: number;
@@ -140,6 +160,14 @@ function snippet(bytes: Buffer, offset: number) {
   const start = boundary(Math.max(0, offset - 24));
   const end = boundary(Math.min(bytes.length, offset + 32));
   return { text: bytes.toString("utf8", start, end), offset: bytes.toString("utf8", start, boundary(offset)).length };
+}
+
+function stripTrailingTailObservation(messages: Message[]): Message[] {
+  const last = messages.at(-1);
+  if (last?.role === "user" && typeof last.content === "string" && last.content.startsWith("[尾部观察]\n")) {
+    return messages.slice(0, -1);
+  }
+  return messages;
 }
 
 function comparePrefixes(before: ReturnType<typeof prefix>, after: ReturnType<typeof prefix>): PrefixDiff {
@@ -253,7 +281,9 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   });
   const runById = new Map(runs.map(run => [run.runId, run]));
   const prefixDiffs: PrefixDiff[] = [];
+  const committedDiffs: { full: PrefixDiff; committed: PrefixDiff }[] = [];
   const points: CachePoint[] = [];
+  const cachePointByCall = new Map<string, CachePoint>();
   const messages: ConversationMessage[] = [];
   const compactions: CompactionView[] = [];
   const governance: InspectReport["governance"] = { deniedTools: [], checkpoints: [], camelEvents: [], timeline: [] };
@@ -269,6 +299,7 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   const auxRequests = new Map<string, RequestRecord | undefined>(records.flatMap(record =>
     record?.type === "aux-response" ? [[identity(record.runId, record.callId), undefined] as const] : []));
   const previousPrefixByRole = new Map<ModelRole, ReturnType<typeof prefix>>();
+  const previousCommittedPrefixByRole = new Map<ModelRole, ReturnType<typeof prefix>>();
   let previousCompaction: CompactionRecord | undefined;
   let previousConfiguration: Record<string, unknown> | undefined;
 
@@ -278,8 +309,12 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
     const { unknownUsage, cacheUsage, tokens: { input, cacheRead, cacheWrite } } =
       summarizeUsage([record]).roles[record.type === "message" ? "lead" : record.role];
     if (unknownUsage > 0) return;
-    points.push({ runId: record.runId, callId: request?.callId, requestIndex: request?.index, role, timestamp,
-      input, cacheRead, cacheWrite, cacheHitRatio: cacheUsage.unreported ? null : hitRatio(input, cacheRead, cacheWrite) });
+    const point: CachePoint = {
+      runId: record.runId, callId: request?.callId, requestIndex: request?.index, role, timestamp,
+      input, cacheRead, cacheWrite, cacheHitRatio: cacheUsage.unreported ? null : hitRatio(input, cacheRead, cacheWrite),
+    };
+    points.push(point);
+    if (request?.callId !== undefined) cachePointByCall.set(identity(record.runId, request.callId), point);
   }
 
   for (const [recordIndex, record] of records.entries()) {
@@ -305,10 +340,18 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
         stack.push(record);
         mainRequests.set(runId, stack);
       }
-      const next = prefix(record, record.messages ?? resolveRequestMessages(record, blobs));
+      const resolvedMessages = record.messages ?? resolveRequestMessages(record, blobs);
+      const next = prefix(record, resolvedMessages);
+      const nextCommitted = prefix(record, stripTrailingTailObservation(resolvedMessages));
       const previousPrefix = previousPrefixByRole.get(record.role);
-      if (previousPrefix) prefixDiffs.push(comparePrefixes(previousPrefix, next));
+      const previousCommitted = previousCommittedPrefixByRole.get(record.role);
+      if (previousPrefix && previousCommitted) {
+        const full = comparePrefixes(previousPrefix, next);
+        prefixDiffs.push(full);
+        committedDiffs.push({ full, committed: comparePrefixes(previousCommitted, nextCommitted) });
+      }
       previousPrefixByRole.set(record.role, next);
+      previousCommittedPrefixByRole.set(record.role, nextCommitted);
     } else if (record?.type === "aux-response" && record.response) {
       const { runId, callId, role, response } = record;
       addCachePoint(record, role, response.timestamp, auxRequests.get(identity(runId, callId)));
@@ -434,6 +477,39 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
   if (usage.budget?.frozen) lifecycle.warnings.push({ code: "budget-frozen", message: usage.budget.overrun
     ? "预算已冻结，结算超出预留或总额度。" : `预算已冻结，${usage.budget.unsettledTerminal} 次终态调用仍待结算。` });
 
+  const transitions: CacheTransitionDiagnostic[] = committedDiffs.map(({ full, committed }) => {
+    const point = cachePointByCall.get(identity(full.after.runId, full.after.callId));
+    const committedDiverged = committed.firstDivergenceOffset !== null;
+    const tailOnlyDivergence = !committedDiverged && full.firstDivergenceOffset !== null;
+    const totalPointInput = point ? point.input + point.cacheRead + point.cacheWrite : 0;
+    const anomaly: CacheTransitionDiagnostic["anomaly"] = committedDiverged
+      ? "committed-prefix-break"
+      : point === undefined || point.cacheHitRatio === null
+        ? "unreported"
+        : committed.prefixReuseRatio >= 0.95 && point.cacheHitRatio < 0.5 && totalPointInput >= 1024
+          ? "wire-cache-miss"
+          : "none";
+    return {
+      before: full.before,
+      after: full.after,
+      committedSharedBytes: committed.sharedPrefixBytes,
+      committedPrefixReuseRatio: committed.prefixReuseRatio,
+      committedDiverged,
+      committedDivergedMessageIndex: committed.divergedMessageIndex,
+      tailOnlyDivergence,
+      afterCacheHitRatio: point?.cacheHitRatio ?? null,
+      afterInputTokens: point ? totalPointInput : null,
+      afterCacheReadTokens: point ? point.cacheRead : null,
+      anomaly,
+    };
+  });
+  const cacheDiagnostics = {
+    transitions,
+    committedBreakCount: transitions.filter(item => item.anomaly === "committed-prefix-break").length,
+    tailOnlyCount: transitions.filter(item => item.tailOnlyDivergence).length,
+    wireCacheMissCount: transitions.filter(item => item.anomaly === "wire-cache-miss").length,
+  };
+
   return {
     meta: {
       source, version: sessionLog.version, isLegacy: sessionLog.isLegacy, sessionId: header.sessionId, cwd: header.cwd, createdAt: header.createdAt,
@@ -442,7 +518,7 @@ function analyze(sessionLog: SessionLog, source: string): InspectReport {
       branch: stringValue(recordObject.branch), recordCount: records.length,
       totalTurns: runs.reduce((count, run) => count + run.turns, 0), runs,
     },
-    prefixDiffs, cacheCurve: { points, totalInput, totalCacheRead, totalCacheWrite, skippedUnknownUsage, unreportedCache,
+    prefixDiffs, cacheDiagnostics, cacheCurve: { points, totalInput, totalCacheRead, totalCacheWrite, skippedUnknownUsage, unreportedCache,
       overallCacheHitRatio: hitRatio(totalInput, totalCacheRead, totalCacheWrite) },
     contextView: { snapshot: snapshot(messages), activeContext: snapshot(projectContext(messages, previousCompaction)), compactions },
     governance, subagents: [...subagents.values(), ...runNodes], evolution, usage, lifecycle,

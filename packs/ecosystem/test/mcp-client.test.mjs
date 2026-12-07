@@ -600,13 +600,69 @@ test("MCP Streamable HTTP 重连后旧会话的迟到工具目录不会覆盖新
   const lateCatalog = connection.listTools();
   try {
     await oldListStarted;
-    await assert.rejects(connection.callTool("echo", { text: "请回显" }), /会话已失效/);
-    assert.equal(mock.remaining(), 4);
-    assert.equal((await connection.listTools())[0].name, "fresh");
+    // 旧会话 404 时客户端透明重建新会话并拉取新目录（仅含 fresh），因此立即拒绝已移除的 echo 工具。
+    await assert.rejects(connection.callTool("echo", { text: "请回显" }), /未公布工具 echo/);
+    assert.equal(mock.remaining(), 1);
   } finally {
     release();
     assert.equal((await lateCatalog)[0].name, "stale");
   }
   assert.deepEqual(await connection.callTool("fresh", { text: "请回显" }), result);
+  mock.assertExhausted();
+});
+
+test("MCP Streamable HTTP 会话 404 时透明重握手并重试一次，连续 404 与非 404 报错不无限重试", { timeout: 3000 }, async t => {
+  await tempProject(t);
+  const url = "https://fixture.invalid/mcp-reconnect";
+  const post = (method, session, response) => ({ url, method: "POST", handle({ headers, body }) {
+    const message = JSON.parse(body);
+    assert.equal(message.method, method);
+    assert.equal(headers.get("mcp-session-id"), session);
+    return response(message.id, message.params);
+  } });
+  const init = (id, sid) => Response.json({ jsonrpc: "2.0", id, result: { protocolVersion: "2025-11-25" } },
+    { headers: { "Mcp-Session-Id": sid } });
+  const ok202 = () => new Response(null, { status: 202 });
+  const tools = id => Response.json({ jsonrpc: "2.0", id, result: { tools: [{ name: "echo", inputSchema }] } });
+  const called = (id, text) => Response.json({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }] } });
+
+  const mock = createMockFetch([
+    post("initialize", null, id => init(id, "s1")),
+    post("notifications/initialized", "s1", ok202),
+    post("tools/list", "s1", tools),
+    // 第一次 callTool 遇到服务端重启（旧 s1 404），应单次调用内透明重建 s2 并成功。
+    post("tools/call", "s1", () => new Response(null, { status: 404 })),
+    post("initialize", null, id => init(id, "s2")),
+    post("notifications/initialized", "s2", ok202),
+    post("tools/list", "s2", tools),
+    post("tools/call", "s2", id => called(id, "重连成功")),
+    // listTools 遇到 s2 404 也应透明重建 s3 并返回目录。
+    post("tools/list", "s2", () => new Response(null, { status: 404 })),
+    post("initialize", null, id => init(id, "s3")),
+    post("notifications/initialized", "s3", ok202),
+    post("tools/list", "s3", tools),
+    // 连续两次 404 只重试一次，随后明确报会话已失效，绝不死循环。
+    post("tools/call", "s3", () => new Response(null, { status: 404 })),
+    post("initialize", null, id => init(id, "s4")),
+    post("notifications/initialized", "s4", ok202),
+    post("tools/list", "s4", () => new Response(null, { status: 404 })),
+    // HTTP 500 属于服务端错误，重建连接后收到 500 直接抛出，不触发重试。
+    post("initialize", null, id => init(id, "s5")),
+    post("notifications/initialized", "s5", ok202),
+    post("tools/list", "s5", () => new Response(null, { status: 500 })),
+    { url, method: "DELETE", handle({ headers }) {
+      assert.equal(headers.get("mcp-session-id"), "s5");
+      return new Response(null, { status: 204 });
+    } },
+  ]);
+  const connection = createMcpConnection({ name: "remote", transport: "http", url, fetch: mock.fetch });
+  t.after(() => connection.close());
+
+  assert.equal((await connection.listTools())[0].name, "echo");
+  assert.deepEqual(await connection.callTool("echo", { text: "第一次" }), { content: [{ type: "text", text: "重连成功" }] });
+  assert.equal((await connection.listTools())[0].name, "echo");
+  await assert.rejects(connection.callTool("echo", { text: "二次失效" }), /会话已失效（404）/);
+  await assert.rejects(connection.listTools(), /HTTP 500/);
+  await connection.close();
   mock.assertExhausted();
 });

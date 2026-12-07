@@ -84,6 +84,7 @@ test("DeepSeek 的窗口与角色输出跟随官方模式，显式限制仍生�
       assert.deepEqual(registry.models[model].limits, { contextWindow: 1_000_000, maxOutputTokens: output });
       assert.equal(group.lead.maxOutputTokens, output);
       assert.equal(group.compact.maxOutputTokens, output);
+      assert.equal(group.compact.thinking, "off");
     }
   }
   assert.equal(resolve("deepseek/deepseek-flash", "--max-context-tokens", "8192").group.lead.maxOutputTokens, 2048);
@@ -91,4 +92,22 @@ test("DeepSeek 的窗口与角色输出跟随官方模式，显式限制仍生�
   assert.deepEqual(resolve("vllm/deepseek-flash").registry.models["deepseek-flash"].limits, {
     contextWindow: 32_768, maxOutputTokens: 4_096,
   });
+
+  const claude = resolve("anthropic-compat/claude-sonnet-4-5", "--thinking", "high");
+  assert.deepEqual(claude.registry.models["claude-sonnet-4-5"].limits, { contextWindow: 200_000, maxOutputTokens: 32_768 });
+  assert.equal(claude.group.lead.thinking, "high");
+  assert.equal(claude.group.compact.thinking, "off");
+
+  const gpt5 = resolve("openai-compat/gpt-5", "--thinking", "xhigh");
+  assert.deepEqual(gpt5.registry.models["gpt-5"].limits, { contextWindow: 256_000, maxOutputTokens: 64_000 });
+  assert.equal(gpt5.group.compact.thinking, "off");
+
+  const customEnv = {
+    ...env,
+    SMELTER_MODEL_CATALOG: JSON.stringify({ "vllm:local-coder": { contextWindow: 131_072, defaultOutputTokens: 16_384 } }),
+  };
+  const custom = resolveModelConfig(parseArgs(["--model", "vllm/local-coder", "--budget", "maxUsd=0,maxRequests=4"]), customEnv);
+  assert.deepEqual(custom.registry.models["local-coder"].limits, { contextWindow: 131_072, maxOutputTokens: 16_384 });
+  assert.equal(custom.budget.maxOutputTokens, 16_384);
+  assert.equal(custom.group.compact.thinking, "off");
 });

@@ -2,7 +2,7 @@ import type { Plugin } from "@smelter/kernel";
 import {
   ContextToken, HooksToken, ModelToken, SessionToken, ToolsToken,
   type CompactionRecord, type ConfigurationRecord, type ContextAssembly, type ConversationMessage,
-  type Message, type ModelLimits, type ModelRole, type RunLimits, type RunScope,
+  type Message, type ModelLimits, type ModelRole, type RunLimits, type RunScope, type TailObservation,
 } from "./contracts.js";
 import { compactionSegment, historyCutPoints, historySummaryMessage, projectContext, protectedUserMessages } from "./context-history.js";
 
@@ -58,7 +58,19 @@ function inputBudget(window: number, output: number): number {
   return budget;
 }
 
-export function contextPlugin(limits: RunLimits = {}): Plugin {
+export type ContextPluginOptions = RunLimits & {
+  requestBudgetNotice?: "always" | "low" | "off";
+  requestBudgetLowThreshold?: number;
+};
+
+export function contextPlugin(options: ContextPluginOptions = {}): Plugin {
+  const { requestBudgetNotice = "always", requestBudgetLowThreshold = 5, ...limits } = options;
+  if (!["always", "low", "off"].includes(requestBudgetNotice)) {
+    throw new RangeError("requestBudgetNotice 必须为 always、low 或 off");
+  }
+  if (!Number.isSafeInteger(requestBudgetLowThreshold) || requestBudgetLowThreshold < 1) {
+    throw new RangeError("requestBudgetLowThreshold 必须为正整数");
+  }
   return {
     name: "context",
     requires: [SessionToken, ModelToken, HooksToken],
@@ -92,13 +104,23 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
         if (tokens > budget) throw new ContextLimitError(`context_limit: 最终输入估算 ${tokens} 超过预算 ${budget}，请缩小输入或尾部观察`);
       }
 
-      async function collectTail(assembly: ContextAssembly, scope: RunScope, remainingRequests?: () => number | undefined): Promise<ContextAssembly> {
+      async function collectTail(
+        assembly: ContextAssembly,
+        scope: RunScope,
+        remainingRequests?: () => number | undefined,
+        extraTailObservations?: readonly TailObservation[],
+      ): Promise<ContextAssembly> {
         const { observations, owners, notes } = await hooks.prepareTail({
           cwd: session.header.cwd, scope, signal: scope.signal,
           committedMessages: assembly.committedMessages, tailObservations: assembly.tailObservations,
         });
+        for (const extra of extraTailObservations ?? []) {
+          if (!observations.some(item => item.id === extra.id)) observations.push({ ...extra });
+        }
         const remaining = remainingRequests?.();
-        if (remaining !== undefined && !observations.some(item => item.source === "request-budget")) observations.push({
+        const shouldShowBudget = requestBudgetNotice === "always"
+          || (requestBudgetNotice === "low" && remaining !== undefined && remaining <= requestBudgetLowThreshold);
+        if (shouldShowBudget && remaining !== undefined && !observations.some(item => item.source === "request-budget")) observations.push({
           id: "request-budget", owner: "loop", source: "request-budget", createdAt: Date.now(),
           text: `模型请求最多还剩 ${remaining} 次（含本次）。`,
         });
@@ -122,7 +144,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           };
         },
         async prepare({ scope, configuration, role = "lead", force, reason = force ? "manual" : "auto",
-          instructions, rejectedSupplementIds, requestCompact, remainingRequests }) {
+          instructions, rejectedSupplementIds, requestCompact, remainingRequests, extraTailObservations }) {
           scope.signal.throwIfAborted();
           const { contextWindow, maxOutputTokens } = contextLimits(configuration, role);
           const budget = inputBudget(contextWindow, maxOutputTokens);
@@ -131,7 +153,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           const tokensBefore = estimateTokens(contextMessages(active));
           let tailOverhead = 0;
           if (!force) {
-            const prepared = await collectTail(active, scope, remainingRequests);
+            const prepared = await collectTail(active, scope, remainingRequests, extraTailObservations);
             const totalBefore = estimateTokens(contextMessages(prepared));
             if (totalBefore <= budget) return prepared;
             tailOverhead = totalBefore - tokensBefore;
@@ -228,7 +250,7 @@ export function contextPlugin(limits: RunLimits = {}): Plugin {
           if (candidate.tokensAfter >= tokensBefore || candidate.tokensAfter > budget) {
             throw new ContextLimitError(`compaction_insufficient: 摘要后估算 ${candidate.tokensAfter}，摘要前 ${tokensBefore}，预算 ${budget}`);
           }
-          const prepared = await collectTail(projected, scope, remainingRequests);
+          const prepared = await collectTail(projected, scope, remainingRequests, extraTailObservations);
           assertWithinBudget(contextMessages(prepared), budget);
           scope.signal.throwIfAborted();
           await session.appendCompaction(candidate);

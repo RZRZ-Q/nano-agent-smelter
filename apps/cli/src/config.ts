@@ -4,7 +4,10 @@ import { pathToFileURL } from "node:url";
 import { parseArgs as parseNodeArgs } from "node:util";
 import type { BudgetPolicy, ThinkingLevel } from "@smelter/core";
 import type { Plugin } from "@smelter/kernel";
-import { OPENAI_COMPAT_PRESETS, parseBudgetPolicy, type ModelEndpoint, type ModelGroup, type ModelRegistry } from "@smelter/models";
+import {
+  OPENAI_COMPAT_PRESETS, parseBudgetPolicy, parseModelCatalog, resolveModelDefaults,
+  type ModelEndpoint, type ModelGroup, type ModelRegistry,
+} from "@smelter/models";
 
 const presets = {
   ...OPENAI_COMPAT_PRESETS,
@@ -241,14 +244,10 @@ export function resolveModelConfig(config: CliConfig, env: NodeJS.ProcessEnv = p
   if (!model?.trim()) throw new Error("请通过 --model 或 SMELTER_MODEL 指定模型");
   const apiKeyEnv = config.apiKeyEnv ?? (base.origin === presetBase.origin ? preset.apiKeyEnv : undefined);
   const authMode = apiKeyEnv ? (preset.adapter === "anthropic-compat" ? "x-api-key" : "bearer") : "none";
-  const deepseekV4 = provider === "deepseek" && (model === "deepseek-flash" || model === "deepseek-v4-pro");
-  const contextWindow = config.maxContextTokens ?? (deepseekV4 ? 1_000_000 : 32_768);
-  let defaultOutput = 4_096;
-  if (deepseekV4) {
-    // 官方 Chat Completions 的缺省输出随思考模式变化，未指定时开启 high。
-    defaultOutput = config.thinking === "off" ? 8_192 : config.thinking === "max" ? 131_072 : 65_536;
-  }
-  const maxOutputTokens = config.maxOutputTokens ?? Math.max(1, Math.min(defaultOutput, Math.floor(contextWindow / 4)));
+  const catalog = env.SMELTER_MODEL_CATALOG ? parseModelCatalog(env.SMELTER_MODEL_CATALOG) : undefined;
+  const defaults = resolveModelDefaults(provider, model, config.thinking, catalog);
+  const contextWindow = config.maxContextTokens ?? defaults.contextWindow;
+  const maxOutputTokens = config.maxOutputTokens ?? Math.max(1, Math.min(defaults.maxOutputTokens, Math.floor(contextWindow / 4)));
   const endpoint: ModelEndpoint = {
     provider,
     adapter: preset.adapter,
@@ -261,8 +260,10 @@ export function resolveModelConfig(config: CliConfig, env: NodeJS.ProcessEnv = p
     endpoints: { [provider]: endpoint },
     models: { [model]: { endpointRef: provider, apiModel: model, limits: { contextWindow, maxOutputTokens } } },
   };
-  const route = { modelRef: model, thinking: config.thinking, maxOutputTokens };
-  const group: ModelGroup = { lead: route, compact: route };
+  const leadRoute = { modelRef: model, thinking: config.thinking, maxOutputTokens };
+  // 压缩角色默认关闭思考，避免推理 token 挤占摘要输出上限或引入推理发散。
+  const compactRoute = { modelRef: model, thinking: "off" as const, maxOutputTokens };
+  const group: ModelGroup = { lead: leadRoute, compact: compactRoute };
 
   let budget: BudgetPolicy | undefined;
   if (config.budget) {

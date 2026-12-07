@@ -643,3 +643,47 @@ test("Inspect CLI --json 输出可解析报告，关闭 stdout 管道时成功�
   assert.deepEqual(await closed, [0, null], diagnostic);
   assert.equal(diagnostic, "");
 });
+
+test("cacheDiagnostics 区分仅尾部观察变动、真实前缀断裂与线缆缓存失配", async t => {
+  const project = await tempProject(t);
+  const runId = "diag";
+  const tail1 = { role: "user", content: "[尾部观察]\n[{\"owner\":\"loop\",\"source\":\"request-budget\",\"text\":\"剩余 4 次\"}]", timestamp: 0 };
+  const tail2 = { role: "user", content: "[尾部观察]\n[{\"owner\":\"loop\",\"source\":\"request-budget\",\"text\":\"剩余 3 次\"}]", timestamp: 0 };
+  const a1 = legacyReply(200, 1800, { timestamp: 2 });
+  const a2 = legacyReply(200, 1800, { timestamp: 4 });
+  const a3Miss = legacyReply(1900, 100, { timestamp: 6 });
+  const a4Broken = legacyReply(1900, 0, { timestamp: 8 });
+  const brokenSys = { ...system, content: "改写后的系统提示" };
+  const path = await writeSessionLog(project, 3, [
+    configuration,
+    { type: "run-start", runId, kind: "task" },
+    message(runId, goal),
+    request(runId, 1, [system, goal, tail1]),
+    message(runId, a1),
+    // 第二次请求仅尾部观察变动，已提交前缀 100% 复用，命中率 90% -> anomaly: none, tailOnlyDivergence: true
+    request(runId, 2, [system, goal, a1, tail2]),
+    message(runId, a2),
+    // 第三次请求已提交前缀 100% 复用，但总输入 >= 1024 且 API 命中率仅 5% -> wire-cache-miss
+    request(runId, 3, [system, goal, a1, a2, tail2]),
+    message(runId, a3Miss),
+    // 第四次请求改写 system -> committed-prefix-break (divergedMessageIndex: 0)
+    request(runId, 4, [brokenSys, goal, a1, a2, a3Miss]),
+    message(runId, a4Broken),
+    end(runId, 4),
+  ]);
+  const report = await analyzeSessionLogFile(path);
+  assert.equal(report.cacheDiagnostics.transitions.length, 3);
+  const [tailOnly, wireMiss, broken] = report.cacheDiagnostics.transitions;
+  assert.equal(tailOnly.committedPrefixReuseRatio, 1);
+  assert.equal(tailOnly.committedDiverged, false);
+  assert.equal(tailOnly.tailOnlyDivergence, true);
+  assert.equal(tailOnly.anomaly, "none");
+  assert.equal(wireMiss.committedPrefixReuseRatio, 1);
+  assert.equal(wireMiss.anomaly, "wire-cache-miss");
+  assert.equal(broken.committedDiverged, true);
+  assert.equal(broken.committedDivergedMessageIndex, 0);
+  assert.equal(broken.anomaly, "committed-prefix-break");
+  assert.equal(report.cacheDiagnostics.tailOnlyCount, 2);
+  assert.equal(report.cacheDiagnostics.wireCacheMissCount, 1);
+  assert.equal(report.cacheDiagnostics.committedBreakCount, 1);
+});

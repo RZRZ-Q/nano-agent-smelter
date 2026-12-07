@@ -696,6 +696,8 @@ export interface ContextService {
     rejectedSupplementIds?: readonly string[];
     /** 组装请求尾部时读取，压缩与其他嵌套调用可能已经消耗额度。 */
     remainingRequests?(): number | undefined;
+    /** 运行循环临时追加的尾部观察（不改动静态前缀与已提交历史）。 */
+    extraTailObservations?: readonly TailObservation[];
     requestCompact(
       messages: Message[],
       maxOutputTokens: number,

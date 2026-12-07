@@ -316,6 +316,10 @@ async function readHttpReply(response: Response, id: number, signal: AbortSignal
   }
 }
 
+class McpSessionExpiredError extends Error {
+  override name = "McpSessionExpiredError";
+}
+
 function httpTransport(config: Extract<McpServerConfig, { transport: "http" }>, timeoutMs: number): Transport {
   const url = new URL(config.url);
   if (!["http:", "https:"].includes(url.protocol) || url.username || url.password || url.hash) {
@@ -354,7 +358,7 @@ function httpTransport(config: Extract<McpServerConfig, { transport: "http" }>, 
         if (response.status === 404 && sessionId !== undefined) {
           sessionId = undefined;
           closing ??= Promise.resolve();
-          throw new Error(`MCP ${config.name} HTTP 会话已失效（404）`);
+          throw new McpSessionExpiredError(`MCP ${config.name} HTTP 会话已失效（404）`);
         }
         if (!response.ok) throw new Error(`MCP ${config.name} HTTP ${response.status}`);
         return;
@@ -480,20 +484,34 @@ function createConnection(config: McpServerConfig) {
     return selected;
   }
 
+  async function withSessionRecovery<T>(operation: AbortSignal, fn: (transport: Transport) => Promise<T>): Promise<T> {
+    const transport = await connect(operation);
+    try {
+      return await fn(transport);
+    } catch (error) {
+      // Streamable HTTP 收到 404 说明旧 mcp-session-id 未被服务端执行，自动重建新会话并重做一次。
+      if (!(error instanceof McpSessionExpiredError) || config.transport !== "http") throw error;
+      if (current?.transport === transport) current = undefined;
+      operation.throwIfAborted();
+      return await fn(await connect(operation));
+    }
+  }
+
   function prepareCall(name: string, args: JsonObject, signal?: AbortSignal) {
     if (!allowed(name)) throw new Error(`MCP ${config.name} 未允许工具 ${name}`);
-    return async () => {
+    return () => {
       const operation = deadline(signal);
-      const transport = await connect(operation);
-      const tool = (catalogs.get(transport) ?? await list(transport, operation)).get(name);
-      if (!tool) throw new Error(`MCP ${config.name} 未公布工具 ${name}`);
-      validateToolArguments({ name, description: tool.description ?? "", parameters: tool.inputSchema }, args);
-      const result = await request(transport, operation, "tools/call", { name, arguments: args });
-      if (!isObject(result) || !Array.isArray(result.content) ||
-          (result.isError !== undefined && typeof result.isError !== "boolean")) {
-        return invalidResult(transport, "MCP tools/call 返回值缺少有效的 content 或 isError");
-      }
-      return result;
+      return withSessionRecovery(operation, async transport => {
+        const tool = (catalogs.get(transport) ?? await list(transport, operation)).get(name);
+        if (!tool) throw new Error(`MCP ${config.name} 未公布工具 ${name}`);
+        validateToolArguments({ name, description: tool.description ?? "", parameters: tool.inputSchema }, args);
+        const result = await request(transport, operation, "tools/call", { name, arguments: args });
+        if (!isObject(result) || !Array.isArray(result.content) ||
+            (result.isError !== undefined && typeof result.isError !== "boolean")) {
+          return invalidResult(transport, "MCP tools/call 返回值缺少有效的 content 或 isError");
+        }
+        return result;
+      });
     };
   }
 
@@ -502,7 +520,7 @@ function createConnection(config: McpServerConfig) {
     prepareCall,
     async listTools(signal?: AbortSignal) {
       const operation = deadline(signal);
-      return structuredClone([...(await list(await connect(operation), operation)).values()]);
+      return structuredClone([...(await withSessionRecovery(operation, transport => list(transport, operation))).values()]);
     },
     async callTool(name: string, args: JsonObject = {}, signal?: AbortSignal) {
       return prepareCall(name, args, signal)();

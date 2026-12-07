@@ -4,7 +4,7 @@ import { boot } from "@smelter/kernel";
 import { assistantReply, createFakeModel, tempProject } from "@smelter/test-kit";
 import {
   BudgetLedgerToken, ContextToken, ExecutionEnvironmentToken, ExecutorToken, HooksToken, LoopToken, SessionToken, StoreToken, ToolsToken,
-  contextPlugin, hooksPlugin, loopPlugin, memoryStorePlugin, serialExecutorPlugin, sessionPlugin,
+  contextPlugin, hooksPlugin, loopPlugin, memoryStorePlugin, parseSessionLog, serialExecutorPlugin, sessionPlugin,
   singleStepLoopPlugin, toolsPlugin,
 } from "@smelter/core";
 
@@ -648,4 +648,78 @@ test("临时模型错误在安全提交失败终态后可继续下一轮，日�
   await assert.rejects(broken.loop.run("写坏", observer), /磁盘已满/);
   assert.equal(broken.session.writable, false);
   await assert.rejects(broken.loop.run("再次尝试", observer), /faulted/);
+});
+
+test("output_limit 在剩余预算内有界续跑，截断的工具调用不执行并补齐错误回执，超上限严格止损", async t => {
+  await t.test("纯文本截断经尾部观察续跑完成", async st => {
+    const notices = [];
+    const runtime = await harness(st, {
+      limits: { maxRequests: 4 },
+      turns: [
+        assistantReply({ text: "前半段回复", stopReason: "length" }),
+        assistantReply({ text: "后半段收尾" }),
+      ],
+    });
+    const result = await runtime.loop.run("长任务", { text() {}, notice(owner, text) { notices.push([owner, text]); } });
+    assert.equal(result.status, "completed");
+    assert.equal(result.modelRequests, 2);
+    assert.ok(notices.some(([owner, text]) => owner === "loop" && /第 1\/2 次续跑/.test(text)));
+    const secondTail = runtime.model.calls[1].messages.at(-1);
+    assert.equal(secondTail.role, "user");
+    assert.match(secondTail.content, /output-limit-continuation/);
+    const reparsed = parseSessionLog(runtime.session.records().map(record => JSON.stringify(record)).join("\n") + "\n");
+    assert.equal(reparsed.runs[0].status, "completed");
+  });
+
+  await t.test("含半截工具调用的截断响应不执行工具，补齐 truncated toolResult 后安全续跑", async st => {
+    const runtime = await harness(st, {
+      limits: { maxRequests: 4 },
+      turns: [
+        assistantReply({ content: [{ type: "text", text: "准备编辑" }, toolCall("cut-call", 7)], stopReason: "length" }),
+        assistantReply({ text: "已拆小后完成" }),
+      ],
+    });
+    const result = await runtime.loop.run("大修改", observer);
+    assert.equal(result.status, "completed");
+    assert.equal(runtime.executions.length, 0);
+    const toolResults = runtime.session.snapshot().filter(message => message.role === "toolResult");
+    assert.equal(toolResults.length, 1);
+    assert.equal(toolResults[0].toolCallId, "cut-call");
+    assert.equal(toolResults[0].isError, true);
+    assert.deepEqual(toolResults[0].details, { status: "truncated", reason: "output_limit" });
+    const reparsed = parseSessionLog(runtime.session.records().map(record => JSON.stringify(record)).join("\n") + "\n");
+    assert.equal(reparsed.runs[0].status, "completed");
+  });
+
+  await t.test("连续截断超过续跑上限、预算耗尽或显式关闭续跑时均以 output_limit 止损", async st => {
+    const capped = await harness(st, {
+      limits: { maxRequests: 10, maxOutputLimitContinuations: 1 },
+      turns: [
+        assistantReply({ text: "第一次截断", stopReason: "length" }),
+        assistantReply({ text: "第二次仍截断", stopReason: "length" }),
+      ],
+    });
+    const cappedResult = await capped.loop.run("超上限", observer);
+    assert.equal(cappedResult.status, "limited");
+    assert.equal(cappedResult.reason, "output_limit");
+    assert.equal(cappedResult.modelRequests, 2);
+
+    const noBudget = await harness(st, {
+      limits: { maxRequests: 1 },
+      turns: [assistantReply({ text: "唯一一次截断", stopReason: "length" })],
+    });
+    const noBudgetResult = await noBudget.loop.run("无余量", observer);
+    assert.equal(noBudgetResult.status, "limited");
+    assert.equal(noBudgetResult.reason, "output_limit");
+    assert.equal(noBudgetResult.modelRequests, 1);
+
+    const disabled = await harness(st, {
+      limits: { maxRequests: 5, maxOutputLimitContinuations: 0 },
+      turns: [assistantReply({ text: "关闭续跑", stopReason: "length" })],
+    });
+    const disabledResult = await disabled.loop.run("禁用", observer);
+    assert.equal(disabledResult.status, "limited");
+    assert.equal(disabledResult.reason, "output_limit");
+    assert.equal(disabledResult.modelRequests, 1);
+  });
 });
