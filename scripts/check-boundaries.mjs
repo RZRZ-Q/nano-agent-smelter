@@ -5,7 +5,7 @@ import ts from "typescript";
 
 const root = resolve(import.meta.dirname, "..");
 const ignoredDirs = new Set([".git", "node_modules", "dist", "tmp", "__pycache__"]);
-const textExts = new Set([".ts", ".mts", ".js", ".mjs", ".cjs", ".json", ".jsonl", ".md", ".py", ".yml", ".yaml", ".html", ".css", ".txt"]);
+const textExts = new Set([".ts", ".mts", ".js", ".mjs", ".cjs", ".json", ".jsonl", ".md", ".py", ".yml", ".yaml", ".html", ".css", ".txt", ".patch", ".sh"]);
 const kernelSrcDir = join(root, "packages/kernel/src");
 const coreSrcDir = join(root, "packages/core/src");
 const runtimePkgMatch = /^packages\/(models|resources|tools)\/src\/.+\.ts$/;

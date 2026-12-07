@@ -251,7 +251,11 @@ export function planBrowserLaunch(input: {
 		"--disable-background-networking",
 		"--window-size=1120,780",
 	];
-	if (headless) args.push("--headless=new");
+	if (headless) {
+		args.push("--headless=new");
+		// 隔离 HOME 的自动化进程使用测试钥匙串，避免 macOS 弹出登录钥匙串提示。
+		if (host.platform === "darwin") args.push("--use-mock-keychain");
+	}
 	return { command: browser.executable, args: [...args, "about:blank"], profileDir, cwd };
 }
 

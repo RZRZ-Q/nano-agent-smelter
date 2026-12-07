@@ -18,7 +18,7 @@
     },
     "browser/chrome.ts": {
       "upstreamSha256": "7173ec6f103abdf691461608d2475560ec64e3b4e0113b249fa92134fc32ebb8",
-      "vendoredSha256": "7173ec6f103abdf691461608d2475560ec64e3b4e0113b249fa92134fc32ebb8"
+      "vendoredSha256": "83d52664a060ef1d06507f9c68b0fbab0641a7d3e7ac412c9da747b92e3184d3"
     },
     "browser/session.ts": {
       "upstreamSha256": "aa2a04d66b63a4af451d462eace8dc819494f7516f9ac2342164acb456e3498a",
@@ -103,6 +103,12 @@
       "sha256": "fc06afcacbf8d03bbe320af9b8b5f6e3352874f4d325e24e1ce8eb234e031d19",
       "modifiedFile": "browser/session.ts",
       "validatedIn": "M15 freeze.json browser/session.ts"
+    },
+    {
+      "path": "macos-headless-keychain.patch",
+      "sha256": "158250f18ba16368f85e036e930307aa248de36bdeb72477e5e0d1c77db35639",
+      "modifiedFile": "browser/chrome.ts",
+      "validatedIn": "packs/ecosystem/test/browser.test.mjs"
     }
   ],
   "writer": {

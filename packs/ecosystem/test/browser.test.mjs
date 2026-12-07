@@ -11,6 +11,7 @@ import {
 import { boot } from "@smelter/kernel";
 import { createBudgetLedger, createOpenAICompatModel, summarizeUsage } from "@smelter/models";
 import { assistantReply, createMockFetch, tempProject } from "@smelter/test-kit";
+import { planBrowserLaunch } from "../lib/mu/browser/chrome.js";
 import { browserStep, runBrowserTask } from "../lib/mu/index.js";
 import { BrowserJudgeToken, browserPlugin } from "../dist/index.js";
 
@@ -121,6 +122,20 @@ function sse(text, usage) {
   const chunk = { choices: [{ index: 0, delta: { content: text }, finish_reason: "stop" }], usage };
   return new Response(`data: ${JSON.stringify(chunk)}\n\ndata: [DONE]\n\n`, { headers: { "content-type": "text/event-stream" } });
 }
+
+test("macOS 无头 Chrome 使用测试钥匙串和指定的隔离 profile", () => {
+  const profileDir = "/fixture/browser-profile";
+  for (const [platform, headless, useMockKeychain] of [
+    ["darwin", true, true], ["darwin", false, false], ["linux", true, false],
+  ]) {
+    const { args } = planBrowserLaunch({
+      host: { platform, env: {}, home: "/fixture", exists: () => false },
+      browser: { executable: "chrome", side: "native" }, profileDir, headless,
+    });
+    assert.equal(args.includes("--use-mock-keychain"), useMockKeychain);
+    assert.ok(args.includes(`--user-data-dir=${profileDir}`));
+  }
+});
 
 test("browse 拒绝私网，先校验 Bounds 再分配 Chrome profile", async t => {
   const chrome = fakeChrome(() => assert.fail("不应启动浏览任务"));
